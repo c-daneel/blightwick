@@ -68,10 +68,20 @@ button{font:inherit;color:inherit}
 #boss{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);width:min(760px,80vw)}
 #boss p{margin:0 0 3px;font-size:18px}
 #boss .bar{height:13px}#boss .bar i{background:linear-gradient(#b8301f,#6a0f08)}
-#big{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
-#big h1{margin:0;font:400 clamp(44px,8vw,96px) Cinzel,serif;letter-spacing:.04em;color:#9c1c12;text-shadow:0 0 30px #000;width:100%;text-align:center;padding:28px 0;background:linear-gradient(90deg,transparent,rgba(0,0,0,.8) 20%,rgba(0,0,0,.8) 80%,transparent);opacity:0;transition:opacity 1.6s}
-#big h1.gold{color:#d9b768}
-#big h1.on{opacity:1}
+#big{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:20}
+#bigCard{width:min(860px,90vw);padding:26px 32px 24px;text-align:center;opacity:0;transform:translateY(10px);transition:opacity 1.2s ease,transform 1.2s ease;position:relative;background:radial-gradient(ellipse at 50% 50%,rgba(14,11,8,.88) 0%,rgba(10,8,6,.74) 58%,rgba(10,8,6,0) 100%)}
+#bigCard::before,#bigCard::after{content:"";display:block;height:1px;width:min(520px,72vw);margin:0 auto;background:linear-gradient(90deg,transparent,rgba(154,66,46,.85) 28%,rgba(196,124,96,.95) 50%,rgba(154,66,46,.85) 72%,transparent)}
+#bigCard::before{margin-bottom:16px}
+#bigCard::after{margin-top:16px}
+#bigCard.gold::before,#bigCard.gold::after{background:linear-gradient(90deg,transparent,rgba(166,132,64,.82) 28%,rgba(232,202,132,.95) 50%,rgba(166,132,64,.82) 72%,transparent)}
+#bigCard.on{opacity:1;transform:translateY(0)}
+#bigKicker{display:block;min-height:0;margin:0 0 6px;font:600 clamp(11px,1.4vw,14px) Cinzel,serif;letter-spacing:.22em;text-transform:uppercase;color:#b89c68;text-shadow:0 1px 6px #000}
+#bigKicker:empty{display:none}
+#bigText{margin:0;font:400 clamp(30px,5.4vw,64px)/1.12 Cinzel,serif;letter-spacing:.1em;color:#e3d4bc;text-shadow:0 2px 18px #000,0 0 28px rgba(110,28,18,.55)}
+#bigCard.gold #bigText{color:#f0d696;text-shadow:0 2px 18px #000,0 0 28px rgba(175,126,36,.42)}
+#bigSub{margin:10px auto 0;max-width:min(620px,80vw);font:italic clamp(16px,2vw,22px)/1.35 "IM Fell English",Georgia,serif;color:#b89f8c;text-shadow:0 1px 8px #000}
+#bigCard.gold #bigSub{color:#cfc2a4}
+#bigSub:empty{display:none}
 #dmg{position:absolute;inset:0;box-shadow:inset 0 0 120px #a00;opacity:0;transition:opacity .4s}
 #clickHint{position:absolute;left:50%;top:44%;transform:translateX(-50%);font-size:17px;padding:6px 16px;background:linear-gradient(90deg,transparent,rgba(0,0,0,.7),transparent);white-space:nowrap}
 #nums{position:absolute;inset:0;overflow:hidden}
@@ -96,7 +106,7 @@ button{font:inherit;color:inherit}
   <div id="xhair" class="hide"><i></i><b></b><span id="xammo"></span></div>
   <div id="boss" class="hide"><p id="bossName"></p><div class="bar"><b></b><i></i></div></div>
   <div id="dmg"></div>
-  <div id="big"><h1 id="bigText"></h1></div>
+  <div id="big"><div id="bigCard"><small id="bigKicker"></small><h1 id="bigText"></h1><p id="bigSub"></p></div></div>
   <div id="nums"></div>
   <div id="perf" class="hide"></div>
   <div id="clickHint" class="hide">Click or press any key to take control</div>

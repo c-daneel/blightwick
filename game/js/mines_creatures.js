@@ -1698,6 +1698,7 @@ class OssuaryBoss {
     sfx.victory();
     shake(0.35);
     msg('The Ossuary Sovereign is slain', '#d9a6ff');
+    G.showVictory?.('The Ossuary Sovereign', 1100);
     markSlain(this.bossKey);
     markSlain('mine_boss_cleared');
     G.clearBossMarker?.({ kind: 'mine', mineId: this.mine?.id, x: this.pos.x, z: this.pos.z });

@@ -10,7 +10,7 @@ import { initAudio, updateAudio, setVolume, sfx } from './audio.js';
 import { updateAtmos } from './atmos.js';
 import { capeSettle } from './cape.js';
 import { INV, initInvUI, openInv, closeInv, interact, useHot, dumpAll, updateGround, refresh, findById } from './inventory.js';
-import { initHud, updateHud, updateFx, bigText, hideBig, drawMap, updateNums, mapCursorMove, mapCursorSet, mapCursorToggle, mapRemoveNear, mapClearMarkers, syncCompassMarkers } from './hud.js';
+import { initHud, updateHud, updateFx, bigText, hideBig, showDeathBanner, showVictoryBanner, drawMap, updateNums, mapCursorMove, mapCursorSet, mapCursorToggle, mapRemoveNear, mapClearMarkers, syncCompassMarkers } from './hud.js';
 import { initLife, updateLife } from './life.js';
 import { updateAnimals, populate, clearAnimals, loadAnimals } from './animals.js';
 import './birds.js';
@@ -447,7 +447,7 @@ function addPlayerCorpse(x, y, z, items, eq, look) {
   G.corpses.push({ x, y, z, cont, name: 'Your remains', rig: r, t: G.t, player: true, eq, look: L });
 }
 G.onPlayerDeath = () => {
-  setTimeout(() => { bigText('YOU DIED'); }, 1600);
+  showDeathBanner(1500);
   const eqLook = {}; for (const k in P.eq) eqLook[k] = P.eq[k] ? { t: P.eq[k].t } : null;
   const at = { x: P.pos.x, y: P.y, z: P.pos.z };
   const inBoss = P.inBoss;
@@ -462,11 +462,11 @@ G.onPlayerDeath = () => {
   }, 6500);
 };
 G.enterFog = () => { if (G.bossDead || P.inBoss || !W.bailey) return; P.state = 'fog'; P.stT = 0; P.pos.x = W.bailey.gx; P.pos.z = W.bailey.gateZ + 1.0; P.lock = null; sfx.whoosh(1); };
-G.onFogPassed = () => { P.inBoss = true; wakeBoss(); bigText(''); setTimeout(hideBig, 10); };
+G.onFogPassed = () => { P.inBoss = true; wakeBoss(); hideBig(); };
 G.onBossDead = (b) => {
   G.bossDead = true; if (W.castle) G.deadCastles.add(W.castle.id); sfx.bossMusic(false); sfx.victory();
   G.clearBossMarker?.({ castleId: W.castle?.id, x: b.pos.x, z: b.pos.z });
-  setTimeout(() => bigText('ROT VANQUISHED', true), 1200); setTimeout(hideBig, 5500);
+  showVictoryBanner(b.name || 'Ser Aldric', 1100);
   const cont = { w: 8, h: 8, items: [] };
   for (const [t, o] of [['wardblade', { cond: 70 }], ['brigandine', { cond: 65 }], ['heater', { cond: 80 }], ['herbs', { q: 3 }], ['bandage', { q: 4 }]]) addTo(cont, mkItem(t, o));
   G.corpses.push({ x: b.pos.x, y: b.y, z: b.pos.z, cont, name: (b.name || 'Ser Aldric').split(',')[0], rig: b.rig, t: G.t, player: true, boss: true });

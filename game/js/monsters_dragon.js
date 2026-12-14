@@ -302,7 +302,7 @@ export class Dragon {
   die() {
     this.dead = true; this.hp = 0; this.go('dead'); this.stopBreath(); this.light.on = false;
     sfx.bossMusic(false); sfx.zdie(this.pos); if (G.bossBar === this) G.bossBar = null; markSlain('dragon'); G.clearBossMarker?.({ kind: 'dragon', x: this.pos.x, z: this.pos.z });
-    msg("Vaskhar, the Twin-Headed Wyrm is slain — you recover the King's Crown and Second Map!", '#ffd27a'); setTimeout(() => sfx.victory(), 1500);
+    msg("Vaskhar, the Twin-Headed Wyrm is slain — you recover the King's Crown and Second Map!", '#ffd27a'); G.showVictory?.('Vaskhar, the Twin-Headed Wyrm', 1400); setTimeout(() => sfx.victory(), 1500);
     const cont = lootCont([
       { t: 'kingcrown', q: 1, cond: 100 },
       { t: 'dragonpack', q: 1, cond: 100 },

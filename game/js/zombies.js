@@ -521,7 +521,7 @@ export class Zombie {
     const T = this.T, r = rng(this.id * 7919 + 13), luck = bonuses().lootLuck; const cont = { w: 5, h: T.elite ? 5 : 4, items: [] };
     if (this.foe) {
       if (G.bossBar === this) G.bossBar = null;
-      if (T.elite) { this.active = false; sfx.bossMusic && sfx.bossMusic(false); sfx.victory && sfx.victory(); msg(T.name + ' is slain', '#e0c070'); G.clearBossMarker?.({ x: this.pos.x, z: this.pos.z, zone: this.spawn?.zone, type: this.type, caveId: this.spawn?.caveId }); }
+      if (T.elite) { this.active = false; sfx.bossMusic && sfx.bossMusic(false); sfx.victory && sfx.victory(); msg(T.name + ' is slain', '#e0c070'); G.showVictory?.(T.name, 900); G.clearBossMarker?.({ x: this.pos.x, z: this.pos.z, zone: this.spawn?.zone, type: this.type, caveId: this.spawn?.caveId }); }
       if (this.type === 'imp') burst(this.pos.x, this.y + 0.6 * this.rig.scale, this.pos.z, 1.1, 0xff8030);
       if (this.type === 'troll' && ITEMS.trollclub) { const tc = mkItem('trollclub', { cond: 55 + Math.floor(Math.random() * 35) }); if (!addTo(cont, tc)) cont.items.push(tc); }
       if (this.type === 'blacksmith' && ITEMS.smithhammer) { const sh = mkItem('smithhammer', { cond: 65 + Math.floor(r() * 30) }); if (!addTo(cont, sh)) cont.items.push(sh); }

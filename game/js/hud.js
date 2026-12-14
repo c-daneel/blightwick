@@ -248,8 +248,117 @@ export function updateNums(dt) {
   }
 }
 
-export function bigText(text, gold) { const h = $('bigText'); h.textContent = text; h.classList.toggle('gold', !!gold); h.classList.add('on'); }
-export function hideBig() { $('bigText').classList.remove('on'); }
+// ---------------- chronicle banners (death & boss triumphs) ----------------
+// Shuffle-bag decks so every death and every fallen foe reads fresh in Blightwick's own voice.
+const DEATH_LINES = [
+  ['THE WICK GUTTERS', 'No spark remains in the tallow.'],
+  ['CLAIMED BY THE MARCH', 'The mud keeps what it takes.'],
+  ['ANOTHER NAME FOR THE LEDGER', 'Written in rain, forgotten by dusk.'],
+  ['THE BELLS KEEP SILENT', 'Forty days, and still none toll for you.'],
+  ['SNUFFED OUT', 'Darkness closes over the road.'],
+  ['RETURNED TO THE LOAM', 'Earth asks no questions of the dead.'],
+  ['GONE TO THE CROWS', 'They were waiting on the fence posts.'],
+  ['LEFT IN THE DARK', 'Your lantern cools beside you.'],
+  ['FOLDED INTO ASH', 'Little enough left for the wind.'],
+  ['LAID LOW', 'The stones are cold beneath your cheek.'],
+  ['STRUCK FROM THE ROLL', 'One more wanderer unaccounted for.'],
+  ['NO BELL SHALL TOLL', 'Only the wind through the reeds.'],
+  ['NIGHT FALLS EARLY', 'Long before vespers.'],
+  ['HERE ENDS THE TALE', 'A short chapter, badly kept.'],
+  ['TAKEN BY THE BLIGHT', 'The march does not forgive a slip.'],
+  ['UNMOURNED', 'There is no one left in the parish to weep.'],
+  ['THE ROAD KEEPS YOU', 'Others will step around your boots.'],
+  ['A QUIET ENDING', 'Sooner than you had hoped.'],
+  ['BROKEN UPON THE STONES', 'Iron holds longer than bone.'],
+  ['SWALLOWED BY THE FOG', 'Your footprints fill with water.'],
+  ['THE TALLOW IS SPENT', 'Only smoke curls upward now.'],
+  ['ONE MORE FOR THE DITCH', 'The ditches along this road are full.'],
+  ['COLD IRON, COLD GROUND', 'Neither yields for long.'],
+  ['OUT OF BREATH, OUT OF LUCK', 'Mostly the latter.'],
+  ['SILENCE ON THE HEATH', 'Even the ravens wait a moment.'],
+  ['A BRIEF CHRONICLE', 'Ink dries fast in the open air.'],
+  ['THE FLAME FAILS', 'And the damp creeps in.'],
+  ['LOST TO THE BRIARS', 'The weeds will have your cloak by spring.'],
+  ['LAID TO REST', 'Though nothing rests for long out here.'],
+  ['THE LEDGER CLOSES', 'Until another takes the road.'],
+];
+
+const VICTORY_LINES = [
+  ['THE SCOURGE IS LAID LOW', 'The march breathes a little easier.'],
+  ['A GRIM DEBT SETTLED', 'Written out in iron and ash.'],
+  ['SILENCE IN THE RUIN', 'Nothing stirs behind the stones.'],
+  ['THE ROAD STANDS OPEN', 'Pass while the dust still settles.'],
+  ['WICK STILL BURNING', 'Against the dark, a stubborn flame.'],
+  ['TALLY MARKED IN IRON', 'A deed worth the chronicle.'],
+  ['NO MORE SHALL IT WALK', 'Rest, at last, to troubled bones.'],
+  ['THE SHADOW LIFTS', 'A brief reprieve beneath grey skies.'],
+  ['RECKONING DELIVERED', 'Not even this could hold the pass.'],
+  ['THE NIGHT GROWS QUIETER', 'One terror fewer on the heath.'],
+  ['STRUCK FROM THE MARCH', 'Only cold earth remains.'],
+  ['A MONSTER UNMADE', 'Its reign ends here.'],
+  ['THE BELLS MIGHT RING AGAIN', 'If any hand were left to pull the rope.'],
+  ['FELL BY YOUR HAND', 'Remember the weight of that blow.'],
+  ['THE DREAD PASSES', 'Take what you can carry and move on.'],
+  ['BROUGHT TO EARTH', 'Heavy was the crown it wore.'],
+  ['AN END TO THE HUNT', 'The trail runs cold at your feet.'],
+  ['CARVED INTO THE LEDGER', 'A rare bright page in a dark book.'],
+  ['THE DARK GIVES WAY', 'Even deep stone knows defeat.'],
+  ['STILLED AT LAST', 'The air smells of rain and rust.'],
+  ['ONE LESS HORROR', 'The march has plenty more to spare.'],
+  ['THE WATCH IS BROKEN', 'Its vigil ends in dust.'],
+  ['DAYLIGHT EARNED', 'Bought dear with steel and breath.'],
+  ['TO ASH AND QUIET', 'Leave the rest to the crows.'],
+  ['THE CURSE LOOSENS', 'A breath of clear air at last.'],
+  ['WRITTEN IN VICTORY', 'Though the ink is still red.'],
+  ['THE KEEP GROWS STILL', 'Only your footsteps echo now.'],
+  ['STANDING IN THE RUINS', 'Still breathing. Still holding the flame.'],
+];
+
+function makeBag(list) {
+  let bag = [], last = -1;
+  return () => {
+    if (!bag.length) {
+      bag = list.map((_, i) => i);
+      for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      if (bag.length > 1 && bag[bag.length - 1] === last) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+    }
+    last = bag.pop();
+    return list[last];
+  };
+}
+const nextDeathLine = makeBag(DEATH_LINES);
+const nextVictoryLine = makeBag(VICTORY_LINES);
+let bigShowTimer = 0, bigHideTimer = 0;
+
+export function bigText(text, gold, sub = '', kicker = '') {
+  clearTimeout(bigShowTimer); clearTimeout(bigHideTimer);
+  const c = $('bigCard'), h = $('bigText'), s = $('bigSub'), k = $('bigKicker');
+  if (!c || !h) return;
+  h.textContent = text || '';
+  if (s) s.textContent = sub || '';
+  if (k) k.textContent = kicker || '';
+  c.classList.toggle('gold', !!gold);
+  c.classList.toggle('on', !!text);
+}
+export function hideBig() {
+  clearTimeout(bigShowTimer); clearTimeout(bigHideTimer);
+  const c = $('bigCard'); if (c) c.classList.remove('on');
+}
+export function showDeathBanner(delayMs = 1500) {
+  clearTimeout(bigShowTimer); clearTimeout(bigHideTimer);
+  const [title, sub] = nextDeathLine();
+  bigShowTimer = setTimeout(() => bigText(title, false, sub, ''), delayMs);
+}
+export function showVictoryBanner(foeName = '', delayMs = 1100, holdMs = 4600) {
+  clearTimeout(bigShowTimer); clearTimeout(bigHideTimer);
+  const [title, sub] = nextVictoryLine();
+  bigShowTimer = setTimeout(() => {
+    bigText(title, true, sub, foeName || '');
+    bigHideTimer = setTimeout(hideBig, holdMs);
+  }, delayMs);
+}
+G.showDeath = showDeathBanner;
+G.showVictory = showVictoryBanner;
 
 // ---------------- particles: blood and shockwaves ----------------
 const parts = []; let pGeo, pMat, sGeo, sMat, ringMat;

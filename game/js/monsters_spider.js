@@ -146,7 +146,7 @@ export class Spider {
     this.dead = true; this.state = 'dead'; this.stT = 0; this.vx = this.vz = 0; this.hp = 0;
     sfx.zdie(this.pos); splash(this.pos.x, this.y + 0.3, this.pos.z, this.giant ? 30 : 10, ICHOR, 4);
     if (this.giant) {
-      sfx.bossMusic(false); sfx.victory(); msg('The Brood-Mother is slain — her silk hoard lies open', '#e0c070'); if (G.bossBar === this) G.bossBar = null; markSlain('broodmother'); G.clearBossMarker?.({ kind: 'spider', x: this.pos.x, z: this.pos.z });
+      sfx.bossMusic(false); sfx.victory(); msg('The Brood-Mother is slain — her silk hoard lies open', '#e0c070'); G.showVictory?.('The Brood-Mother', 1000); if (G.bossBar === this) G.bossBar = null; markSlain('broodmother'); G.clearBossMarker?.({ kind: 'spider', x: this.pos.x, z: this.pos.z });
       const cont = lootCont([
         { t: 'widowfang', q: 1 },
         { t: 'silkcloak', q: 1 },

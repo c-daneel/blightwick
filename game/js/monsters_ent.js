@@ -91,7 +91,7 @@ export class Ent {
   die() {
     this.dead = true; this.state = 'dead'; this.stT = 0; this.hp = 0; for (const e of this.eyes) e.visible = false;
     sfx.timber(); sfx.bossMusic(false); if (G.bossBar === this) G.bossBar = null; markSlain('ent' + this.id); G.clearBossMarker?.({ pinId: 'mb:ent:' + this.id, x: this.pos.x, z: this.pos.z });
-    msg('The Walking Oak falls', '#c8d09a'); setTimeout(() => sfx.victory(), 1800);
+    msg('The Walking Oak falls', '#c8d09a'); G.showVictory?.('The Walking Oak', 1600); setTimeout(() => sfx.victory(), 1800);
     const cont = lootCont([{ t: 'herbs', q: 5 }, { t: 'mushroom', q: 3 }, { t: 'poultice', q: 2 }, { t: 'firewood', q: 4 }, { table: 'crypt', n: 1 }, { table: 'wood', n: 2 }], (W.seed ^ (0xe17 + this.id)) >>> 0);
     this.corpseAt = () => { const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw); return [this.pos.x + fx * 2.4 * this.scale, this.pos.z + fz * 2.4 * this.scale]; };
     const [cx, cz] = this.corpseAt();
