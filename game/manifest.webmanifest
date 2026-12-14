@@ -1,0 +1,19 @@
+{
+  "name": "Blightwick",
+  "short_name": "Blightwick",
+  "description": "A 3D medieval dark-fantasy survival action RPG for the browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b0a09",
+  "theme_color": "#0b0a09",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%230b0a09'/%3E%3Cpath d='M96 24c18 30 36 51 36 78a36 36 0 1 1-72 0c0-27 18-48 36-78z' fill='%23d89238'/%3E%3Cpath d='M96 66c10.2 16.8 18 28.8 18 42a18 18 0 1 1-36 0c0-13.2 7.8-25.2 18-42z' fill='%23ffe39e'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

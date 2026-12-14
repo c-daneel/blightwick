@@ -7,11 +7,12 @@ export const G = {
   t: 0, dt: 0, mode: 'menu', paused: false,
   dayTime: 8.0,              // hours, 0..24
   daySpeed: 24 / (22 * 60),  // in-game hours per real second (a day lasts 22 minutes)
-  settings: { v: 3, res: 'native', scale: 1, shadows: 1, bloom: 1, aa: 1, grass: 1, sens: 1, inv: 0, vol: 0.7 },
+  settings: { v: 3, res: 'native', scale: 1, shadows: 1, bloom: 1, aa: 1, grass: 1, sens: 1, inv: 0, vol: 0.7, touch: 'auto' },
   zombies: [], corpses: [], noise: [], lights: [],
   // creature systems plug in here: { name, load(), update(dt), populate(initial), clear(), targets() }
   mods: [],
   pad: false,                // the last thing touched was a controller (key hints show its buttons)
+  touch: false,              // mobile phone / touchscreen controls active
 };
 
 // ---------------- key hints: each action on the keyboard and on a controller (Dark Souls 3 layout) ----------------

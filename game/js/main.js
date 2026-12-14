@@ -19,6 +19,7 @@ import './mines_creatures.js';
 import './treasures.js';
 import { updateRanged, clearProjectiles } from './ranged.js';
 import { updateCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
+import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isTouchDevice } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';
@@ -53,6 +54,7 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => { keys.clear(); G.input.held.block = false; mouseBtn.clear(); });
 const mouseBtn = new Set();
 canvas.addEventListener('mousedown', (e) => {
+  if (G.touch) return;
   setInputDevice(false);
   if (G.mode !== 'play' || INV.open || G.paused) return;
   if (!document.pointerLockElement) { lockPointer(); if (!G.noLock) return; }
@@ -71,13 +73,13 @@ addEventListener('mousemove', (e) => {
 function lockFailed() { G.lockFails = (G.lockFails || 0) + 1; if (G.lockFails >= 2 && !G.noLock) { G.noLock = true; if (G.mode === 'play') msg('Mouse capture is blocked here: move the mouse to look, or use the arrow keys.', '#d9963f'); } }
 document.addEventListener('pointerlockerror', lockFailed);
 addEventListener('wheel', (e) => { if (G.mode === 'play' && P.lock && !INV.open) press(e.deltaY > 0 ? 'lockNext' : 'lockPrev'); }, { passive: true });
-function lockPointer() { if (G.pad) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(lockFailed); } catch (e) { lockFailed(); } }
+function lockPointer() { if (G.pad || G.touch) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(lockFailed); } catch (e) { lockFailed(); } }
 G.relock = () => { if (G.mode === 'play' && !G.paused) lockPointer(); };
 let lockLostAt = 0;
 document.addEventListener('pointerlockchange', () => {
   const locked = !!document.pointerLockElement;
   if (locked) { $('clickHint').classList.add('hide'); return; }
-  if (G.mode === 'play' && !INV.open && !mapOpen && !G.paused && !P.dead && !G.quietUnlock) { lockLostAt = performance.now(); pause(true); }
+  if (G.mode === 'play' && !INV.open && !mapOpen && !G.paused && !P.dead && !G.quietUnlock && !G.touch) { lockLostAt = performance.now(); pause(true); }
   G.quietUnlock = false;
 });
 // Esc closes whatever is open, top-most first, and never re-grabs the mouse in the same keypress
@@ -89,7 +91,7 @@ function escape() {
   if (mapOpen) { toggleMap(false); needControl(); return; }
   if (G.paused) { pause(false, false); needControl(); }
 }
-function needControl() { if (!G.pad && !G.noLock && !document.pointerLockElement && G.mode === 'play') $('clickHint').classList.remove('hide'); }
+function needControl() { if (!G.pad && !G.touch && !G.noLock && !document.pointerLockElement && G.mode === 'play') $('clickHint').classList.remove('hide'); }
 G.menuOpen = () => INV.open || mapOpen || G.paused;
 
 // ---------------- gamepad: the Dark Souls 3 layout ----------------
@@ -276,21 +278,27 @@ function gatherInput(dt) {
   if (G.paused || mapOpen) { mx = my = 0; }
   const l = Math.hypot(mx, my); if (l > 1) { mx /= l; my /= l; }
   if (pad && (pad.mx || pad.my)) { mx = pad.mx; my = pad.my; }
+  if (G.touch && !G.paused && !INV.open && !mapOpen && (TOUCH.mx || TOUCH.my)) { mx = TOUCH.mx; my = TOUCH.my; }
   I.move.x = mx; I.move.y = my;
-  I.held.sprint = (keys.has('ShiftLeft') || keys.has('ShiftRight') || (pad && pad.sprint)) && !INV.open;
-  I.held.block = (mouseBtn.has(2) || (pad && pad.block)) && !INV.open;
-  I.held.fire = (mouseBtn.has(0) || (pad && pad.fire)) && !INV.open;
+  I.held.sprint = (keys.has('ShiftLeft') || keys.has('ShiftRight') || (pad && pad.sprint) || (G.touch && TOUCH.sprint)) && !INV.open;
+  I.held.block = (mouseBtn.has(2) || (pad && pad.block) || (G.touch && TOUCH.block)) && !INV.open;
+  I.held.fire = (mouseBtn.has(0) || (pad && pad.fire) || (G.touch && TOUCH.fire)) && !INV.open;
   const ak = 320 * dt; if (keys.has('ArrowLeft')) I.lookX -= ak; if (keys.has('ArrowRight')) I.lookX += ak; if (keys.has('ArrowUp')) I.lookY -= ak * 0.6; if (keys.has('ArrowDown')) I.lookY += ak * 0.6;
   if (pad && !INV.open) { I.lookX += pad.lx * 900 * dt; I.lookY += pad.ly * 600 * dt; if (pad.lx || pad.ly || pad.mx || pad.my) $('clickHint').classList.add('hide'); }
+  if (G.touch && !INV.open && !mapOpen && !G.paused) {
+    I.lookX += TOUCH.lookX; I.lookY += TOUCH.lookY;
+  }
+  TOUCH.lookX = 0; TOUCH.lookY = 0;
 }
 
 // ---------------- key hints follow the device last used ----------------
 function hintTexts() {
-  const pad = G.pad;
-  const mp = document.querySelector('#map > p'); if (mp) mp.textContent = pad ? 'Left stick: move cursor · A: place/remove marker · X: remove · Y: clear all · B: close' : 'Click map to place or remove a marker · Right-click to clear · M or Esc to close';
-  for (const k of document.querySelectorAll('#jtabs .jk')) k.textContent = pad ? k.dataset.pad : k.dataset.kb;
-  const ih = $('invHint'); if (ih) ih.textContent = pad ? 'D-pad or stick to pick an item. A: its actions. X: take it or put it back. Y: use or equip. LB/RB: journal tabs. B closes.' : ih.dataset.kb || ih.textContent;
-  if (pad) $('clickHint').classList.add('hide');
+  syncTouchMode();
+  const pad = G.pad, tch = G.touch;
+  const mp = document.querySelector('#map > p'); if (mp) mp.textContent = pad ? 'Left stick: move cursor \u00b7 A: place/remove marker \u00b7 X: remove \u00b7 Y: clear all \u00b7 B: close' : tch ? 'Tap map to place or remove a marker \u00b7 Tap \u2715 to close' : 'Click map to place or remove a marker \u00b7 Right-click to clear \u00b7 M or Esc to close';
+  for (const k of document.querySelectorAll('#jtabs .jk')) { k.textContent = pad ? k.dataset.pad : k.dataset.kb; k.classList.toggle('hide', tch && !pad); }
+  const ih = $('invHint'); if (ih) ih.textContent = pad ? 'D-pad or stick to pick an item. A: its actions. X: take it or put it back. Y: use or equip. LB/RB: journal tabs. B closes.' : tch ? 'Tap an item for actions (Use, Equip, Take, Move, Drop). Drag to rearrange. Tap \u2715 above to close.' : ih.dataset.kb || ih.textContent;
+  if (pad || tch) $('clickHint').classList.add('hide');
 }
 onInputDevice(hintTexts);
 
@@ -305,14 +313,15 @@ const panel = (id, on) => $(id).classList.toggle('hide', !on);
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { panel('ctlPanel', false); panel('setPanel', false); };
 $('bCtl').onclick = $('pCtl').onclick = () => panel('ctlPanel', true);
 $('bSet').onclick = $('pSet').onclick = () => { fillSettings(); panel('setPanel', true); };
-function fillSettings() { const s = G.settings; $('sRes').value = String(s.scale ?? 1); $('sDyn').value = String(s.dyn ?? 0); $('sShadow').value = String(s.shadows ?? 1); $('sBloom').value = String(s.bloom ?? 1); $('sAA').value = String(s.aa ?? 1); $('sGrass').value = String(s.grass ?? 1); $('sWeather').value = String(s.weather ?? 1); $('sClouds').value = String(s.clouds ?? 1); $('sSens').value = s.sens; $('sInv').value = s.inv; $('sVol').value = s.vol; }
-for (const id of ['sRes', 'sDyn', 'sShadow', 'sBloom', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol']) $(id).addEventListener('input', () => {
-  const s = G.settings; s.res = 'native'; s.scale = +$('sRes').value; s.dyn = +$('sDyn').value; s.shadows = +$('sShadow').value; s.bloom = +$('sBloom').value; s.aa = +$('sAA').value; s.grass = +$('sGrass').value; s.weather = +$('sWeather').value; s.clouds = +$('sClouds').value; s.sens = +$('sSens').value; s.inv = +$('sInv').value; s.vol = +$('sVol').value;
+function fillSettings() { const s = G.settings; $('sRes').value = String(s.scale ?? 1); $('sDyn').value = String(s.dyn ?? 0); $('sShadow').value = String(s.shadows ?? 1); $('sBloom').value = String(s.bloom ?? 1); $('sAA').value = String(s.aa ?? 1); $('sGrass').value = String(s.grass ?? 1); $('sWeather').value = String(s.weather ?? 1); $('sClouds').value = String(s.clouds ?? 1); $('sSens').value = s.sens; $('sInv').value = s.inv; $('sVol').value = s.vol; $('sTouch').value = s.touch ?? 'auto'; }
+for (const id of ['sRes', 'sDyn', 'sShadow', 'sBloom', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol', 'sTouch']) $(id).addEventListener('input', () => {
+  const s = G.settings; s.res = 'native'; s.scale = +$('sRes').value; s.dyn = +$('sDyn').value; s.shadows = +$('sShadow').value; s.bloom = +$('sBloom').value; s.aa = +$('sAA').value; s.grass = +$('sGrass').value; s.weather = +$('sWeather').value; s.clouds = +$('sClouds').value; s.sens = +$('sSens').value; s.inv = +$('sInv').value; s.vol = +$('sVol').value; s.touch = $('sTouch').value;
   applySettings(); store.set(SET, s);
 });
 function applySettings() {
   const s = G.settings; setVolume(s.vol); resize();
   grassRange(s.grass ?? 1);
+  hintTexts();
 }
 function toggleMap(relock = true) {
   if (!mapOpen) { const has = hasMap(); $('map').classList.toggle('nomap', !has); if (has) drawMap(true); mapOpen = true; $('map').classList.remove('hide'); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } }
@@ -363,7 +372,8 @@ function journalBar() {
   if (cur && cur !== lastTab) { lastTab = cur; try { localStorage.setItem('blightwick.jtab', cur); } catch (e) { /* private mode */ } }
   if (cur) for (const b of bar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === cur);
 }
-for (const b of $('jtabs').querySelectorAll('button')) b.onclick = (e) => { e.stopPropagation(); journal(b.dataset.tab); };
+for (const b of $('jtabs').querySelectorAll('button[data-tab]')) b.onclick = (e) => { e.stopPropagation(); journal(b.dataset.tab); };
+$('jClose').onclick = (e) => { e.stopPropagation(); escape(); };
 function hasMap() { if (G.bossMapRead || G.mineMapRead || (G.notePins && G.notePins.length)) return true; for (const k in P.eq) { const it = P.eq[k]; if (it?.cargo?.items.some((i) => ITEMS[i.t]?.cat === 'map')) return true; } return false; }
 
 // ---------------- save / load ----------------
@@ -474,6 +484,7 @@ G.onBossDead = (b) => {
   saveGame();
 };
 G.interact = interact;
+G.useHot = useHot;
 // every castle has its warden; the nearest built castle is the one that matters (stream.js picks it)
 G.deadCastles = new Set();
 G.unlockedDoors = new Set();
@@ -683,6 +694,7 @@ function frame(now) {
   G.prof.calls = (G.prof.calls || 0) + renderer.info.render.calls; G.prof.tris = (G.prof.tris || 0) + renderer.info.render.triangles;
   pfCpu += performance.now() - fT0;
   journalBar();
+  updateTouchUI(P, G.menuOpen());
   perfOverlay(now);
   G.input.pressed.clear(); G.input.lookX = 0; G.input.lookY = 0;
 }
@@ -702,10 +714,11 @@ function perfOverlay(now) {
 const modsDo = (fn, arg) => { for (const m of G.mods) { try { m[fn]?.(arg); } catch (e) { console.error(m.name, fn, e); } } };
 // ---------------- boot ----------------
 async function boot() {
-  // frame-rate readout on by default while we tune performance (F3 toggles it)
-  G.showPerf = true; $('perf').classList.remove('hide');
+  // frame-rate readout on by default on desktop while tuning performance (F3 toggles it); off on phones to keep HUD clear
+  G.showPerf = !isTouchDevice(); $('perf').classList.toggle('hide', !G.showPerf);
   $('perf').style.whiteSpace = 'pre';
   const s = store.get(SET); if (s && s.v >= 3) Object.assign(G.settings, s); else if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
+  initTouch({ openBag: () => journal('inv'), openMap: () => journal('map'), openPause: () => pause(true), onResize: resize });
   initRenderer(canvas);
   // which graphics device the browser is drawing with: remote desktops and some laptops fall back to software
   try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); G.gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { G.gpu = 'unknown'; }
@@ -746,8 +759,8 @@ async function boot() {
 window.__G = G; window.__W = W; G.prof = {};
 // browsers start sound only after a gesture; the first click or key wakes it
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (G.mode === 'play') initAudio(); }, { capture: true });
-// turn the figure in the character creator
-canvas.addEventListener('pointerdown', (e) => { if (G.mode === 'create' && cr) { cr.drag = true; canvas.setPointerCapture?.(e.pointerId); } });
+// turn the figure in the character creator (tracks clientX delta so touch dragging works on mobile)
+canvas.addEventListener('pointerdown', (e) => { if (G.mode === 'create' && cr) { cr.drag = true; cr.lastX = e.clientX; canvas.setPointerCapture?.(e.pointerId); } });
 addEventListener('pointerup', () => { if (cr) cr.drag = false; });
-addEventListener('pointermove', (e) => { if (G.mode === 'create' && cr && cr.drag) cr.yaw += e.movementX * 0.012; });
+addEventListener('pointermove', (e) => { if (G.mode === 'create' && cr && cr.drag) { const dx = Number.isFinite(cr.lastX) ? e.clientX - cr.lastX : e.movementX; cr.lastX = e.clientX; cr.yaw += dx * 0.012; } });
 boot().catch((e) => { console.error(e); $('load').textContent = 'Something went wrong: ' + e.message; });

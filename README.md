@@ -36,9 +36,9 @@
 - **Foraging, hunting & campcraft:** Fell trees for firewood, build campfires, hunt beasts, roast meat (at campfires or rare town cooking pots), forage cave mushrooms, and fletch arrows from firewood, deer antlers, and feathers.
 - **Interactive map & compass:** Place and clear custom map waypoints that track live on your HUD compass.
 
-### Character Creator & Full Controller Support
+### Character Creator, Controller & Mobile Support
 - Customize name, body, build, age, height, skin tone, detailed face sliders, hairstyles (with lightweight hair physics), hair colour, beard, and world seed.
-- Seamless **keyboard + mouse** and **gamepad** (Dark Souls–style layout) support across gameplay, menus, grid inventory, and map cursor navigation.
+- Seamless **keyboard + mouse**, **gamepad** (Dark Souls–style layout), and **mobile phone touch controls** (auto-detected on touch devices or toggleable in Settings: virtual joystick, swipe camera look, combat buttons, tappable quickbar/prompts, and fullscreen mode / PWA Home Screen support to hide the URL bar).
 - Browser-side persistence via `localStorage` with multiple graphics/performance presets (render scale, auto-resolution, shadows, bloom, MSAA, clouds, grass, weather).
 
 ## Controls

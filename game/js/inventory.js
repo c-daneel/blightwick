@@ -640,7 +640,7 @@ export function initInvUI() {
     if (lastClick.id === it.id && t - lastClick.t < 330) { lastClick = { id: -1, t: 0 }; defaultAction(it); return; }
     lastClick = { id: it.id, t };
     const r = ie.getBoundingClientRect();
-    drag = { it, rot: it.rot, ox: ie.dataset.ref ? 20 : clamp(e.clientX - r.left, 0, r.width), oy: ie.dataset.ref ? 20 : clamp(e.clientY - r.top, 0, r.height), sx: e.clientX, sy: e.clientY, started: false };
+    drag = { it, rot: it.rot, ox: ie.dataset.ref ? 20 : clamp(e.clientX - r.left, 0, r.width), oy: ie.dataset.ref ? 20 : clamp(e.clientY - r.top, 0, r.height), sx: e.clientX, sy: e.clientY, started: false, touch: e.pointerType === 'touch', hot: ie.dataset.ref ? +hot?.dataset.hot : -1 };
     if (e.target.closest('.slot')) { drag.ox = 20; drag.oy = 20; }
     e.preventDefault();
   });
@@ -649,7 +649,7 @@ export function initInvUI() {
     if (!INV.open) return;
     if (drag?.sticky) { if (G.pad && drag.pad) return; drag.pad = false; pointTo(e.clientX, e.clientY); return; }
     if (drag) {
-      if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) { drag.started = true; ghostDraw(); hideTip(); }
+      if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > (drag.touch ? 10 : 5)) { drag.started = true; ghostDraw(); hideTip(); }
       if (drag.started) { const g = $('ghost'); g.style.left = e.clientX - drag.ox + 'px'; g.style.top = e.clientY - drag.oy + 'px'; drag.mx = e.clientX; drag.my = e.clientY; preview(targetAt(e.clientX, e.clientY)); }
       return;
     }
@@ -661,6 +661,10 @@ export function initInvUI() {
     const cur = drag;
     drag = null;
     if (cur.started) { const t = targetAt(e.clientX, e.clientY, cur); prevEl?.remove(); prevEl = null; document.querySelectorAll('.slot.drop').forEach((s) => s.classList.remove('drop')); $('ghost').innerHTML = ''; dropOn(t, cur); }
+    else if (cur.touch) {
+      if (cur.hot >= 0) { P.hot[cur.hot] = null; refresh(); }
+      else ctxMenu(cur.it, e.clientX, e.clientY);
+    }
   });
   addEventListener('keydown', (e) => {
     if (drag?.sticky && e.code === 'KeyR') { turnMove(); return; }

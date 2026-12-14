@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0a09">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Blightwick">
+<link rel="manifest" href="./manifest.webmanifest">
 <title>Blightwick</title>
 <meta name="description" content="Blightwick is a 3D low-poly medieval survival action RPG for the browser. Explore a procedurally generated march of walled cities, villages, castles, dungeons, spider woods, and mountain mineshafts with souls-like combat, grid inventory, and crafting.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0a09'/%3E%3Cpath d='M16 4c3 5 6 8.5 6 13a6 6 0 1 1-12 0c0-4.5 3-8 6-13z' fill='%23d89238'/%3E%3Cpath d='M16 11c1.7 2.8 3 4.8 3 7a3 3 0 1 1-6 0c0-2.2 1.3-4.2 3-7z' fill='%23ffe39e'/%3E%3C/svg%3E">
@@ -17,7 +23,10 @@
    LAYOUT: game fills the frame; HUD hugs the corners like a souls game; inventory is three columns: vicinity, body, cargo. */
 :root{color-scheme:dark;--bg:#0b0a09;--ink:#e4dccb;--dim:#9b917f;--line:#5b4a32;--panel:rgba(16,13,10,.9);--blood:#8f1d14;--hp:#a3241a;--st:#4f8a3a;--gold:#c9a45c}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "IM Fell English",Georgia,serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "IM Fell English",Georgia,serif;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+body.touch{touch-action:none}
+body.touch .col,body.touch #creator .cbox,body.touch .panel>div{touch-action:pan-y}
+body.touch .it{touch-action:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 #view{position:fixed;inset:0;width:100%;height:100%;display:block;background:#000;cursor:crosshair}
 #view.retro{image-rendering:pixelated}
@@ -92,6 +101,52 @@ button{font:inherit;color:inherit}
 .num.heal{color:#8fd16a;font-size:20px}
 #perf{position:absolute;right:max(18px,2vw);top:40px;font:12px ui-monospace,monospace;color:#cfe;background:rgba(0,0,0,.55);padding:3px 7px}
 #clock{position:absolute;right:max(18px,2vw);top:max(16px,2vh);font:600 13px Cinzel;color:var(--dim)}
+#touchUI{display:none;position:fixed;inset:0;pointer-events:none;z-index:12;touch-action:none}
+body.touch #touchUI{display:block}
+#tLook{position:fixed;inset:0;pointer-events:auto;touch-action:none;z-index:1}
+#tStick{position:fixed;left:max(18px,calc(12px + env(safe-area-inset-left)));bottom:max(18px,calc(12px + env(safe-area-inset-bottom)));width:124px;height:124px;border-radius:50%;background:radial-gradient(circle,rgba(18,14,10,.32) 0%,rgba(12,10,8,.56) 72%,rgba(107,90,66,.45) 100%);border:1.5px solid rgba(166,138,88,.55);box-shadow:0 0 0 1px rgba(0,0,0,.65),inset 0 0 16px rgba(0,0,0,.5);pointer-events:auto;touch-action:none;z-index:5}
+#tStick::before{content:"";position:absolute;inset:24px;border-radius:50%;border:1px dashed rgba(166,138,88,.25);pointer-events:none}
+#tKnob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:radial-gradient(circle at 38% 34%,rgba(224,196,134,.75),rgba(98,78,46,.82) 70%,rgba(36,28,18,.92));border:1.5px solid rgba(232,202,138,.78);box-shadow:0 3px 10px rgba(0,0,0,.75);pointer-events:none;will-change:transform}
+#tLeftRow{position:fixed;left:max(18px,calc(12px + env(safe-area-inset-left)));bottom:max(152px,calc(146px + env(safe-area-inset-bottom)));display:flex;gap:7px;pointer-events:auto;touch-action:none;z-index:6}
+#tRight{position:fixed;right:max(14px,calc(10px + env(safe-area-inset-right)));bottom:max(14px,calc(10px + env(safe-area-inset-bottom)));width:214px;height:184px;pointer-events:none;touch-action:none;z-index:6}
+#tTop{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,calc(8px + env(safe-area-inset-right)));display:flex;gap:6px;pointer-events:auto;touch-action:none;z-index:10}
+.tb{display:grid;place-items:center;padding:0;border-radius:50%;border:1.5px solid rgba(166,138,88,.62);background:rgba(14,11,8,.62);color:#e4d6b8;font:700 11px/1 Cinzel,serif;letter-spacing:.05em;box-shadow:0 2px 10px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,235,190,.12);pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;cursor:pointer}
+.tb:active,.tb.down{background:rgba(168,128,62,.45);border-color:#f0d494;color:#fff;transform:scale(.94)}
+.tb.on{background:rgba(182,136,56,.42);border-color:#f0cf82;color:#fff4d2;box-shadow:0 0 12px rgba(216,164,68,.45)}
+.tb.pill{width:auto;height:32px;padding:0 10px;border-radius:16px;font-size:11px}
+.tb.topb{width:auto;min-width:34px;height:32px;padding:0 9px;border-radius:8px;font-size:11px;background:rgba(14,11,8,.74)}
+.tb.atk{position:absolute;right:8px;bottom:8px;width:66px;height:66px;font-size:13px;border-color:rgba(218,168,86,.85);background:rgba(48,24,16,.72)}
+.tb.roll{position:absolute;right:86px;bottom:6px;width:52px;height:52px;font-size:11px}
+.tb.jmp{position:absolute;right:150px;bottom:10px;width:46px;height:46px;font-size:10px}
+.tb.blk{position:absolute;right:6px;bottom:86px;width:54px;height:54px;font-size:11px}
+.tb.hvy{position:absolute;right:72px;bottom:76px;width:50px;height:50px;font-size:11px}
+.tb.skl{position:absolute;right:134px;bottom:70px;width:48px;height:48px;font-size:10px;border-color:rgba(202,162,88,.72)}
+.tb.lck{position:absolute;right:74px;bottom:136px;width:42px;height:42px;font-size:10px}
+.tb.swp{position:absolute;right:126px;bottom:130px;width:42px;height:42px;font-size:10px}
+body.touch #cross{display:none}
+body.touch #clickHint{display:none!important}
+body.touch .bars{left:max(12px,calc(8px + env(safe-area-inset-left)));top:max(10px,env(safe-area-inset-top));gap:4px}
+body.touch .bar{height:9px;max-width:min(168px,34vw)}
+body.touch #compass{top:max(6px,env(safe-area-inset-top));width:min(260px,38vw);height:48px}
+body.touch #clock{top:max(48px,calc(42px + env(safe-area-inset-top)));right:max(14px,calc(10px + env(safe-area-inset-right)));font-size:11px}
+body.touch #feed{left:max(12px,calc(8px + env(safe-area-inset-left)));top:max(42px,calc(36px + env(safe-area-inset-top)));font-size:13px;max-width:min(240px,42vw)}
+body.touch #hotbar{bottom:max(10px,env(safe-area-inset-bottom));gap:3px;pointer-events:auto;z-index:8}
+body.touch .hb{width:38px;height:38px;cursor:pointer;touch-action:none}
+body.touch .hb img{max-width:32px;max-height:32px}
+body.touch .hb span{display:none}
+body.touch #status{right:auto;left:50%;transform:translateX(-50%);bottom:max(54px,calc(50px + env(safe-area-inset-bottom)))}
+body.touch #boss{bottom:max(94px,calc(88px + env(safe-area-inset-bottom)));width:min(440px,54vw)}
+body.touch #prompt{top:55%;pointer-events:auto;cursor:pointer;border:1px solid var(--gold);background:rgba(14,11,8,.86);border-radius:999px;padding:8px 18px;font-size:16px;z-index:13}
+body.touch #prompt kbd{display:none}
+body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(12px,calc(8px + env(safe-area-inset-right)));font-size:10px}
+@media (max-width:600px){
+  body.touch #tStick{width:108px;height:108px}
+  body.touch #tLeftRow{bottom:max(134px,calc(128px + env(safe-area-inset-bottom)))}
+  body.touch #tRight{transform:scale(.86);transform-origin:bottom right}
+  body.touch #hotbar{bottom:max(194px,calc(188px + env(safe-area-inset-bottom)))}
+  body.touch #status{bottom:max(240px,calc(234px + env(safe-area-inset-bottom)))}
+  body.touch #compass{top:max(48px,env(safe-area-inset-top));width:min(260px,74vw)}
+}
 </style>
 <div id="hud" class="hide">
   <div class="bars"><div class="bar" id="hpBar"><b></b><i></i></div><div class="bar" id="stBar"><i></i></div></div>
@@ -110,6 +165,31 @@ button{font:inherit;color:inherit}
   <div id="nums"></div>
   <div id="perf" class="hide"></div>
   <div id="clickHint" class="hide">Click or press any key to take control</div>
+  <div id="touchUI">
+    <div id="tLook"></div>
+    <div id="tTop">
+      <button class="tb topb" id="tBag" type="button" aria-label="Inventory">BAG</button>
+      <button class="tb topb" id="tMap" type="button" aria-label="Map">MAP</button>
+      <button class="tb topb" id="tFs" type="button" aria-label="Fullscreen">&#x26F6;</button>
+      <button class="tb topb" id="tPause" type="button" aria-label="Pause">&#x275A;&#x275A;</button>
+    </div>
+    <div id="tLeftRow">
+      <button class="tb pill" id="tSprint" type="button">RUN</button>
+      <button class="tb pill" id="tCrouch" type="button">CRH</button>
+      <button class="tb pill" id="tLight" type="button">LGT</button>
+    </div>
+    <div id="tStick"><div id="tKnob"></div></div>
+    <div id="tRight">
+      <button class="tb atk" id="tAtk" type="button">ATK</button>
+      <button class="tb roll" id="tRoll" type="button">ROLL</button>
+      <button class="tb jmp" id="tJump" type="button">JMP</button>
+      <button class="tb blk" id="tBlk" type="button">BLK</button>
+      <button class="tb hvy" id="tHvy" type="button">HVY</button>
+      <button class="tb skl" id="tSkl" type="button">SKL</button>
+      <button class="tb lck" id="tLock" type="button">LCK</button>
+      <button class="tb swp" id="tSwap" type="button">SWP</button>
+    </div>
+  </div>
 </div>
 
 <style>
@@ -176,7 +256,7 @@ button{font:inherit;color:inherit}
     <p class="hint" id="invHint" data-kb="Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.">Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.</p>
   </div>
 </div>
-<div id="jtabs" class="hide"><span class="jk" data-kb="Q" data-pad="LB">Q</span><button data-tab="inv">Inventory</button><button data-tab="map">Map</button><span class="jk" data-kb="E" data-pad="RB">E</span></div>
+<div id="jtabs" class="hide"><span class="jk" data-kb="Q" data-pad="LB">Q</span><button data-tab="inv">Inventory</button><button data-tab="map">Map</button><span class="jk" data-kb="E" data-pad="RB">E</span><button id="jClose" type="button" aria-label="Close" style="margin-left:6px;padding:4px 10px;border:1px solid #6b5a42;border-radius:4px;color:var(--gold)">&#x2715;</button></div>
 <div id="tip" class="hide"></div>
 <div id="ctx" class="hide"></div>
 <div id="scFade"></div>
@@ -268,6 +348,7 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
       <button class="mb" id="bWorld" disabled>New World</button>
       <button class="mb" id="bCtl">Controls</button>
       <button class="mb" id="bSet">Settings</button>
+      <button class="mb" id="bFs">Fullscreen</button>
     </div>
     <div id="load">Raising the march&hellip;</div>
     <div id="worldRow"><span id="worldInfo"></span></div>
@@ -297,7 +378,7 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
   <p class="chint">Drag to turn. The same seed always makes the same world.</p>
 </div></div>
 <div id="pause" class="hide"><div><h2>Paused</h2><div id="menuBtns2" style="display:grid;gap:4px">
-  <button class="mb" id="pRes">Resume</button><button class="mb" id="pCtl">Controls</button><button class="mb" id="pSet">Settings</button><button class="mb" id="pQuit">Save and leave</button></div></div></div>
+  <button class="mb" id="pRes">Resume</button><button class="mb" id="pFs">Fullscreen</button><button class="mb" id="pCtl">Controls</button><button class="mb" id="pSet">Settings</button><button class="mb" id="pQuit">Save and leave</button></div></div></div>
 
 <div id="ctlPanel" class="panel hide"><div>
   <h2>Controls</h2>
@@ -344,6 +425,8 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
     <label for="sSens">Mouse sensitivity</label><input id="sSens" type="range" min="0.3" max="3" step="0.1">
     <label for="sInv">Invert camera Y</label><select id="sInv"><option value="0">No</option><option value="1">Yes</option></select>
     <label for="sVol">Volume</label><input id="sVol" type="range" min="0" max="1" step="0.05">
+    <label for="sTouch">Mobile controls</label><select id="sTouch"><option value="auto">Auto (touch devices)</option><option value="on">Always on</option><option value="off">Off</option></select>
+    <label for="sFs">Fullscreen</label><button id="sFs" type="button" style="background:#120f0b;border:1px solid var(--line);padding:6px 12px;cursor:pointer;color:var(--gold);min-height:36px">Enter Fullscreen</button>
   </div>
   <button class="mb close" data-close>Close</button>
 </div></div>

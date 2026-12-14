@@ -25,7 +25,11 @@ const HOURS = [[0, 'Matins'], [3, 'Lauds'], [6, 'Prime'], [9, 'Terce'], [12, 'Se
 
 export function initHud() {
   const hb = $('hotbar'); hb.innerHTML = '';
-  for (let i = 0; i < 5; i++) { const d = document.createElement('div'); d.className = 'hb'; d.innerHTML = `<span>${hotKey(i)}</span>`; hb.append(d); }
+  for (let i = 0; i < 5; i++) {
+    const d = document.createElement('div'); d.className = 'hb'; d.innerHTML = `<span>${hotKey(i)}</span>`;
+    d.addEventListener('pointerdown', (e) => { if (!G.touch) return; e.preventDefault(); e.stopPropagation(); G.useHot?.(i); });
+    hb.append(d);
+  }
   const c = $('compass'); c.innerHTML = '';
   for (let i = 0; i < 24; i++) { const d = document.createElement('div'); d.dataset.b = i * 15; d.textContent = i % 6 === 0 ? 'NESW'[i / 6] : i % 2 === 0 ? '·' : ''; if (i % 6 === 0) d.className = 'c'; c.append(d); }
   initFx();
