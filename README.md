@@ -48,8 +48,8 @@
 | Move / Camera | `W A S D` / Mouse (or Arrow keys) | Left Stick / Right Stick |
 | Sprint / Crouch | `Shift` / `C` | Hold `L3` / Hold `R3` |
 | Jump / Roll | `X` / `Space` | `A` / `B` |
-| Light / Heavy Attack | `Left Click` / `F` (or `Ctrl+Click`) | `RB` / `RT` |
-| Block or Aim / Weapon Skill | `Right Click` / `R` | `LB` / `LT` |
+| Light / Heavy Attack | `Left Click` / `Shift+Left Click` (or `F`) | `RB` / `RT` |
+| Block or Aim / Weapon Skill | `Right Click` / `Shift+Right Click` (or `R`) | `LB` / `LT` |
 | Lock On (Switch Target) | `Q` or `Middle Click` (Scroll) | Tap `R3` (Flick Right Stick) |
 | Interact / Quickbar | `E` / `1`–`5` | `X` / `D-Pad` |
 | Swap Loadout / Light Source | `Z` / `T` | Tap `Y` / Hold `Y` |

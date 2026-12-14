@@ -56,8 +56,9 @@ canvas.addEventListener('mousedown', (e) => {
   setInputDevice(false);
   if (G.mode !== 'play' || INV.open || G.paused) return;
   if (!document.pointerLockElement) { lockPointer(); if (!G.noLock) return; }
+  if (e.button === 2 && e.shiftKey) { press('skill'); e.preventDefault(); return; }
   mouseBtn.add(e.button);
-  if (e.button === 0) press(e.ctrlKey || e.altKey ? 'heavy' : 'light');
+  if (e.button === 0) press(e.shiftKey || e.ctrlKey || e.altKey ? 'heavy' : 'light');
   if (e.button === 1) { press('lock'); e.preventDefault(); }
 });
 addEventListener('mouseup', (e) => mouseBtn.delete(e.button));
