@@ -311,6 +311,7 @@ $('pRes').onclick = () => pause(false);
 $('pQuit').onclick = () => { saveGame(); G.paused = false; $('pause').classList.add('hide'); toMenu(); };
 const panel = (id, on) => $(id).classList.toggle('hide', !on);
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { panel('ctlPanel', false); panel('setPanel', false); };
+for (const id of ['ctlPanel', 'setPanel']) $(id).addEventListener('click', (e) => { if (e.target === $(id)) panel(id, false); });
 $('bCtl').onclick = $('pCtl').onclick = () => panel('ctlPanel', true);
 $('bSet').onclick = $('pSet').onclick = () => { fillSettings(); panel('setPanel', true); };
 function fillSettings() { const s = G.settings; $('sRes').value = String(s.scale ?? 1); $('sDyn').value = String(s.dyn ?? 0); $('sShadow').value = String(s.shadows ?? 1); $('sBloom').value = String(s.bloom ?? 1); $('sAA').value = String(s.aa ?? 1); $('sGrass').value = String(s.grass ?? 1); $('sWeather').value = String(s.weather ?? 1); $('sClouds').value = String(s.clouds ?? 1); $('sSens').value = s.sens; $('sInv').value = s.inv; $('sVol').value = s.vol; $('sTouch').value = s.touch ?? 'auto'; }
@@ -352,7 +353,8 @@ $('mapCv').addEventListener('contextmenu', (e) => {
   mapCursorSet(cx, cy);
   if (mapRemoveNear(32)) sfx.ui();
 });
-$('map').addEventListener('click', (e) => { if (e.target.closest('#jtabs') || e.target === $('mapCv')) return; toggleMap(true); });
+$('map').addEventListener('click', (e) => { if (e.target.closest('#jtabs') || e.target === $('mapCv') || e.target === $('mapClear')) return; toggleMap(true); });
+$('mapClear')?.addEventListener('click', (e) => { e.stopPropagation(); if (mapClearMarkers()) sfx.ui(); });
 // ---------------- the journal: tabs over the inventory and the map (more can be added) ----------------
 // Tab/I or M on the keyboard, View on a controller; Q/E or LB/RB move between tabs; the bar shows while any tab is open.
 // It opens on whichever tab was last open (kept between sessions); M still opens straight on the map.
@@ -673,7 +675,8 @@ function frame(now) {
     G.dayTime = 17.25; updateWorld(dt); updateLife(dt);
   } else if (G.mode === 'create' && cr) {
     G.t += dt; G.dayTime = 10.5; updateWorld(dt); updateLife(dt);
-    if (!cr.drag && cr.autoRotate) cr.yaw += dt * 0.22;
+    if (cr.spin) cr.yaw += cr.spin * dt * 2.2;
+    else if (!cr.drag && cr.autoRotate) cr.yaw += dt * 0.22;
     cr.zoom = damp(cr.zoom || 0, cr.tab === 'face' ? 1 : 0, 8, dt);
     const s = cr.spot; previewTick(dt, s.x, s.y, s.z, cr.yaw);
     const a = cr.cam, wide = innerWidth > 700, h = lookScale(cr.look), z = cr.zoom;
@@ -717,7 +720,12 @@ async function boot() {
   // frame-rate readout on by default on desktop while tuning performance (F3 toggles it); off on phones to keep HUD clear
   G.showPerf = !isTouchDevice(); $('perf').classList.toggle('hide', !G.showPerf);
   $('perf').style.whiteSpace = 'pre';
-  const s = store.get(SET); if (s && s.v >= 3) Object.assign(G.settings, s); else if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
+  const s = store.get(SET);
+  if (s && s.v >= 3) Object.assign(G.settings, s);
+  else {
+    if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
+    if (isTouchDevice()) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, bloom: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
+  }
   initTouch({ openBag: () => journal('inv'), openMap: () => journal('map'), openPause: () => pause(true), onResize: resize });
   initRenderer(canvas);
   // which graphics device the browser is drawing with: remote desktops and some laptops fall back to software
@@ -761,6 +769,12 @@ window.__G = G; window.__W = W; G.prof = {};
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (G.mode === 'play') initAudio(); }, { capture: true });
 // turn the figure in the character creator (tracks clientX delta so touch dragging works on mobile)
 canvas.addEventListener('pointerdown', (e) => { if (G.mode === 'create' && cr) { cr.drag = true; cr.lastX = e.clientX; canvas.setPointerCapture?.(e.pointerId); } });
-addEventListener('pointerup', () => { if (cr) cr.drag = false; });
+addEventListener('pointerup', () => { if (cr) { cr.drag = false; cr.spin = 0; } });
 addEventListener('pointermove', (e) => { if (G.mode === 'create' && cr && cr.drag) { const dx = Number.isFinite(cr.lastX) ? e.clientX - cr.lastX : e.movementX; cr.lastX = e.clientX; cr.yaw += dx * 0.012; } });
+for (const [id, dir] of [['cTurnL', -1], ['cTurnR', 1]]) {
+  const b = $(id); if (!b) continue;
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (!cr) return; cr.spin = dir; cr.autoRotate = false; syncAutoRot(); });
+  const stop = () => { if (cr) cr.spin = 0; };
+  b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop);
+}
 boot().catch((e) => { console.error(e); $('load').textContent = 'Something went wrong: ' + e.message; });

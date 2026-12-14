@@ -205,12 +205,19 @@ function buildGround() {
 }
 
 // ---------------- open / close ----------------
+function setInvSec(sec) {
+  const inv = $('inv'), tabs = $('invTabs');
+  if (inv) inv.dataset.sec = sec;
+  if (tabs) for (const b of tabs.querySelectorAll('button[data-sec]')) b.classList.toggle('on', b.dataset.sec === sec);
+}
 export function openInv(ext) {
   INV.open = true; INV.ext = ext || null; $('inv').classList.remove('hide');
+  $('invTabs')?.classList.remove('hide');
+  setInvSec(ext ? 'vic' : 'cargo');
   if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); }
   sfx.ui(); buildGround(); render();
 }
-export function closeInv(relock = true) { INV.open = false; INV.ext = null; $('inv').classList.add('hide'); hideTip(); hideCtx(); cancelDrag(); if (relock) G.relock && G.relock(); }
+export function closeInv(relock = true) { INV.open = false; INV.ext = null; $('inv').classList.add('hide'); $('invTabs')?.classList.add('hide'); $('invMoveBar')?.classList.add('hide'); hideTip(); hideCtx(); cancelDrag(); if (relock) G.relock && G.relock(); }
 export function refresh() { normalize(); if (INV.open) { if (!drag) buildGround(); render(); } G.hudDirty = true; }
 
 // ---------------- rendering ----------------
@@ -356,13 +363,21 @@ function actions(it) {
   A.push(['Move', () => startMove(it)]);
   if (d.stack && it.q > 1) A.push(['Split stack', () => split(it)]);
   if (mine && !P.hot.includes(it.id)) A.push(['Add to quickbar', () => { const i = P.hot.indexOf(null); if (i >= 0) { P.hot[i] = it.id; refresh(); } else msg('Quickbar is full'); }]);
+  if (mine && INV.ext) A.push(['Store in ' + INV.ext.name, () => quickMove(it)]);
   if (!mine) A.push(['Take', () => quickMove(it)]); else A.push(['Drop', () => { const worn = !!locate(it)?.slot; detach(it); dropGround(it); if (worn) spill(it); refresh(); }]);
   return A;
 }
 function ctxMenu(it, x, y) {
   const c = $('ctx'); c.innerHTML = '';
+  if (G.touch) {
+    const info = el('div', 'ctx-info');
+    info.innerHTML = tipFor(it);
+    c.append(info);
+  }
   for (const [label, fn] of actions(it)) { const b = el('button'); b.textContent = label; b.onclick = () => { hideCtx(); fn(); }; c.append(b); }
-  c.classList.remove('hide'); const r = c.getBoundingClientRect(); c.style.left = Math.min(x, innerWidth - r.width - 6) + 'px'; c.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+  c.classList.remove('hide'); const r = c.getBoundingClientRect();
+  c.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  c.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
 }
 function split(it) { const h = Math.floor(it.q / 2); const n = mkItem(it.t, { q: h, cond: it.cond }); const L = locate(it); const cont = L?.cont || null; const s = cont && findSpot(cont, n); if (s) { it.q -= h; n.x = s.x; n.y = s.y; n.rot = s.rot; cont.items.push(n); } else if (give(n)) it.q -= h; refresh(); }
 const fixable = (kind, x) => { const d = ITEMS[x.t]; return x.cond < 100 && !!slotFor(d) && !isJewelry(d) && d.cat !== 'key' && (kind === 'weapon') === (d.cat === 'weapon'); };
@@ -513,9 +528,21 @@ function dropOn(t, cur = drag) {
 // Y turns it, B puts it back. Nothing moves until it is set down.
 let lastPX = innerWidth / 2, lastPY = innerHeight / 2, hintWas = null;
 function moveHint(on) {
-  const h = $('invHint'); if (!h) return;
-  if (on) { if (hintWas == null) hintWas = h.textContent; h.textContent = G.pad ? 'Moving: d-pad or stick to choose where, A to set it down, Y to turn it, B to put it back.' : 'Moving: click where it goes. R turns it. Right-click or Esc puts it back.'; h.classList.add('moveHint'); }
-  else { if (hintWas != null) h.textContent = hintWas; hintWas = null; h.classList.remove('moveHint'); }
+  const h = $('invHint');
+  if (h) {
+    if (on) { if (hintWas == null) hintWas = h.textContent; h.textContent = G.pad ? 'Moving: d-pad or stick to choose where, A to set it down, Y to turn it, B to put it back.' : G.touch ? 'Moving: tap a grid cell or slot to place it. Use Rotate or Cancel below.' : 'Moving: click where it goes. R turns it. Right-click or Esc puts it back.'; h.classList.add('moveHint'); }
+    else { if (hintWas != null) h.textContent = hintWas; hintWas = null; h.classList.remove('moveHint'); }
+  }
+  const bar = $('invMoveBar');
+  if (bar) {
+    const show = !!(on && G.touch && drag?.sticky);
+    bar.classList.toggle('hide', !show);
+    if (show) {
+      const d = ITEMS[drag.it.t];
+      const nm = $('invMoveName'); if (nm) nm.textContent = 'Move: ' + d.name;
+      const rt = $('invRot'); if (rt) rt.classList.toggle('hide', d.w === d.h);
+    }
+  }
 }
 function centre() { const d = ITEMS[drag.it.t]; drag.ox = (drag.rot ? d.h : d.w) * CELL / 2; drag.oy = (drag.rot ? d.w : d.h) * CELL / 2; }
 function startMove(it) {
@@ -627,9 +654,15 @@ G.invPad = {
 onInputDevice(() => { if (INV.open) refresh(); });
 export function initInvUI() {
   const inv = $('inv');
+  const tabs = $('invTabs');
+  if (tabs) {
+    for (const b of tabs.querySelectorAll('button[data-sec]')) b.addEventListener('click', (e) => { e.stopPropagation(); setInvSec(b.dataset.sec); sfx.ui(); });
+  }
+  $('invRot')?.addEventListener('click', (e) => { e.stopPropagation(); if (drag?.sticky) { turnMove(); sfx.ui(); } });
+  $('invCancel')?.addEventListener('click', (e) => { e.stopPropagation(); if (drag?.sticky) { endMove(); sfx.ui(); } });
   inv.addEventListener('contextmenu', (e) => e.preventDefault());
   inv.addEventListener('pointerdown', (e) => {
-    if (drag?.sticky) { e.preventDefault(); if (e.target.closest('#ctx')) return; if (e.button === 2) endMove(); else if (e.button === 0) { drag.pad = false; placeMove(targetAt(e.clientX, e.clientY)); } return; }
+    if (drag?.sticky) { e.preventDefault(); if (e.target.closest('#ctx') || e.target.closest('#invTabs') || e.target.closest('#invMoveBar')) return; if (e.button === 2) endMove(); else if (e.button === 0) { drag.pad = false; placeMove(targetAt(e.clientX, e.clientY)); } return; }
     const ie = e.target.closest('.it'); const hot = e.target.closest('.slot[data-hot]');
     if (!e.target.closest('#ctx')) hideCtx();
     if (e.button === 2) { if (hot && !ie) { P.hot[+hot.dataset.hot] = null; refresh(); } else if (ie && ie.dataset.ref) { P.hot[+hot.dataset.hot] = null; refresh(); } else if (ie) { const it = IDX.get(+ie.dataset.id); if (it) ctxMenu(it, e.clientX, e.clientY); } e.preventDefault(); return; }

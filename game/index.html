@@ -139,6 +139,13 @@ body.touch #boss{bottom:max(94px,calc(88px + env(safe-area-inset-bottom)));width
 body.touch #prompt{top:55%;pointer-events:auto;cursor:pointer;border:1px solid var(--gold);background:rgba(14,11,8,.86);border-radius:999px;padding:8px 18px;font-size:16px;z-index:13}
 body.touch #prompt kbd{display:none}
 body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(12px,calc(8px + env(safe-area-inset-right)));font-size:10px}
+@media (max-height:440px){
+  body.touch #tStick{width:112px;height:112px;left:max(14px,calc(10px + env(safe-area-inset-left)));bottom:max(12px,calc(8px + env(safe-area-inset-bottom)))}
+  body.touch #tLeftRow{bottom:max(134px,calc(128px + env(safe-area-inset-bottom)));left:max(14px,calc(10px + env(safe-area-inset-left)))}
+  body.touch #tRight{transform:scale(.9);transform-origin:bottom right}
+  body.touch #bigText{font-size:clamp(24px,5vw,44px)}
+  body.touch #bigSub{font-size:clamp(14px,1.8vw,18px)}
+}
 @media (max-width:600px){
   body.touch #tStick{width:108px;height:108px}
   body.touch #tLeftRow{bottom:max(134px,calc(128px + env(safe-area-inset-bottom)))}
@@ -197,7 +204,7 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 .col{background:var(--panel);border:1px solid var(--line);padding:12px;overflow:auto;max-height:calc(100vh - 80px);min-width:272px}
 .col h2{margin:0 0 8px;font:600 15px Cinzel;color:var(--gold);letter-spacing:.06em;display:flex;justify-content:space-between;gap:8px}
 .col h2 span{color:var(--dim);font:13px "IM Fell English"}
-.sec{margin-bottom:14px}
+.sec{margin-bottom:14px;max-width:100%;overflow-x:auto}
 .sec h3{margin:0 0 5px;font:15px "IM Fell English";color:var(--ink);display:flex;justify-content:space-between}
 .sec h3 span{color:var(--dim);font-size:13px}
 .grid{position:relative;background-image:linear-gradient(#3a2f22 1px,transparent 1px),linear-gradient(90deg,#3a2f22 1px,transparent 1px);background-size:40px 40px;background-color:#120f0b;border:1px solid #3a2f22;border-right-color:#5a4836;border-bottom-color:#5a4836}
@@ -237,17 +244,43 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 #tip p{margin:2px 0;color:var(--dim)}
 #tip .r-sub{font-size:12px;margin:-1px 0 4px}
 #tip .fx-line{color:#9fd38c}
-#ctx{position:fixed;z-index:31;background:#15110c;border:1px solid var(--gold);display:grid;min-width:140px}
+#ctx{position:fixed;z-index:35;background:#15110c;border:1px solid var(--gold);display:grid;min-width:156px;max-width:min(270px,86vw);max-height:76vh;max-height:calc(100dvh - 20px);overflow-y:auto;box-shadow:0 8px 28px rgba(0,0,0,.85)}
+#ctx .ctx-info{padding:8px 12px 7px;border-bottom:1px solid var(--line);font-size:13px;background:rgba(28,22,15,.9)}
+#ctx .ctx-info h4{margin:0 0 2px;font:600 14px Cinzel;color:var(--gold)}
+#ctx .ctx-info p{margin:2px 0;color:var(--dim);line-height:1.3}
+#ctx .ctx-info .r-sub{font-size:11px;margin:-1px 0 3px}
+#ctx .ctx-info .fx-line{color:#9fd38c}
 #ctx button{background:none;border:0;padding:8px 12px;text-align:left;cursor:pointer;font-size:15px}
-#ctx button:hover{background:#3a2c1c}
+body.touch #ctx button{padding:10px 14px;min-height:40px;font-size:15px;border-bottom:1px solid rgba(91,74,50,.28)}
+#ctx button:hover,#ctx button:active{background:#3a2c1c}
+#invTabs{display:none;position:fixed;top:calc(42px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:29;gap:4px;padding:2px 6px;background:rgba(14,11,8,.94);border:1px solid #5a4a30;border-radius:6px}
+#invTabs button{font:600 12px Cinzel;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;padding:4px 11px;min-height:28px;cursor:pointer}
+#invTabs button.on{color:var(--gold);border-bottom-color:var(--gold)}
+#invMoveBar{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:42;display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(16,13,10,.95);border:1px solid var(--gold);border-radius:8px;box-shadow:0 6px 24px #000}
+#invMoveBar span{font:600 13px Cinzel;color:#e8d8b4;max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#invMoveBar button{font:600 13px Cinzel;background:#261e14;border:1px solid #8a7248;color:var(--gold);padding:5px 11px;min-height:32px;border-radius:5px;cursor:pointer}
 #ghost{position:fixed;z-index:40;pointer-events:none;opacity:.85}
 #scFade{position:fixed;inset:0;z-index:55;background:#080604;pointer-events:none;opacity:0;transition:opacity .16s ease}
 @media(max-width:900px){#inv{grid-template-columns:minmax(0,1fr);justify-content:stretch}.col{min-width:0}}
+@media(max-width:920px),(max-height:540px){
+  body.touch #jtabs{top:max(4px,env(safe-area-inset-top));padding:2px 8px;gap:4px}
+  body.touch #jtabs button{padding:4px 10px;font-size:13px}
+  body.touch #invTabs:not(.hide){display:flex}
+  body.touch #inv{grid-template-columns:minmax(0,min(520px,100%));justify-content:center;padding:calc(78px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow:hidden}
+  body.touch #inv .col{display:none;width:100%;max-height:calc(100vh - 90px);max-height:calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-width:0;padding:10px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+  body.touch #inv[data-sec="vic"] .col[data-sec="vic"],
+  body.touch #inv[data-sec="cargo"] .col[data-sec="cargo"],
+  body.touch #inv[data-sec="body"] .col[data-sec="body"]{display:block}
+  body.touch #doll{grid-template-columns:repeat(3,minmax(70px,84px));gap:5px}
+  body.touch #doll .slot{width:100%;height:64px}
+  body.touch #doll .slot.jewel{height:56px}
+  body.touch .hbs .slot{width:44px;height:44px}
+}
 </style>
-<div id="inv" class="hide">
-  <div class="col" id="vicCol"><h2>Vicinity <span id="vicHint"></span></h2><div id="vic"></div></div>
-  <div class="col"><h2>Cargo <span id="capHint"></span></h2><div id="cargo"></div></div>
-  <div class="col"><h2>Body <span id="wt"></span></h2>
+<div id="inv" class="hide" data-sec="cargo">
+  <div class="col" id="vicCol" data-sec="vic"><h2>Vicinity <span id="vicHint"></span></h2><div id="vic"></div></div>
+  <div class="col" data-sec="cargo"><h2>Cargo <span id="capHint"></span></h2><div id="cargo"></div></div>
+  <div class="col" data-sec="body"><h2>Body <span id="wt"></span></h2>
     <div id="doll"></div>
     <h2 style="margin-top:6px">Quickbar <span>drag items here</span></h2>
     <div class="hbs" id="hbSlots"></div>
@@ -256,6 +289,8 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
     <p class="hint" id="invHint" data-kb="Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.">Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.</p>
   </div>
 </div>
+<div id="invTabs" class="hide"><button data-sec="vic" type="button">Vicinity</button><button data-sec="cargo" class="on" type="button">Cargo</button><button data-sec="body" type="button">Body</button></div>
+<div id="invMoveBar" class="hide"><span id="invMoveName"></span><button id="invRot" type="button">&#x21BB; Rotate</button><button id="invCancel" type="button">&#x2715; Cancel</button></div>
 <div id="jtabs" class="hide"><span class="jk" data-kb="Q" data-pad="LB">Q</span><button data-tab="inv">Inventory</button><button data-tab="map">Map</button><span class="jk" data-kb="E" data-pad="RB">E</span><button id="jClose" type="button" aria-label="Close" style="margin-left:6px;padding:4px 10px;border:1px solid #6b5a42;border-radius:4px;color:var(--gold)">&#x2715;</button></div>
 <div id="tip" class="hide"></div>
 <div id="ctx" class="hide"></div>
@@ -265,7 +300,10 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 <style>
 #map{position:fixed;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center}
 #map canvas{width:min(86vh,92vw);height:min(86vh,92vw);border:10px solid #3b2c1b;box-shadow:0 0 0 2px #000,0 10px 40px #000;image-rendering:auto;cursor:crosshair}
-#map p{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:var(--dim)}
+body.touch #map canvas{width:min(70vh,86vw);height:min(70vh,86vw);border-width:6px}
+#map p{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:var(--dim);margin:0;padding:0 12px;font-size:14px}
+#mapClear{display:none;position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));z-index:32}
+body.touch #map:not(.nomap) #mapClear{display:grid}
 #mapNone{display:none;font:600 22px Cinzel;color:var(--gold);text-align:center;line-height:1.6}#mapNone small{font:400 15px inherit;color:var(--dim)}
 #map.nomap canvas{display:none}#map.nomap #mapNone{display:block}
 #jtabs{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;padding:4px 10px;background:rgba(10,8,6,.85);border:1px solid #5a4a30;border-radius:6px}
@@ -274,7 +312,7 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 #jtabs .jk{font:700 11px Cinzel;color:#cfc6b0;border:1px solid #6b5a42;border-radius:4px;padding:1px 6px;opacity:.85}
 body.pad #jtabs .jk{background:#3a3a3c;border-radius:999px;border-color:rgba(255,255,255,.35);color:#f3efe4}
 </style>
-<div id="map" class="hide"><canvas id="mapCv" width="768" height="768"></canvas><div id="mapNone">You carry no map.<br><small>Look for one in chests, or on the dead.</small></div><p>Click map to place or remove a marker · Right-click to clear · M or Esc to close</p></div>
+<div id="map" class="hide"><canvas id="mapCv" width="768" height="768"></canvas><div id="mapNone">You carry no map.<br><small>Look for one in chests, or on the dead.</small></div><button id="mapClear" class="tb pill" type="button">Clear pins</button><p>Click map to place or remove a marker · Right-click to clear · M or Esc to close</p></div>
 
 <style>
 #menu{position:fixed;inset:0;display:grid;grid-template-rows:1fr auto 1fr;justify-items:center;background:radial-gradient(ellipse at 50% 60%,rgba(0,0,0,.15),rgba(0,0,0,.85));padding:24px}
@@ -310,7 +348,34 @@ body.pad #jtabs .jk{background:#3a3a3c;border-radius:999px;border-color:rgba(255
 .cbtns .mb{font-size:17px;padding:8px 10px}
 #cGo{color:#f1e4c0}
 .chint{margin:6px 0 0;font-size:13px;color:var(--dim);font-style:italic}
-@media(max-width:700px){#creator{align-items:flex-end;justify-content:center}#creator .cbox{max-height:58vh}}
+#cTurnBtns{display:none;position:fixed;left:max(16px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));gap:10px;pointer-events:auto;z-index:16}
+body.touch #cTurnBtns{display:flex}
+#cTurnBtns button{width:46px;height:46px;font-size:20px}
+body.touch input[type=range]{height:28px}
+body.touch .sw button{width:34px;height:34px}
+body.touch .cyc button,body.touch .seg button{min-height:38px}
+@media(max-height:520px){
+  #menu{padding:10px 16px}
+  #menu h1{font-size:clamp(30px,8vh,54px)}
+  #menu .sub{margin-top:4px;font-size:13px}
+  #menuBtns{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px;margin-top:12px}
+  .mb{padding:6px 12px;font-size:16px;min-height:36px}
+  #load{margin-top:10px;font-size:13px}
+  #worldRow{margin-top:4px;font-size:12px}
+  #pause h2{font-size:28px;margin-bottom:10px}
+  #menuBtns2{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px}
+  #creator{padding:8px max(12px,env(safe-area-inset-right))}
+  #creator .cbox{width:min(360px,54vw);max-height:94vh;padding:10px 14px 10px}
+  #creator h2{font-size:18px;margin-bottom:6px}
+  .crow{grid-template-columns:86px 1fr;gap:6px;margin:5px 0;font-size:14px}
+  .frow{grid-template-columns:104px 1fr 30px;gap:6px;margin:4px 0;font-size:14px}
+  .cbtns{margin-top:8px}
+  .cbtns .mb{font-size:15px;padding:6px 8px}
+  .panel>div{padding:14px 16px;max-height:92vh}
+  .panel h2{font-size:17px;margin-bottom:8px}
+  .set{gap:8px 12px;font-size:14px}
+}
+@media(max-width:700px){#creator{align-items:flex-end;justify-content:center}#creator .cbox{max-height:58vh}#cTurnBtns{bottom:auto;top:max(14px,env(safe-area-inset-top))}}
 #worldRow{margin-top:10px;font-size:14px;color:var(--dim);display:flex;gap:10px;align-items:center;justify-content:center}
 #worldRow b{color:#cbbf9f;font-weight:400}
 #seedIn{background:rgba(0,0,0,.35);border:1px solid #4a4030;color:#d8ccb0;font:14px "IM Fell English",serif;padding:4px 8px;width:170px}
@@ -325,9 +390,9 @@ body.pad #jtabs .jk{background:#3a3a3c;border-radius:999px;border-color:rgba(255
 .panel h2{margin:0 0 12px;font:600 20px Cinzel;color:var(--gold)}
 .keys{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px 14px;font-size:15px}
 .keys kbd{font:600 12px Cinzel;border:1px solid #6b5a42;padding:2px 6px;color:var(--gold);white-space:nowrap;justify-self:start}
-body.pad .kbOnly{display:none!important}
+body.pad .kbOnly,body.touch:not(.pad) .kbOnly{display:none!important}
 body.pad,body.pad *{cursor:none!important}
-body.pad .padFocus{outline:2px solid #e8c66a!important;outline-offset:2px;box-shadow:0 0 12px rgba(232,198,106,.55)!important;z-index:2}body.pad .padFocus:not(.it){position:relative}.it.moving{opacity:.3;outline:1px dashed #e8c66a}#invHint.moveHint{color:#e8c66a}body:not(.pad) .padOnly{display:none!important}
+body.pad .padFocus{outline:2px solid #e8c66a!important;outline-offset:2px;box-shadow:0 0 12px rgba(232,198,106,.55)!important;z-index:2}body.pad .padFocus:not(.it){position:relative}.it.moving{opacity:.3;outline:1px dashed #e8c66a}#invHint.moveHint{color:#e8c66a}body:not(.pad) .padOnly{display:none!important}body:not(.touch) .touchOnly,body.pad .touchOnly{display:none!important}
 kbd.pad{font:700 12px Cinzel;border-radius:999px;min-width:22px;height:22px;line-height:20px;text-align:center;padding:0 7px;box-sizing:border-box;display:inline-block;color:#f3efe4;border:1px solid rgba(255,255,255,.35)}
 kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding:0;width:22px}kbd.px{background:#3467b5;padding:0;width:22px}kbd.py{background:#c59a22;padding:0;width:22px;color:#1d1608}kbd.pt{background:#3a3a3c}
 #prompt kbd.pad{margin-right:8px;color:#f3efe4;border-color:rgba(255,255,255,.35)}#prompt kbd.py{color:#1d1608}#prompt small.hold{font-size:11px;opacity:.75;margin:0 8px 0 -4px}
@@ -355,7 +420,9 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
   </div>
   <div></div>
 </div>
-<div id="creator" class="hide"><div class="cbox">
+<div id="creator" class="hide">
+  <div id="cTurnBtns"><button class="tb" id="cTurnL" type="button" aria-label="Turn left">&#x27F2;</button><button class="tb" id="cTurnR" type="button" aria-label="Turn right">&#x27F3;</button></div>
+  <div class="cbox">
   <h2 id="cTitle">Who walks the march?</h2>
   <div class="ctabs" id="cTabs"><button data-ctab="body" class="on">Body</button><button data-ctab="face">Face</button><button id="cAutoRot" type="button" class="on" aria-pressed="true" title="Toggle character auto-rotation">Auto-rotate</button></div>
   <div id="cBodyPane">
@@ -406,9 +473,18 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
     <kbd class="pad pt">View</kbd><span>Journal: inventory and map, on the last tab you had open (LB/RB switch tabs; in the inventory A: actions, X: take or put back, Y: use or equip)</span><kbd class="pad pt">Start</kbd><span>Pause menu</span>
     <kbd class="pad pt">D-pad / stick</kbd><span>Move through menus (A to choose, B to go back)</span>
   </div>
+  <div class="keys touchOnly">
+    <kbd>Left stick</kbd><span>Move</span><kbd>Swipe screen</kbd><span>Rotate camera</span>
+    <kbd>RUN / CRH / LGT</kbd><span>Toggle sprint, crouch, or light</span><kbd>ATK</kbd><span>Light attack (hold to draw bow)</span>
+    <kbd>HVY / SKL</kbd><span>Heavy attack / Weapon skill</span><kbd>BLK</kbd><span>Hold to block or aim bow</span>
+    <kbd>ROLL / JMP</kbd><span>Dodge roll / Jump</span><kbd>LCK / SWP</kbd><span>Lock on / Swap spare weapons</span>
+    <kbd>Tap prompt</kbd><span>Search, pick up, open, cook, drink</span><kbd>Bottom bar</kbd><span>Tap slots to use quickbar items</span>
+    <kbd>BAG / MAP</kbd><span>Tap an item for stats &amp; actions; tap map for pins</span><kbd>&#x26F6; / &#x275A;&#x275A;</kbd><span>Fullscreen (hide URL bar) / Pause</span>
+  </div>
   <p class="hint padOnly">Showing the controller. Touch the keyboard or mouse to see its keys.</p>
+  <p class="hint touchOnly">Showing mobile touch controls. On iPhone/iPad, use Share &rarr; Add to Home Screen for true fullscreen without the URL bar.</p>
   <p class="hint kbOnly">Showing the keyboard and mouse. Touch a controller to see its buttons (Dark Souls 3 layout).</p>
-  <p class="hint">Jump fences, crates, carts and low walls: the dead cannot climb. Hit an unaware corpse from behind for a backstab. Rolling has invincibility frames. Your clothing is your storage: no tunic, no pockets. When you die, everything you carried stays on your body, where you fell.<br><br>Food heals slowly over time; drink heals at once. Swing a hatchet or wood axe at a tree to fell it for firewood, use two bundles from your gear to build a campfire, and press <span class="kbOnly">E</span><span class="padOnly">X</span> at any fire to roast raw meat from the beasts you hunt. Arrows, bolts and knives can usually be picked up again.<br><br>Fletch your own arrows: with a hunting knife in hand or in your pack, right-click firewood to whittle arrow shafts and a deer antler to carve arrowheads. Hens give feathers. One shaft, one head and two feathers make an arrow.<br><br>Every world is different: New World opens the character creator, where you pick your name, sex, build, height, skin, hair and beard, and can type a seed to share a world. New Life lets you make someone new in the same world.</p>
+  <p class="hint">Jump fences, crates, carts and low walls: the dead cannot climb. Hit an unaware corpse from behind for a backstab. Rolling has invincibility frames. Your clothing is your storage: no tunic, no pockets. When you die, everything you carried stays on your body, where you fell.<br><br>Food heals slowly over time; drink heals at once. Swing a hatchet or wood axe at a tree to fell it for firewood, use two bundles from your gear to build a campfire, and press <span class="kbOnly">E</span><span class="padOnly">X</span><span class="touchOnly">the interact prompt</span> at any fire to roast raw meat from the beasts you hunt. Arrows, bolts and knives can usually be picked up again.<br><br>Fletch your own arrows: with a hunting knife in hand or in your pack, use firewood to whittle arrow shafts and a deer antler to carve arrowheads. Hens give feathers. One shaft, one head and two feathers make an arrow.<br><br>Every world is different: New World opens the character creator, where you pick your name, sex, build, height, skin, hair and beard, and can type a seed to share a world. New Life lets you make someone new in the same world.</p>
   <button class="mb close" data-close>Close</button>
 </div></div>
 <div id="setPanel" class="panel hide"><div>
