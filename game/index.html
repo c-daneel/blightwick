@@ -200,7 +200,7 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 </div>
 
 <style>
-#inv{position:fixed;inset:0;background:rgba(5,4,3,.72);display:grid;grid-template-columns:auto auto 300px;justify-content:center;align-content:start;align-items:start;gap:10px;padding:58px max(18px,2vw) 22px;overflow:auto}
+#inv{position:fixed;inset:0;z-index:25;background:rgba(5,4,3,.82);display:grid;grid-template-columns:auto auto 300px;justify-content:center;align-content:start;align-items:start;gap:10px;padding:58px max(18px,2vw) 22px;overflow:auto}
 .col{background:var(--panel);border:1px solid var(--line);padding:12px;overflow:auto;max-height:calc(100vh - 80px);min-width:272px}
 .col h2{margin:0 0 8px;font:600 15px Cinzel;color:var(--gold);letter-spacing:.06em;display:flex;justify-content:space-between;gap:8px}
 .col h2 span{color:var(--dim);font:13px "IM Fell English"}
@@ -253,21 +253,39 @@ body.touch #perf{top:max(68px,calc(62px + env(safe-area-inset-top)));right:max(1
 #ctx button{background:none;border:0;padding:8px 12px;text-align:left;cursor:pointer;font-size:15px}
 body.touch #ctx button{padding:10px 14px;min-height:40px;font-size:15px;border-bottom:1px solid rgba(91,74,50,.28)}
 #ctx button:hover,#ctx button:active{background:#3a2c1c}
-#invTabs{display:none;position:fixed;top:calc(42px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:29;gap:4px;padding:2px 6px;background:rgba(14,11,8,.94);border:1px solid #5a4a30;border-radius:6px}
-#invTabs button{font:600 12px Cinzel;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;padding:4px 11px;min-height:28px;cursor:pointer}
+#invTabs{display:none;gap:4px;padding:2px 6px;background:rgba(14,11,8,.94);border:1px solid #5a4a30;border-radius:6px}
+#invTabs button{font:600 12px Cinzel;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;padding:4px 12px;min-height:30px;cursor:pointer}
 #invTabs button.on{color:var(--gold);border-bottom-color:var(--gold)}
-#invMoveBar{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:42;display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(16,13,10,.95);border:1px solid var(--gold);border-radius:8px;box-shadow:0 6px 24px #000}
+#invMoveBar{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:42;display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(16,13,10,.95);border:1px solid var(--gold);border-radius:8px;box-shadow:0 6px 24px #000}
 #invMoveBar span{font:600 13px Cinzel;color:#e8d8b4;max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #invMoveBar button{font:600 13px Cinzel;background:#261e14;border:1px solid #8a7248;color:var(--gold);padding:5px 11px;min-height:32px;border-radius:5px;cursor:pointer}
 #ghost{position:fixed;z-index:40;pointer-events:none;opacity:.85}
 #scFade{position:fixed;inset:0;z-index:55;background:#080604;pointer-events:none;opacity:0;transition:opacity .16s ease}
 @media(max-width:900px){#inv{grid-template-columns:minmax(0,1fr);justify-content:stretch}.col{min-width:0}}
-@media(max-width:920px),(max-height:540px){
+@media(min-width:620px) and (max-width:960px),(min-width:620px) and (max-height:540px){
   body.touch #jtabs{top:max(4px,env(safe-area-inset-top));padding:2px 8px;gap:4px}
   body.touch #jtabs button{padding:4px 10px;font-size:13px}
-  body.touch #invTabs:not(.hide){display:flex}
-  body.touch #inv{grid-template-columns:minmax(0,min(520px,100%));justify-content:center;padding:calc(78px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow:hidden}
-  body.touch #inv .col{display:none;width:100%;max-height:calc(100vh - 90px);max-height:calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-width:0;padding:10px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+  body.touch #inv{grid-template-columns:minmax(0,1fr) minmax(260px,290px);grid-template-rows:auto 1fr;justify-content:center;align-content:stretch;align-items:stretch;gap:6px 10px;padding:calc(44px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(18px,calc(8px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));overflow:hidden}
+  body.touch #invTabs{display:flex;grid-column:1;grid-row:1;justify-self:start}
+  body.touch #invTabs button[data-sec="body"]{display:none}
+  body.touch #inv .col{width:100%;max-height:none;height:100%;min-width:0;padding:8px 10px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+  body.touch #inv .col[data-sec="vic"],body.touch #inv .col[data-sec="cargo"]{display:none;grid-column:1;grid-row:2}
+  body.touch #inv[data-sec="vic"] .col[data-sec="vic"],
+  body.touch #inv[data-sec="cargo"] .col[data-sec="cargo"],
+  body.touch #inv[data-sec="body"] .col[data-sec="cargo"]{display:block}
+  body.touch #inv .col[data-sec="body"]{display:block;grid-column:2;grid-row:1 / span 2}
+  body.touch #doll{grid-template-columns:repeat(3,minmax(66px,82px));gap:4px;margin-bottom:6px}
+  body.touch #doll .slot{width:100%;height:52px}
+  body.touch #doll .slot.jewel{height:46px}
+  body.touch #doll .swapBtn{width:50px;height:50px;font-size:15px}
+  body.touch .hbs .slot{width:40px;height:40px}
+}
+@media(max-width:619px){
+  body.touch #jtabs{top:max(4px,env(safe-area-inset-top));padding:2px 8px;gap:4px}
+  body.touch #jtabs button{padding:4px 10px;font-size:13px}
+  body.touch #inv{grid-template-columns:minmax(0,min(520px,100%));grid-template-rows:auto 1fr;justify-content:center;align-content:stretch;align-items:stretch;gap:6px;padding:calc(44px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(18px,calc(8px + env(safe-area-inset-bottom))) max(10px,env(safe-area-inset-left));overflow:hidden}
+  body.touch #invTabs{display:flex;grid-column:1;grid-row:1;justify-self:center}
+  body.touch #inv .col{display:none;grid-column:1;grid-row:2;width:100%;max-height:none;height:100%;min-width:0;padding:10px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
   body.touch #inv[data-sec="vic"] .col[data-sec="vic"],
   body.touch #inv[data-sec="cargo"] .col[data-sec="cargo"],
   body.touch #inv[data-sec="body"] .col[data-sec="body"]{display:block}
@@ -278,6 +296,7 @@ body.touch #ctx button{padding:10px 14px;min-height:40px;font-size:15px;border-b
 }
 </style>
 <div id="inv" class="hide" data-sec="cargo">
+  <div id="invTabs"><button data-sec="vic" type="button">Vicinity</button><button data-sec="cargo" class="on" type="button">Cargo</button><button data-sec="body" type="button">Body</button></div>
   <div class="col" id="vicCol" data-sec="vic"><h2>Vicinity <span id="vicHint"></span></h2><div id="vic"></div></div>
   <div class="col" data-sec="cargo"><h2>Cargo <span id="capHint"></span></h2><div id="cargo"></div></div>
   <div class="col" data-sec="body"><h2>Body <span id="wt"></span></h2>
@@ -289,7 +308,6 @@ body.touch #ctx button{padding:10px 14px;min-height:40px;font-size:15px;border-b
     <p class="hint" id="invHint" data-kb="Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.">Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.</p>
   </div>
 </div>
-<div id="invTabs" class="hide"><button data-sec="vic" type="button">Vicinity</button><button data-sec="cargo" class="on" type="button">Cargo</button><button data-sec="body" type="button">Body</button></div>
 <div id="invMoveBar" class="hide"><span id="invMoveName"></span><button id="invRot" type="button">&#x21BB; Rotate</button><button id="invCancel" type="button">&#x2715; Cancel</button></div>
 <div id="jtabs" class="hide"><span class="jk" data-kb="Q" data-pad="LB">Q</span><button data-tab="inv">Inventory</button><button data-tab="map">Map</button><span class="jk" data-kb="E" data-pad="RB">E</span><button id="jClose" type="button" aria-label="Close" style="margin-left:6px;padding:4px 10px;border:1px solid #6b5a42;border-radius:4px;color:var(--gold)">&#x2715;</button></div>
 <div id="tip" class="hide"></div>
@@ -508,6 +526,11 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
 </div></div>
 
 <script type="module">
+document.getElementById('invTabs')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-sec]'); if (!b) return;
+  const inv = document.getElementById('inv'); if (inv) inv.dataset.sec = b.dataset.sec;
+  for (const x of document.querySelectorAll('#invTabs button[data-sec]')) x.classList.toggle('on', x === b);
+});
 const showErr = (m) => {
   const el = document.getElementById('load');
   if (el && (!el.textContent || el.textContent.includes('Raising the march') || el.textContent.includes('Painting'))) {

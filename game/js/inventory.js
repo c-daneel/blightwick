@@ -212,12 +212,11 @@ function setInvSec(sec) {
 }
 export function openInv(ext) {
   INV.open = true; INV.ext = ext || null; $('inv').classList.remove('hide');
-  $('invTabs')?.classList.remove('hide');
   setInvSec(ext ? 'vic' : 'cargo');
   if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); }
   sfx.ui(); buildGround(); render();
 }
-export function closeInv(relock = true) { INV.open = false; INV.ext = null; $('inv').classList.add('hide'); $('invTabs')?.classList.add('hide'); $('invMoveBar')?.classList.add('hide'); hideTip(); hideCtx(); cancelDrag(); if (relock) G.relock && G.relock(); }
+export function closeInv(relock = true) { INV.open = false; INV.ext = null; $('inv').classList.add('hide'); $('invMoveBar')?.classList.add('hide'); hideTip(); hideCtx(); cancelDrag(); if (relock) G.relock && G.relock(); }
 export function refresh() { normalize(); if (INV.open) { if (!drag) buildGround(); render(); } G.hudDirty = true; }
 
 // ---------------- rendering ----------------
