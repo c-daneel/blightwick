@@ -544,7 +544,7 @@ addEventListener('error', (e) => showErr(e.message || (e.filename ? 'failed to l
 addEventListener('unhandledrejection', (e) => showErr(e.reason?.message || String(e.reason || 'unhandled error')));
 (async () => {
   try {
-    await import('./js/main.js');
+    await import('./js/main.js?v=2');
   } catch (e1) {
     console.warn('Initial main.js load failed, retrying once...', e1);
     await new Promise((r) => setTimeout(r, 250));

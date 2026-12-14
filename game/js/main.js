@@ -19,7 +19,7 @@ import './mines_creatures.js';
 import './treasures.js';
 import { updateRanged, clearProjectiles } from './ranged.js';
 import { updateCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
-import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isMobileDevice } from './touch.js';
+import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isMobileDevice } from './touch.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = isMobileDevice() ? 'blightwick.settings.mobile.v1' : 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';

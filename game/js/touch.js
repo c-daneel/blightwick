@@ -14,11 +14,12 @@ export const TOUCH = {
 
 export function isMobileDevice() {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (navigator.userAgentData && navigator.userAgentData.mobile === true) return true;
   const ua = navigator.userAgent || '';
-  const mobileUA = /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-  const iPadOS = navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
-  const coarseOnly = !!(window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia?.('(any-pointer: fine)').matches);
-  return mobileUA || iPadOS || coarseOnly;
+  if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) return true;
+  if (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1) return true;
+  if (/Windows|Macintosh|X11|CrOS/i.test(ua)) return false;
+  return !!(window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia?.('(any-pointer: fine)').matches);
 }
 export const isTouchDevice = isMobileDevice;
 
