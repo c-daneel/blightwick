@@ -12,14 +12,19 @@ export const TOUCH = {
   blkId: null, atkId: null,
 };
 
-let touchSeen = false;
-export function isTouchDevice() {
-  return touchSeen || !!(typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window));
+export function isMobileDevice() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const mobileUA = /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const iPadOS = navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+  const coarseOnly = !!(window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia?.('(any-pointer: fine)').matches);
+  return mobileUA || iPadOS || coarseOnly;
 }
+export const isTouchDevice = isMobileDevice;
 
 export function syncTouchMode() {
   const pref = G.settings?.touch ?? 'auto';
-  const on = pref === 'on' ? true : pref === 'off' ? false : (!G.pad && isTouchDevice());
+  const on = pref === 'on' ? true : pref === 'off' ? false : (!G.pad && isMobileDevice());
   if (G.touch !== on) {
     G.touch = on;
     G.hudDirty = true;
@@ -80,11 +85,6 @@ export async function toggleFullscreen() {
 
 export function initTouch(cb) {
   const press = (a) => G.input.pressed.add(a);
-
-  // Auto-detect real touch input on hybrid devices when touch mode is set to 'auto'
-  addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' && !touchSeen) { touchSeen = true; syncTouchMode(); }
-  }, { capture: true, passive: true });
 
   // Virtual joystick (left thumb)
   const stick = $('tStick'), knob = $('tKnob');

@@ -19,10 +19,10 @@ import './mines_creatures.js';
 import './treasures.js';
 import { updateRanged, clearProjectiles } from './ranged.js';
 import { updateCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
-import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isTouchDevice } from './touch.js';
+import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isMobileDevice } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
-const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';
+const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = isMobileDevice() ? 'blightwick.settings.mobile.v1' : 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
 
 // ---------------- input ----------------
@@ -718,13 +718,14 @@ const modsDo = (fn, arg) => { for (const m of G.mods) { try { m[fn]?.(arg); } ca
 // ---------------- boot ----------------
 async function boot() {
   // frame-rate readout on by default on desktop while tuning performance (F3 toggles it); off on phones to keep HUD clear
-  G.showPerf = !isTouchDevice(); $('perf').classList.toggle('hide', !G.showPerf);
+  const mobile = isMobileDevice();
+  G.showPerf = !mobile; $('perf').classList.toggle('hide', !G.showPerf);
   $('perf').style.whiteSpace = 'pre';
   const s = store.get(SET);
   if (s && s.v >= 3) Object.assign(G.settings, s);
   else {
     if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
-    if (isTouchDevice()) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, bloom: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
+    if (mobile) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, bloom: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
   }
   initTouch({ openBag: () => journal('inv'), openMap: () => journal('map'), openPause: () => pause(true), onResize: resize });
   initRenderer(canvas);

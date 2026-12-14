@@ -328,6 +328,8 @@ body.touch #map:not(.nomap) #mapClear{display:grid}
 #jtabs button{font:600 14px Cinzel;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;padding:5px 14px;cursor:pointer}
 #jtabs button.on{color:var(--gold);border-bottom-color:var(--gold)}#jtabs button:hover{color:#e8dcc0}
 #jtabs .jk{font:700 11px Cinzel;color:#cfc6b0;border:1px solid #6b5a42;border-radius:4px;padding:1px 6px;opacity:.85}
+#jClose{display:none}
+body.touch #jClose{display:inline-block}
 body.pad #jtabs .jk{background:#3a3a3c;border-radius:999px;border-color:rgba(255,255,255,.35);color:#f3efe4}
 </style>
 <div id="map" class="hide"><canvas id="mapCv" width="768" height="768"></canvas><div id="mapNone">You carry no map.<br><small>Look for one in chests, or on the dead.</small></div><button id="mapClear" class="tb pill" type="button">Clear pins</button><p>Click map to place or remove a marker · Right-click to clear · M or Esc to close</p></div>
@@ -373,25 +375,25 @@ body.touch input[type=range]{height:28px}
 body.touch .sw button{width:34px;height:34px}
 body.touch .cyc button,body.touch .seg button{min-height:38px}
 @media(max-height:520px){
-  #menu{padding:10px 16px}
-  #menu h1{font-size:clamp(30px,8vh,54px)}
-  #menu .sub{margin-top:4px;font-size:13px}
-  #menuBtns{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px;margin-top:12px}
-  .mb{padding:6px 12px;font-size:16px;min-height:36px}
-  #load{margin-top:10px;font-size:13px}
-  #worldRow{margin-top:4px;font-size:12px}
-  #pause h2{font-size:28px;margin-bottom:10px}
-  #menuBtns2{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px}
-  #creator{padding:8px max(12px,env(safe-area-inset-right))}
-  #creator .cbox{width:min(360px,54vw);max-height:94vh;padding:10px 14px 10px}
-  #creator h2{font-size:18px;margin-bottom:6px}
-  .crow{grid-template-columns:86px 1fr;gap:6px;margin:5px 0;font-size:14px}
-  .frow{grid-template-columns:104px 1fr 30px;gap:6px;margin:4px 0;font-size:14px}
-  .cbtns{margin-top:8px}
-  .cbtns .mb{font-size:15px;padding:6px 8px}
-  .panel>div{padding:14px 16px;max-height:92vh}
-  .panel h2{font-size:17px;margin-bottom:8px}
-  .set{gap:8px 12px;font-size:14px}
+  body.touch #menu{padding:10px 16px}
+  body.touch #menu h1{font-size:clamp(30px,8vh,54px)}
+  body.touch #menu .sub{margin-top:4px;font-size:13px}
+  body.touch #menuBtns{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px;margin-top:12px}
+  body.touch .mb{padding:6px 12px;font-size:16px;min-height:36px}
+  body.touch #load{margin-top:10px;font-size:13px}
+  body.touch #worldRow{margin-top:4px;font-size:12px}
+  body.touch #pause h2{font-size:28px;margin-bottom:10px}
+  body.touch #menuBtns2{grid-template-columns:repeat(2,minmax(130px,180px));gap:4px 12px}
+  body.touch #creator{padding:8px max(12px,env(safe-area-inset-right))}
+  body.touch #creator .cbox{width:min(360px,54vw);max-height:94vh;padding:10px 14px 10px}
+  body.touch #creator h2{font-size:18px;margin-bottom:6px}
+  body.touch .crow{grid-template-columns:86px 1fr;gap:6px;margin:5px 0;font-size:14px}
+  body.touch .frow{grid-template-columns:104px 1fr 30px;gap:6px;margin:4px 0;font-size:14px}
+  body.touch .cbtns{margin-top:8px}
+  body.touch .cbtns .mb{font-size:15px;padding:6px 8px}
+  body.touch .panel>div{padding:14px 16px;max-height:92vh}
+  body.touch .panel h2{font-size:17px;margin-bottom:8px}
+  body.touch .set{gap:8px 12px;font-size:14px}
 }
 @media(max-width:700px){#creator{align-items:flex-end;justify-content:center}#creator .cbox{max-height:58vh}#cTurnBtns{bottom:auto;top:max(14px,env(safe-area-inset-top))}}
 #worldRow{margin-top:10px;font-size:14px;color:var(--dim);display:flex;gap:10px;align-items:center;justify-content:center}
@@ -519,7 +521,7 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
     <label for="sSens">Mouse sensitivity</label><input id="sSens" type="range" min="0.3" max="3" step="0.1">
     <label for="sInv">Invert camera Y</label><select id="sInv"><option value="0">No</option><option value="1">Yes</option></select>
     <label for="sVol">Volume</label><input id="sVol" type="range" min="0" max="1" step="0.05">
-    <label for="sTouch">Mobile controls</label><select id="sTouch"><option value="auto">Auto (touch devices)</option><option value="on">Always on</option><option value="off">Off</option></select>
+    <label for="sTouch">Mobile controls</label><select id="sTouch"><option value="auto">Auto (phones &amp; tablets)</option><option value="on">Always on</option><option value="off">Off</option></select>
     <label for="sFs">Fullscreen</label><button id="sFs" type="button" style="background:#120f0b;border:1px solid var(--line);padding:6px 12px;cursor:pointer;color:var(--gold);min-height:36px">Enter Fullscreen</button>
   </div>
   <button class="mb close" data-close>Close</button>
