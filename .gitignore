@@ -1,0 +1,13 @@
+# Local browser launcher profile & caches
+.app-profile/
+
+# Python bytecode & cache
+__pycache__/
+*.pyc
+*.pyo
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp

@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blightwick</title>
+<meta name="description" content="Blightwick is a 3D low-poly medieval survival action RPG for the browser. Explore a procedurally generated march of walled cities, villages, castles, dungeons, spider woods, and mountain mineshafts with souls-like combat, grid inventory, and crafting.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0a09'/%3E%3Cpath d='M16 4c3 5 6 8.5 6 13a6 6 0 1 1-12 0c0-4.5 3-8 6-13z' fill='%23d89238'/%3E%3Cpath d='M16 11c1.7 2.8 3 4.8 3 7a3 3 0 1 1-6 0c0-2.2 1.3-4.2 3-7z' fill='%23ffe39e'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>
+/* VOICE: grim, hushed, a ruined chronicle; the game speaks in few words.
+   IDEA: an illuminated plague ledger bound in iron: every panel is a page or a plate of tarnished metal.
+   PICTURE: the live 3D world itself, full-bleed, rendered at PS1 resolution.
+   COLOUR and TYPE: soot black, bone, dried-blood red, verdigris green for stamina; Cinzel for titles, IM Fell English for text.
+   LAYOUT: game fills the frame; HUD hugs the corners like a souls game; inventory is three columns: vicinity, body, cargo. */
+:root{color-scheme:dark;--bg:#0b0a09;--ink:#e4dccb;--dim:#9b917f;--line:#5b4a32;--panel:rgba(16,13,10,.9);--blood:#8f1d14;--hp:#a3241a;--st:#4f8a3a;--gold:#c9a45c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "IM Fell English",Georgia,serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;background:#000;cursor:crosshair}
+#view.retro{image-rendering:pixelated}
+.hide{display:none!important}
+button{font:inherit;color:inherit}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 1px 2px #000}
+.bars{position:absolute;left:max(18px,2vw);top:max(16px,2vh);display:grid;gap:5px}
+.bar{height:11px;background:#1b1611;border:1px solid #6b5a42;box-shadow:0 0 0 1px #000;position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0;transform-origin:left;display:block}
+.bar b{position:absolute;inset:0;transform-origin:left;display:block;background:#d8c9a0;opacity:.55}
+#hpBar i{background:linear-gradient(#c33a2c,#7c160f)}#stBar i{background:linear-gradient(#6aa84f,#2f5d22)}
+#status{position:absolute;right:max(18px,2vw);bottom:max(18px,2.5vh);display:flex;gap:6px;flex-direction:row-reverse}
+.st{width:34px;height:34px;border:1px solid #6b5a42;background:rgba(10,8,6,.75);display:grid;place-items:center;font:700 12px Cinzel,serif;position:relative}
+.st svg{width:22px;height:22px}
+.st em{position:absolute;bottom:-14px;left:0;right:0;text-align:center;font:11px "IM Fell English";font-style:normal;color:var(--dim)}
+#cross{position:absolute;left:max(18px,2vw);bottom:max(18px,2.5vh);width:150px;height:150px}
+.cs{position:absolute;width:62px;height:62px;border:1px solid #6b5a42;background:rgba(10,8,6,.7);display:grid;place-items:center}
+.cs img{max-width:54px;max-height:54px;image-rendering:pixelated}
+.cs small{position:absolute;bottom:1px;right:4px;font-size:12px;color:var(--dim)}
+.cs.r{right:0;top:44px}.cs.l{left:0;top:44px}.cs.q{left:44px;bottom:0}.cs.t{left:44px;top:0;opacity:.55}
+#hotbar{position:absolute;left:50%;bottom:max(16px,2vh);transform:translateX(-50%);display:flex;gap:4px}
+.hb{width:46px;height:46px;border:1px solid #5b4a32;background:rgba(10,8,6,.6);position:relative;display:grid;place-items:center}
+.hb img{max-width:40px;max-height:40px;image-rendering:pixelated}
+.hb span{position:absolute;left:3px;top:1px;font:12px Cinzel;color:var(--dim)}
+.hb.on{border-color:var(--gold)}
+#prompt{position:absolute;left:50%;top:62%;transform:translateX(-50%);font-size:18px;padding:6px 16px;background:linear-gradient(90deg,transparent,rgba(0,0,0,.75),transparent);white-space:nowrap}
+#prompt kbd{font:700 13px Cinzel;border:1px solid var(--gold);padding:0 6px;margin-right:8px;color:var(--gold)}
+#feed{position:absolute;left:max(18px,2vw);top:90px;display:grid;gap:3px;font-size:15px;max-width:340px}
+#feed div{animation:fade 5s forwards}
+@keyframes fade{0%,70%{opacity:1}100%{opacity:0}}
+#compass{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:min(440px,64vw);height:54px;overflow:hidden;border-bottom:1px solid #6b5a4288;mask-image:linear-gradient(90deg,transparent,#000 13%,#000 87%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 13%,#000 87%,transparent)}
+#compass div{position:absolute;top:0;left:0;font:600 14px Cinzel;color:var(--dim);will-change:transform}
+#compass div.c{color:var(--gold)}
+#compass div.cpl{top:19px}
+#compass div.cmk{top:35px;font:700 12px Cinzel,serif;white-space:nowrap;text-shadow:0 1px 3px #000,0 0 6px #000;z-index:2}
+#compass:after{content:"";position:absolute;left:50%;top:16px;width:1px;height:8px;background:var(--gold)}
+#xhair{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
+#xhair i{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:#f3e7c4;box-shadow:0 0 3px #000}
+#xhair b{position:absolute;left:-16px;top:-16px;width:28px;height:28px;border:2px solid rgba(243,231,196,.75);border-radius:50%;box-shadow:0 0 3px #0008;transition:transform .05s linear}
+#xhair span{position:absolute;left:24px;top:8px;white-space:nowrap;font-size:14px;color:#d8ccb0;text-shadow:0 1px 2px #000}
+#lock{position:absolute;left:0;top:0;width:12px;height:12px;margin:-6px 0 0 -6px;will-change:transform;border-radius:50%;background:radial-gradient(#fff 0 30%,#f6e7b8 40%,transparent 70%);box-shadow:0 0 8px #fff8}
+#boss{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);width:min(760px,80vw)}
+#boss p{margin:0 0 3px;font-size:18px}
+#boss .bar{height:13px}#boss .bar i{background:linear-gradient(#b8301f,#6a0f08)}
+#big{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+#big h1{margin:0;font:400 clamp(44px,8vw,96px) Cinzel,serif;letter-spacing:.04em;color:#9c1c12;text-shadow:0 0 30px #000;width:100%;text-align:center;padding:28px 0;background:linear-gradient(90deg,transparent,rgba(0,0,0,.8) 20%,rgba(0,0,0,.8) 80%,transparent);opacity:0;transition:opacity 1.6s}
+#big h1.gold{color:#d9b768}
+#big h1.on{opacity:1}
+#dmg{position:absolute;inset:0;box-shadow:inset 0 0 120px #a00;opacity:0;transition:opacity .4s}
+#clickHint{position:absolute;left:50%;top:44%;transform:translateX(-50%);font-size:17px;padding:6px 16px;background:linear-gradient(90deg,transparent,rgba(0,0,0,.7),transparent);white-space:nowrap}
+#nums{position:absolute;inset:0;overflow:hidden}
+.num{position:absolute;left:0;top:0;font:700 22px Cinzel,serif;color:#f1e6c8;text-shadow:0 2px 0 #000,0 0 6px #000;white-space:nowrap;will-change:transform,opacity}
+.num.crit{color:#f2c14e;font-size:30px}
+.num.hurt{color:#e2493a;font-size:24px}
+.num.block{color:#a9b2bd;font-size:18px}
+.num.heal{color:#8fd16a;font-size:20px}
+#perf{position:absolute;right:max(18px,2vw);top:40px;font:12px ui-monospace,monospace;color:#cfe;background:rgba(0,0,0,.55);padding:3px 7px}
+#clock{position:absolute;right:max(18px,2vw);top:max(16px,2vh);font:600 13px Cinzel;color:var(--dim)}
+</style>
+<div id="hud" class="hide">
+  <div class="bars"><div class="bar" id="hpBar"><b></b><i></i></div><div class="bar" id="stBar"><i></i></div></div>
+  <div id="clock"></div>
+  <div id="compass"></div>
+  <div id="feed"></div>
+  <div id="status"></div>
+  <div id="cross"><div class="cs t" id="csT"></div><div class="cs l" id="csL"></div><div class="cs r" id="csR"></div><div class="cs q" id="csQ"></div></div>
+  <div id="hotbar"></div>
+  <div id="prompt" class="hide"></div>
+  <div id="lock" class="hide"></div>
+  <div id="xhair" class="hide"><i></i><b></b><span id="xammo"></span></div>
+  <div id="boss" class="hide"><p id="bossName"></p><div class="bar"><b></b><i></i></div></div>
+  <div id="dmg"></div>
+  <div id="big"><h1 id="bigText"></h1></div>
+  <div id="nums"></div>
+  <div id="perf" class="hide"></div>
+  <div id="clickHint" class="hide">Click or press any key to take control</div>
+</div>
+
+<style>
+#inv{position:fixed;inset:0;background:rgba(5,4,3,.72);display:grid;grid-template-columns:auto auto 300px;justify-content:center;align-content:start;align-items:start;gap:10px;padding:58px max(18px,2vw) 22px;overflow:auto}
+.col{background:var(--panel);border:1px solid var(--line);padding:12px;overflow:auto;max-height:calc(100vh - 80px);min-width:272px}
+.col h2{margin:0 0 8px;font:600 15px Cinzel;color:var(--gold);letter-spacing:.06em;display:flex;justify-content:space-between;gap:8px}
+.col h2 span{color:var(--dim);font:13px "IM Fell English"}
+.sec{margin-bottom:14px}
+.sec h3{margin:0 0 5px;font:15px "IM Fell English";color:var(--ink);display:flex;justify-content:space-between}
+.sec h3 span{color:var(--dim);font-size:13px}
+.grid{position:relative;background-image:linear-gradient(#3a2f22 1px,transparent 1px),linear-gradient(90deg,#3a2f22 1px,transparent 1px);background-size:40px 40px;background-color:#120f0b;border:1px solid #3a2f22;border-right-color:#5a4836;border-bottom-color:#5a4836}
+.it{position:absolute;overflow:hidden;background:rgba(80,64,44,.35);border:1px solid #6b5a42;cursor:grab}
+.it:hover{background:rgba(120,96,60,.45)}
+.it img{position:absolute;left:50%;top:50%;image-rendering:pixelated;pointer-events:none}
+.it .q{position:absolute;right:3px;bottom:0;font:12px Cinzel;text-shadow:0 1px 1px #000}
+.it .c{position:absolute;left:2px;bottom:2px;width:7px;height:7px;border-radius:50%}
+.prev{position:absolute;pointer-events:none;border:2px solid #6c6;background:rgba(80,160,80,.25);z-index:5}
+.prev.bad{border-color:#c44;background:rgba(160,60,60,.25)}
+#doll{display:grid;grid-template-columns:repeat(3,84px);gap:7px;justify-content:center;margin-bottom:10px}
+.swapBtn{align-self:center;justify-self:center;width:62px;height:62px;border-radius:6px;border:1px solid #5a4a30;background:#1d1812;color:#d9c08a;font:inherit;font-size:20px;line-height:1.1;cursor:pointer}.swapBtn:hover{background:#2a2218}.swapBtn small{font-size:10px;color:#a8946a}
+.slot{width:84px;height:76px;border:1px solid var(--line);background:#120f0b;position:relative;display:grid;place-items:center}
+.slot>em{position:absolute;top:2px;left:5px;font:12px "IM Fell English";color:var(--dim);font-style:normal}
+.slot .it{position:absolute;inset:4px;top:16px}
+.slot.jewel{height:66px;border-color:#6b5733;background:#16120c}
+.slot.jewel>em{color:#bfa46a}
+.slot.jewel .it{inset:3px;top:16px}
+.slot.drop,.slot.jewel.drop{border-color:#6c6}
+.hbs{display:flex;gap:5px;justify-content:center;margin:8px 0}
+.hbs .slot{width:48px;height:48px}.hbs .slot .it{inset:3px}
+.stats{font-size:15px;display:grid;grid-template-columns:1fr auto;gap:2px 10px;border-top:1px solid var(--line);padding-top:8px}
+.stats b{font-weight:400;color:var(--gold)}
+.r-uncommon{color:#7cc47f !important}
+.r-rare{color:#72aef0 !important}
+.r-relic{color:#e6a84c !important}
+.it.r-uncommon{border-color:#4d7a4f}
+.it.r-rare{border-color:#4a6f9c}
+.it.r-relic{border-color:#9e7130;box-shadow:inset 0 0 8px rgba(230,168,76,.2)}
+.fx-sum{margin-top:8px;padding-top:7px;border-top:1px solid var(--line);font-size:13px;line-height:1.45}
+.fx-sum h3{margin:0 0 4px;font:600 12px Cinzel;color:#bfa46a;letter-spacing:.05em}
+.fx-sum ul{margin:0;padding:0;list-style:none;display:grid;gap:1px}
+.fx-sum li{color:#a8c896}
+.hint{color:var(--dim);font-size:13px;margin-top:10px}
+#tip{position:fixed;z-index:30;pointer-events:none;background:#15110c;border:1px solid var(--gold);padding:8px 10px;max-width:260px;font-size:14px}
+#tip h4{margin:0 0 3px;font:600 14px Cinzel;color:var(--gold)}
+#tip p{margin:2px 0;color:var(--dim)}
+#tip .r-sub{font-size:12px;margin:-1px 0 4px}
+#tip .fx-line{color:#9fd38c}
+#ctx{position:fixed;z-index:31;background:#15110c;border:1px solid var(--gold);display:grid;min-width:140px}
+#ctx button{background:none;border:0;padding:8px 12px;text-align:left;cursor:pointer;font-size:15px}
+#ctx button:hover{background:#3a2c1c}
+#ghost{position:fixed;z-index:40;pointer-events:none;opacity:.85}
+#scFade{position:fixed;inset:0;z-index:55;background:#080604;pointer-events:none;opacity:0;transition:opacity .16s ease}
+@media(max-width:900px){#inv{grid-template-columns:minmax(0,1fr);justify-content:stretch}.col{min-width:0}}
+</style>
+<div id="inv" class="hide">
+  <div class="col" id="vicCol"><h2>Vicinity <span id="vicHint"></span></h2><div id="vic"></div></div>
+  <div class="col"><h2>Cargo <span id="capHint"></span></h2><div id="cargo"></div></div>
+  <div class="col"><h2>Body <span id="wt"></span></h2>
+    <div id="doll"></div>
+    <h2 style="margin-top:6px">Quickbar <span>drag items here</span></h2>
+    <div class="hbs" id="hbSlots"></div>
+    <div class="stats" id="stats"></div>
+    <div class="fx-sum hide" id="fxSum"></div>
+    <p class="hint" id="invHint" data-kb="Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.">Drag to move. Right-click for actions. Double-click to use or equip. Shift-click to transfer. R rotates while dragging. Taking off a bag or clothing empties it into your other gear. Tab or Esc to close.</p>
+  </div>
+</div>
+<div id="jtabs" class="hide"><span class="jk" data-kb="Q" data-pad="LB">Q</span><button data-tab="inv">Inventory</button><button data-tab="map">Map</button><span class="jk" data-kb="E" data-pad="RB">E</span></div>
+<div id="tip" class="hide"></div>
+<div id="ctx" class="hide"></div>
+<div id="scFade"></div>
+<div id="ghost"></div>
+
+<style>
+#map{position:fixed;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center}
+#map canvas{width:min(86vh,92vw);height:min(86vh,92vw);border:10px solid #3b2c1b;box-shadow:0 0 0 2px #000,0 10px 40px #000;image-rendering:auto;cursor:crosshair}
+#map p{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:var(--dim)}
+#mapNone{display:none;font:600 22px Cinzel;color:var(--gold);text-align:center;line-height:1.6}#mapNone small{font:400 15px inherit;color:var(--dim)}
+#map.nomap canvas{display:none}#map.nomap #mapNone{display:block}
+#jtabs{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;padding:4px 10px;background:rgba(10,8,6,.85);border:1px solid #5a4a30;border-radius:6px}
+#jtabs button{font:600 14px Cinzel;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;padding:5px 14px;cursor:pointer}
+#jtabs button.on{color:var(--gold);border-bottom-color:var(--gold)}#jtabs button:hover{color:#e8dcc0}
+#jtabs .jk{font:700 11px Cinzel;color:#cfc6b0;border:1px solid #6b5a42;border-radius:4px;padding:1px 6px;opacity:.85}
+body.pad #jtabs .jk{background:#3a3a3c;border-radius:999px;border-color:rgba(255,255,255,.35);color:#f3efe4}
+</style>
+<div id="map" class="hide"><canvas id="mapCv" width="768" height="768"></canvas><div id="mapNone">You carry no map.<br><small>Look for one in chests, or on the dead.</small></div><p>Click map to place or remove a marker · Right-click to clear · M or Esc to close</p></div>
+
+<style>
+#menu{position:fixed;inset:0;display:grid;grid-template-rows:1fr auto 1fr;justify-items:center;background:radial-gradient(ellipse at 50% 60%,rgba(0,0,0,.15),rgba(0,0,0,.85));padding:24px}
+#menu .title{align-self:end;text-align:center}
+#menu h1{margin:0;font:400 clamp(48px,10vw,120px)/1 Cinzel,serif;letter-spacing:.08em;color:#e9dfc6;text-shadow:0 4px 30px #000,0 0 2px #000}
+#creator{position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:flex-end;padding:3vh 4vw}
+#creator.hide{display:none}
+#creator .cbox{pointer-events:auto;width:min(430px,92vw);max-height:94vh;overflow:auto;background:rgba(14,11,8,.84);border:1px solid #4a4030;box-shadow:0 10px 40px #000a;padding:16px 22px 12px;color:#d8ccb0}
+#creator h2{font:400 24px Cinzel,serif;letter-spacing:.06em;margin:0 0 10px;color:#e9dfc6}
+.ctabs{display:flex;gap:6px;margin-bottom:10px;border-bottom:1px solid #4a4030;padding-bottom:6px}
+.ctabs button{flex:1;background:rgba(0,0,0,.3);border:1px solid #4a4030;color:#cbbf9f;font:600 14px Cinzel,serif;letter-spacing:.06em;padding:5px 10px;cursor:pointer;min-height:30px}
+.ctabs button.on{border-color:#c9a861;color:#f1e4c0;background:rgba(150,110,50,.28)}
+#cAutoRot{flex:0 0 auto;font:14px "IM Fell English",serif;letter-spacing:0;padding:5px 10px}
+.crow{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:10px;margin:8px 0;font-size:16px}
+.frow{display:grid;grid-template-columns:116px 1fr 34px;align-items:center;gap:8px;margin:5px 0;font-size:15px}
+.frow label{color:var(--dim)}
+.frow span{font:12px Cinzel,serif;color:var(--dim);text-align:right}
+.frow input[type=range]{width:100%;accent-color:#b08a4a}
+.freset{margin-top:6px;width:100%;background:rgba(0,0,0,.3);border:1px solid #4a4030;color:#cbbf9f;font:14px "IM Fell English",serif;padding:4px 10px;cursor:pointer;min-height:30px}
+.freset:hover{border-color:#c9a861;color:#f1e4c0}
+.crow label{color:var(--dim)}
+.crow input[type=text],.crow input:not([type]){background:rgba(0,0,0,.35);border:1px solid #4a4030;color:#e2d7bb;font:16px "IM Fell English",serif;padding:5px 8px;min-width:0}
+.crow input[type=range]{width:100%;accent-color:#b08a4a}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button,.cyc button{background:rgba(0,0,0,.3);border:1px solid #4a4030;color:#cbbf9f;font:15px "IM Fell English",serif;padding:5px 11px;cursor:pointer;min-height:32px}
+.seg button.on{border-color:#c9a861;color:#f1e4c0;background:rgba(150,110,50,.25)}
+.cyc{display:grid;grid-template-columns:34px 1fr 34px;align-items:center;text-align:center}
+.cyc span{color:#e2d7bb}
+.sw{display:flex;gap:6px;flex-wrap:wrap}
+.sw button{width:28px;height:28px;border:2px solid #2a241c;cursor:pointer;padding:0}
+.sw button.on{border-color:#f1e4c0;box-shadow:0 0 0 1px #000}
+.cbtns{display:flex;justify-content:space-between;margin-top:14px}
+.cbtns .mb{font-size:17px;padding:8px 10px}
+#cGo{color:#f1e4c0}
+.chint{margin:6px 0 0;font-size:13px;color:var(--dim);font-style:italic}
+@media(max-width:700px){#creator{align-items:flex-end;justify-content:center}#creator .cbox{max-height:58vh}}
+#worldRow{margin-top:10px;font-size:14px;color:var(--dim);display:flex;gap:10px;align-items:center;justify-content:center}
+#worldRow b{color:#cbbf9f;font-weight:400}
+#seedIn{background:rgba(0,0,0,.35);border:1px solid #4a4030;color:#d8ccb0;font:14px "IM Fell English",serif;padding:4px 8px;width:170px}
+#menu .sub{margin:10px 0 0;font-style:italic;font-size:clamp(16px,2vw,21px);color:var(--dim)}
+#menuBtns{display:grid;gap:4px;margin-top:34px;min-width:260px}
+.mb{background:none;border:0;padding:9px 18px;font:400 19px Cinzel,serif;letter-spacing:.08em;cursor:pointer;color:#cbbf9f;min-height:44px}
+.mb:hover,.mb:focus-visible{color:#fff;background:linear-gradient(90deg,transparent,rgba(201,164,92,.25),transparent);outline:none}
+.mb:disabled{opacity:.35;cursor:default}
+#load{margin-top:26px;color:var(--dim);font-size:15px;min-height:22px;text-align:center}
+.panel{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.75);padding:16px}
+.panel>div{background:var(--panel);border:1px solid var(--line);padding:20px 24px;max-width:720px;width:100%;max-height:90vh;overflow:auto}
+.panel h2{margin:0 0 12px;font:600 20px Cinzel;color:var(--gold)}
+.keys{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px 14px;font-size:15px}
+.keys kbd{font:600 12px Cinzel;border:1px solid #6b5a42;padding:2px 6px;color:var(--gold);white-space:nowrap;justify-self:start}
+body.pad .kbOnly{display:none!important}
+body.pad,body.pad *{cursor:none!important}
+body.pad .padFocus{outline:2px solid #e8c66a!important;outline-offset:2px;box-shadow:0 0 12px rgba(232,198,106,.55)!important;z-index:2}body.pad .padFocus:not(.it){position:relative}.it.moving{opacity:.3;outline:1px dashed #e8c66a}#invHint.moveHint{color:#e8c66a}body:not(.pad) .padOnly{display:none!important}
+kbd.pad{font:700 12px Cinzel;border-radius:999px;min-width:22px;height:22px;line-height:20px;text-align:center;padding:0 7px;box-sizing:border-box;display:inline-block;color:#f3efe4;border:1px solid rgba(255,255,255,.35)}
+kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding:0;width:22px}kbd.px{background:#3467b5;padding:0;width:22px}kbd.py{background:#c59a22;padding:0;width:22px;color:#1d1608}kbd.pt{background:#3a3a3c}
+#prompt kbd.pad{margin-right:8px;color:#f3efe4;border-color:rgba(255,255,255,.35)}#prompt kbd.py{color:#1d1608}#prompt small.hold{font-size:11px;opacity:.75;margin:0 8px 0 -4px}
+.set{display:grid;grid-template-columns:1fr auto;gap:12px 16px;align-items:center}
+.set select,.set input{font:16px "IM Fell English";background:#120f0b;color:var(--ink);border:1px solid var(--line);padding:6px;min-height:36px}
+.close{margin-top:16px}
+#pause{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55)}
+#pause>div{text-align:center}
+#pause h2{font:400 40px Cinzel;margin:0 0 16px;letter-spacing:.1em}
+@media(max-width:600px){.keys{grid-template-columns:auto 1fr}}
+</style>
+<div id="menu">
+  <div class="title"><h1>Blightwick</h1><p class="sub">The bells have not rung in forty days. The dead walk the march.</p></div>
+  <div style="text-align:center">
+    <div id="menuBtns">
+      <button class="mb" id="bCont" disabled>Continue</button>
+      <button class="mb" id="bNew" disabled>New Life</button>
+      <button class="mb" id="bWorld" disabled>New World</button>
+      <button class="mb" id="bCtl">Controls</button>
+      <button class="mb" id="bSet">Settings</button>
+    </div>
+    <div id="load">Raising the march&hellip;</div>
+    <div id="worldRow"><span id="worldInfo"></span></div>
+  </div>
+  <div></div>
+</div>
+<div id="creator" class="hide"><div class="cbox">
+  <h2 id="cTitle">Who walks the march?</h2>
+  <div class="ctabs" id="cTabs"><button data-ctab="body" class="on">Body</button><button data-ctab="face">Face</button><button id="cAutoRot" type="button" class="on" aria-pressed="true" title="Toggle character auto-rotation">Auto-rotate</button></div>
+  <div id="cBodyPane">
+  <div class="crow"><label for="cName">Name</label><input id="cName" maxlength="18" spellcheck="false" placeholder="Nameless"></div>
+  <div class="crow"><label>Body</label><div class="seg" data-k="sex"><button data-v="m">Man</button><button data-v="f">Woman</button></div></div>
+  <div class="crow"><label>Build</label><div class="seg" data-k="build"><button data-v="slim">Slim</button><button data-v="average">Average</button><button data-v="stout">Stout</button></div></div>
+  <div class="crow"><label>Age</label><div class="seg" data-k="age"><button data-v="young">In their prime</button><button data-v="old">Greying</button></div></div>
+  <div class="crow"><label for="cHeight">Height</label><input id="cHeight" type="range" min="0.92" max="1.08" step="0.01"></div>
+  <div class="crow"><label>Skin</label><div class="sw" data-k="skin"></div></div>
+  <div class="crow"><label>Hair</label><div class="cyc" data-k="hair"><button data-d="-1" aria-label="Previous hair">&lsaquo;</button><span></span><button data-d="1" aria-label="Next hair">&rsaquo;</button></div></div>
+  <div class="crow"><label>Hair colour</label><div class="sw" data-k="hairCol"></div></div>
+  <div class="crow" id="cBeardRow"><label>Beard</label><div class="cyc" data-k="beard"><button data-d="-1" aria-label="Previous beard">&lsaquo;</button><span></span><button data-d="1" aria-label="Next beard">&rsaquo;</button></div></div>
+  <div class="crow" id="cSeedRow"><label for="cSeed">World seed</label><input id="cSeed" maxlength="24" spellcheck="false" placeholder="leave empty for a random world"></div>
+  </div>
+  <div id="cFacePane" class="hide">
+    <div id="cFaceList"></div>
+    <button class="freset" id="cFaceReset" type="button">Reset face</button>
+  </div>
+  <div class="cbtns"><button class="mb" id="cRand">Randomise</button><button class="mb" id="cBack">Back</button><button class="mb" id="cGo">Begin</button></div>
+  <p class="chint">Drag to turn. The same seed always makes the same world.</p>
+</div></div>
+<div id="pause" class="hide"><div><h2>Paused</h2><div id="menuBtns2" style="display:grid;gap:4px">
+  <button class="mb" id="pRes">Resume</button><button class="mb" id="pCtl">Controls</button><button class="mb" id="pSet">Settings</button><button class="mb" id="pQuit">Save and leave</button></div></div></div>
+
+<div id="ctlPanel" class="panel hide"><div>
+  <h2>Controls</h2>
+  <div class="keys kbOnly">
+    <kbd>W A S D</kbd><span>Move</span><kbd>Mouse</kbd><span>Camera (arrow keys too)</span>
+    <kbd>Shift</kbd><span>Sprint</span><kbd>Space</kbd><span>Roll, or backstep when still</span>
+    <kbd>X</kbd><span>Jump (or Space while sprinting)</span><kbd>Attack in the air</kbd><span>Jump attack</span>
+    <kbd>Left click</kbd><span>Light attack (chain for combos)</span><kbd>F / Ctrl+click</kbd><span>Heavy attack</span>
+    <kbd>R</kbd><span>Weapon skill (each kind of weapon has its own)</span><kbd>Z</kbd><span>Swap to your spare weapons</span>
+    <kbd>Right click</kbd><span>Block (hold); aim with a bow or crossbow</span><kbd>Q / Middle</kbd><span>Lock on; wheel switches target</span>
+    <kbd>Hold left click</kbd><span>Draw a bow while aiming, let go to loose</span><kbd>G</kbd><span>Throw a knife</span>
+    <kbd>C</kbd><span>Crouch (quieter, slower)</span><kbd>E</kbd><span>Search, pick up, drink</span>
+    <kbd>Tab / I</kbd><span>Journal, on the last tab you had open (Q / E switch tabs)</span><kbd>1 - 5</kbd><span>Quickbar items</span>
+    <kbd>T</kbd><span>Light or douse candle, torch or lantern</span><kbd>M</kbd><span>Journal: map (if you carry one)</span>
+    <kbd>Esc</kbd><span>Pause</span><kbd>F3</kbd><span>Performance readout</span>
+  </div>
+  <div class="keys padOnly">
+    <kbd>Left stick</kbd><span>Move</span><kbd>Right stick</kbd><span>Camera (flick to switch target)</span>
+    <kbd class="pad pt">L3</kbd><span>Sprint (hold)</span><kbd class="pad pb">B</kbd><span>Roll, or backstep when still</span>
+    <kbd class="pad pa">A</kbd><span>Jump</span><kbd>Attack in the air</kbd><span>Jump attack</span>
+    <kbd class="pad pt">RB</kbd><span>Light attack (hold to draw a bow)</span><kbd class="pad pt">RT</kbd><span>Heavy attack</span>
+    <kbd class="pad pt">LT</kbd><span>Weapon skill</span><kbd class="pad pt">LB</kbd><span>Block (hold); aim a bow or crossbow</span>
+    <kbd class="pad pt">R3</kbd><span>Crouch (hold); tap to lock on</span><kbd class="pad px">X</kbd><span>Search, pick up, drink</span>
+    <kbd class="pad py">Y</kbd><span>Swap to your spare weapons; hold to light or douse your light</span><kbd class="pad pt">D-pad</kbd><span>Quickbar items 1-4</span>
+    <kbd class="pad pt">View</kbd><span>Journal: inventory and map, on the last tab you had open (LB/RB switch tabs; in the inventory A: actions, X: take or put back, Y: use or equip)</span><kbd class="pad pt">Start</kbd><span>Pause menu</span>
+    <kbd class="pad pt">D-pad / stick</kbd><span>Move through menus (A to choose, B to go back)</span>
+  </div>
+  <p class="hint padOnly">Showing the controller. Touch the keyboard or mouse to see its keys.</p>
+  <p class="hint kbOnly">Showing the keyboard and mouse. Touch a controller to see its buttons (Dark Souls 3 layout).</p>
+  <p class="hint">Jump fences, crates, carts and low walls: the dead cannot climb. Hit an unaware corpse from behind for a backstab. Rolling has invincibility frames. Your clothing is your storage: no tunic, no pockets. When you die, everything you carried stays on your body, where you fell.<br><br>Food heals slowly over time; drink heals at once. Swing a hatchet or wood axe at a tree to fell it for firewood, use two bundles from your gear to build a campfire, and press <span class="kbOnly">E</span><span class="padOnly">X</span> at any fire to roast raw meat from the beasts you hunt. Arrows, bolts and knives can usually be picked up again.<br><br>Fletch your own arrows: with a hunting knife in hand or in your pack, right-click firewood to whittle arrow shafts and a deer antler to carve arrowheads. Hens give feathers. One shaft, one head and two feathers make an arrow.<br><br>Every world is different: New World opens the character creator, where you pick your name, sex, build, height, skin, hair and beard, and can type a seed to share a world. New Life lets you make someone new in the same world.</p>
+  <button class="mb close" data-close>Close</button>
+</div></div>
+<div id="setPanel" class="panel hide"><div>
+  <h2>Settings</h2>
+  <div class="set">
+    <label for="sRes">Render resolution</label><select id="sRes"><option value="1">Native (sharp)</option><option value="0.75">75% (faster)</option><option value="0.5">50% (fastest)</option></select>
+    <label for="sDyn">Auto resolution</label><select id="sDyn"><option value="0">Off</option><option value="1">On (lowers it when frames are slow)</option></select>
+    <label for="sShadow">Shadows</label><select id="sShadow"><option value="2">High</option><option value="1">Normal</option><option value="0">Off</option></select>
+    <label for="sBloom">Bloom glow</label><select id="sBloom"><option value="1">On</option><option value="0">Off</option></select>
+    <label for="sAA">Anti-aliasing</label><select id="sAA"><option value="1">On (MSAA)</option><option value="0">Off</option></select>
+    <label for="sWeather">Weather</label><select id="sWeather"><option value="1">Changing (rain, fog, storms)</option><option value="0">Always fair</option></select>
+    <label for="sClouds">Clouds</label><select id="sClouds"><option value="1">Detailed</option><option value="0">Simple (faster)</option></select>
+    <label for="sGrass">Grass</label><select id="sGrass"><option value="2">Lush</option><option value="1">Normal</option><option value="0">Off</option></select>
+    <label for="sSens">Mouse sensitivity</label><input id="sSens" type="range" min="0.3" max="3" step="0.1">
+    <label for="sInv">Invert camera Y</label><select id="sInv"><option value="0">No</option><option value="1">Yes</option></select>
+    <label for="sVol">Volume</label><input id="sVol" type="range" min="0" max="1" step="0.05">
+  </div>
+  <button class="mb close" data-close>Close</button>
+</div></div>
+
+<script type="module">
+const showErr = (m) => {
+  const el = document.getElementById('load');
+  if (el && (!el.textContent || el.textContent.includes('Raising the march') || el.textContent.includes('Painting'))) {
+    el.textContent = 'Boot error: ' + m + ' (' + location.href + ')';
+    el.style.color = '#e88b72';
+  }
+};
+addEventListener('error', (e) => showErr(e.message || (e.filename ? 'failed to load ' + e.filename : 'script error')));
+addEventListener('unhandledrejection', (e) => showErr(e.reason?.message || String(e.reason || 'unhandled error')));
+(async () => {
+  try {
+    await import('./js/main.js');
+  } catch (e1) {
+    console.warn('Initial main.js load failed, retrying once...', e1);
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      await import('./js/main.js?r=' + Date.now());
+    } catch (e2) {
+      console.error('Boot import failed:', e2);
+      showErr(e2?.message || String(e2));
+    }
+  }
+})();
+</script>
+</body>
+</html>

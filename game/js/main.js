@@ -1,0 +1,752 @@
+import { THREE, G, CITY_H, clamp, damp, msg, smooth, keyText, setInputDevice, onInputDevice } from './core.js';
+import { initRenderer, makeTextures, loadAssets, resize, render, updateSky, updateLights, camera, U, MATS, postU, scene, renderer, renderScale, SHADOW_R, gpuMs } from './gfx.js';
+import { loadStars, updateStars } from './stars.js';
+import { initWorld, updateWorld, loadTrees, W, groundH, losClear, grassRange, ckeyXZ, noteTaken, cullNear } from './world.js';
+import { renderIcons, ITEMS, mkItem, addTo, setUid, migrateItems } from './items.js';
+import { P, CAM, initPlayer, spawnPlayer, startKit, updatePlayer, updateCamera, dressPlayer, syncEquipStats, setLook, previewTick, DEFAULT_LOOK, DEFAULT_FACE, normalizeLook, SKINS, HAIRC, lookScale } from './player.js';
+import { Rig, deathPose, locomotion, flushShadows, HAIRS, BEARDS, loadChars } from './rig.js';
+import { updateZombies, spawnAround, clearZombies, makeBoss, wakeBoss, resetBoss } from './zombies.js';
+import { initAudio, updateAudio, setVolume, sfx } from './audio.js';
+import { updateAtmos } from './atmos.js';
+import { capeSettle } from './cape.js';
+import { INV, initInvUI, openInv, closeInv, interact, useHot, dumpAll, updateGround, refresh, findById } from './inventory.js';
+import { initHud, updateHud, updateFx, bigText, hideBig, drawMap, updateNums, mapCursorMove, mapCursorSet, mapCursorToggle, mapRemoveNear, mapClearMarkers, syncCompassMarkers } from './hud.js';
+import { initLife, updateLife } from './life.js';
+import { updateAnimals, populate, clearAnimals, loadAnimals } from './animals.js';
+import './birds.js';
+import './monsters.js';
+import './mines_creatures.js';
+import './treasures.js';
+import { updateRanged, clearProjectiles } from './ranged.js';
+import { updateCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
+
+const $ = (id) => document.getElementById(id);
+const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
+
+// ---------------- input ----------------
+G.input = { move: { x: 0, y: 0 }, lookX: 0, lookY: 0, pressed: new Set(), held: { sprint: false, block: false } };
+const keys = new Set();
+let mapOpen = false;
+const canvas = $('view');
+function press(a) { G.input.pressed.add(a); }
+addEventListener('keydown', (e) => {
+  if (e.code !== 'F3') setInputDevice(false);
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return;
+  keys.add(e.code);
+  if (e.code === 'Escape' && G.mode === 'create') { closeCreator(); return; }
+  if (e.code === 'Escape' && G.mode !== 'play') { panel('ctlPanel', false); panel('setPanel', false); return; }
+  if (G.mode !== 'play') return;
+  if (e.code === 'Escape') { e.preventDefault(); escape(); return; }
+  if (G.paused) return;
+  if (e.code === 'Tab' || e.code === 'KeyI') { e.preventDefault(); if (INV.open) closeInv(); else if (mapOpen) toggleMap(); else if (!P.dead) journal(lastTab); return; }
+  if (e.code === 'KeyM') { if (mapOpen) toggleMap(); else journal('map'); return; }
+  if ((INV.open || mapOpen) && (e.code === 'KeyQ' || e.code === 'KeyE') && !e.repeat) { journalStep(e.code === 'KeyE' ? 1 : -1); return; }
+  if (INV.open || mapOpen) return;
+  if (!document.pointerLockElement && e.code !== 'F3') lockPointer();
+  const map = { Space: 'roll', KeyX: 'jump', KeyF: 'heavy', KeyR: 'skill', KeyZ: 'swap', KeyQ: 'lock', KeyE: 'interact', KeyC: 'crouch', KeyT: 'torch', KeyG: 'throw' };
+  if (map[e.code]) { press(map[e.code]); e.preventDefault(); }
+  if (/^Digit[1-5]$/.test(e.code)) useHot(+e.code[5] - 1);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); G.input.held.block = false; mouseBtn.clear(); });
+const mouseBtn = new Set();
+canvas.addEventListener('mousedown', (e) => {
+  setInputDevice(false);
+  if (G.mode !== 'play' || INV.open || G.paused) return;
+  if (!document.pointerLockElement) { lockPointer(); if (!G.noLock) return; }
+  mouseBtn.add(e.button);
+  if (e.button === 0) press(e.ctrlKey || e.altKey ? 'heavy' : 'light');
+  if (e.button === 1) { press('lock'); e.preventDefault(); }
+});
+addEventListener('mouseup', (e) => mouseBtn.delete(e.button));
+// right-click belongs to the game everywhere on the page (block, item menus); never show the browser's menu
+document.addEventListener('contextmenu', (e) => e.preventDefault(), true);
+addEventListener('mousemove', (e) => {
+  if (Math.abs(e.movementX) + Math.abs(e.movementY) > 6) setInputDevice(false);
+  if (document.pointerLockElement === canvas || (G.noLock && G.mode === 'play' && !INV.open && !mapOpen && !G.paused)) { G.input.lookX += e.movementX; G.input.lookY += e.movementY; }
+});
+function lockFailed() { G.lockFails = (G.lockFails || 0) + 1; if (G.lockFails >= 2 && !G.noLock) { G.noLock = true; if (G.mode === 'play') msg('Mouse capture is blocked here: move the mouse to look, or use the arrow keys.', '#d9963f'); } }
+document.addEventListener('pointerlockerror', lockFailed);
+addEventListener('wheel', (e) => { if (G.mode === 'play' && P.lock && !INV.open) press(e.deltaY > 0 ? 'lockNext' : 'lockPrev'); }, { passive: true });
+function lockPointer() { if (G.pad) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(lockFailed); } catch (e) { lockFailed(); } }
+G.relock = () => { if (G.mode === 'play' && !G.paused) lockPointer(); };
+let lockLostAt = 0;
+document.addEventListener('pointerlockchange', () => {
+  const locked = !!document.pointerLockElement;
+  if (locked) { $('clickHint').classList.add('hide'); return; }
+  if (G.mode === 'play' && !INV.open && !mapOpen && !G.paused && !P.dead && !G.quietUnlock) { lockLostAt = performance.now(); pause(true); }
+  G.quietUnlock = false;
+});
+// Esc closes whatever is open, top-most first, and never re-grabs the mouse in the same keypress
+// (the browser would read that Esc as "release the mouse" and the pause menu would pop open).
+function escape() {
+  if (!$('ctlPanel').classList.contains('hide') || !$('setPanel').classList.contains('hide')) { panel('ctlPanel', false); panel('setPanel', false); return; }
+  if (INV.open && G.invPad.moving()) { G.invPad.moveCancel(); return; }   // Esc puts a moving item back first
+  if (INV.open) { closeInv(false); needControl(); return; }
+  if (mapOpen) { toggleMap(false); needControl(); return; }
+  if (G.paused) { pause(false, false); needControl(); }
+}
+function needControl() { if (!G.pad && !G.noLock && !document.pointerLockElement && G.mode === 'play') $('clickHint').classList.remove('hide'); }
+G.menuOpen = () => INV.open || mapOpen || G.paused;
+
+// ---------------- gamepad: the Dark Souls 3 layout ----------------
+// A jump · B roll (backstep when still) · RB light (hold to draw a bow) · RT heavy · LB block or aim · LT weapon skill
+// hold L3 sprint · hold R3 crouch, tap R3 lock on (flick the right stick to switch target) · X search/pick up
+// Y tap swap loadout, hold torch
+// d-pad quickbar 1-4 · View journal (inventory / map) · Start pause · B closes the inventory or map
+// The pad is read on its own fast timer as well as each frame, and presses are kept until the next frame takes
+// them, so a quick tap is never lost between two frames.
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const PAD = { held: [], since: [], down: [], up: [], gp: null, flick: false, crouching: false, warned: false };
+function readPad() {
+  let pads; try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return null; }
+  // the pad in use is the one touched last (some setups list a second, phantom pad)
+  let gp = null; for (const q of pads) if (q && q.connected && q.buttons.length && (!gp || q.timestamp > gp.timestamp)) gp = q;
+  PAD.gp = gp; if (!gp) return null;
+  if (!G.pad && gp.axes.some((v) => Math.abs(v) > 0.5)) setInputDevice(true);
+  const now = performance.now();
+  for (let i = 0; i < gp.buttons.length; i++) {
+    const bt = gp.buttons[i], v = typeof bt.value === 'number' ? bt.value : bt.pressed ? 1 : 0, was = !!PAD.held[i];
+    // triggers are analogue: a firm squeeze presses, an easing off releases
+    const on = i === BTN.LT || i === BTN.RT ? (was ? v > 0.2 : v > 0.4) : bt.pressed || v > 0.5;
+    if (on && !was) { PAD.down.push(i); PAD.since[i] = now; setInputDevice(true); }
+    if (!on && was) PAD.up.push([i, now - (PAD.since[i] || now)]);
+    PAD.held[i] = on;
+  }
+  return gp;
+}
+setInterval(readPad, 8);
+function pollPad(dt) {
+  const gp = readPad(); if (!gp) { PAD.down.length = 0; PAD.up.length = 0; return null; }
+  if (gp.mapping !== 'standard' && !PAD.warned && G.mode === 'play') { PAD.warned = true; msg('This browser does not map the controller in the standard layout: some buttons may be swapped.', '#d9963f'); }
+  const down = new Set(PAD.down), up = PAD.up.slice(); PAD.down.length = 0; PAD.up.length = 0;
+  const h = (i) => !!PAD.held[i], e = (i) => down.has(i);
+  const dz = (v) => (Math.abs(v) < 0.18 ? 0 : (v - Math.sign(v) * 0.18) / 0.82);
+  const out = { mx: dz(gp.axes[0] || 0), my: -dz(gp.axes[1] || 0), lx: dz(gp.axes[2] || 0), ly: dz(gp.axes[3] || 0), sprint: false, block: false, fire: false };
+  // menus, panels, the inventory and the map: a focus ring the pad moves about (see padUI)
+  if (padUI(dt, e, h, out)) return out;
+  if (G.mode !== 'play') return out;
+  if (e(BTN.START)) { pause(true); return out; }
+  if (e(BTN.VIEW)) { journal(lastTab); return out; }
+  out.sprint = h(BTN.L3); out.block = h(BTN.LB); out.fire = h(BTN.RB);
+  if (e(BTN.A)) press('jump');
+  if (e(BTN.B)) press('dodge');
+  if (e(BTN.RB)) press('light');
+  if (e(BTN.RT)) press('heavy');
+  if (e(BTN.LT)) press('skill');
+  if (e(BTN.X)) press('interact');
+  [BTN.UP, BTN.RIGHT, BTN.DOWN, BTN.LEFT].forEach((b, k) => { if (e(b)) useHot(k); });
+  // Y: a tap swaps to the spare loadout, held lights or douses the torch
+  if (h(BTN.Y) && !PAD.yHeld && performance.now() - (PAD.since[BTN.Y] || 0) > 350) { PAD.yHeld = true; press('torch'); }
+  for (const [i, ms] of up) if (i === BTN.Y) { if (!PAD.yHeld) press(ms > 350 ? 'torch' : 'swap'); PAD.yHeld = false; }   // (a slow frame may miss the hold: judge by how long it was down)
+  // R3: held is crouch, a tap is lock on
+  const r3 = h(BTN.R3) && performance.now() - (PAD.since[BTN.R3] || 0) > 220;
+  if (r3 && !PAD.crouching) { PAD.crouching = true; press('crouchOn'); }
+  for (const [i] of up) if (i === BTN.R3) { if (PAD.crouching) { PAD.crouching = false; press('crouchOff'); } else press('lock'); }
+  if (P.lock && Math.abs(out.lx) > 0.75 && !PAD.flick) { press(out.lx > 0 ? 'lockNext' : 'lockPrev'); PAD.flick = true; } else if (Math.abs(out.lx) < 0.3) PAD.flick = false;
+  return out;
+}
+// ---------------- menus with a controller ----------------
+// Whatever menu is on top (a context menu, a panel, the map, the inventory, the pause menu, the character creator, the
+// title menu) gets a focus ring: the d-pad or left stick moves it to the nearest control that way, A presses it, B goes
+// back. On a list (select) or slider, left and right change the value. In the inventory A opens an item's actions, X
+// moves it across (takes it, or puts it back) and Y uses or equips it. View toggles the journal; Start is the pause menu.
+const UIN = { el: null, key: '', layer: null, dir: null, rep: 0, mem: new Map() };
+const shown = (el) => !!el && !el.classList.contains('hide') && el.getClientRects().length > 0;
+function uiLayer() {
+  if (INV.open && shown($('ctx'))) return $('ctx');
+  for (const id of ['setPanel', 'ctlPanel']) if (shown($(id))) return $(id);
+  if (mapOpen) return $('map');
+  if (INV.open) return $('inv');
+  if (G.paused && shown($('pause'))) return $('pause');
+  if (G.mode === 'create' && shown($('creator'))) return $('creator');
+  if (G.mode === 'menu' && shown($('menu'))) return $('menu');
+  return null;
+}
+const uiItems = (root) => [...root.querySelectorAll('button, select, input, .it')].filter((x) => !x.disabled && x.getClientRects().length && !x.closest('.hide') && getComputedStyle(x).visibility !== 'hidden');
+const uiKey = (x) => (x.classList.contains('it') ? 'it:' + x.dataset.id + (x.dataset.ref ? ':r' : '') : x.id ? '#' + x.id : (x.closest('[data-k]')?.dataset.k || '') + ':' + (x.dataset.v || x.dataset.d || x.textContent.trim()));
+function uiSet(x) {
+  if (UIN.el === x) return;
+  UIN.el?.classList.remove('padFocus');
+  UIN.el = x; UIN.key = x ? uiKey(x) : '';
+  if (!x) { G.invPad?.hideTip(); return; }
+  x.classList.add('padFocus'); x.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  if (x.classList.contains('it')) G.invPad?.tip(x); else G.invPad?.hideTip();
+}
+function uiMove(items, cur, dx, dy) {
+  const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let best = null, bs = 1e9;
+  for (const x of items) {
+    if (x === cur) continue;
+    const q = x.getBoundingClientRect(), vx = q.left + q.width / 2 - cx, vy = q.top + q.height / 2 - cy, along = vx * dx + vy * dy;
+    if (along <= 4) continue;
+    const sc = along + Math.abs(vx * dy - vy * dx) * 2.5; if (sc < bs) { bs = sc; best = x; }
+  }
+  return best;
+}
+function uiNudge(x, d) {   // a select steps through its options, a slider by its step
+  if (x.tagName === 'SELECT') { const n = x.options.length; x.selectedIndex = (x.selectedIndex + d + n) % n; }
+  else { const st = +x.step || 1; x.value = String(Math.min(+x.max, Math.max(+x.min, +x.value + d * st))); }
+  x.dispatchEvent(new Event('input', { bubbles: true })); x.dispatchEvent(new Event('change', { bubbles: true })); sfx.ui();
+}
+function uiBack() {
+  if (INV.open && G.invPad.moving()) { G.invPad.moveCancel(); return; }
+  if (INV.open && shown($('ctx'))) { G.invPad.hideCtx(); return; }
+  for (const id of ['setPanel', 'ctlPanel']) if (shown($(id))) { panel(id, false); return; }
+  if (mapOpen) { toggleMap(false); return; }
+  if (INV.open) { closeInv(false); return; }
+  if (G.paused) { pause(false, false); return; }
+  if (G.mode === 'create') $('cBack').click();
+}
+function padUI(dt, e, h, out) {
+  const layer = uiLayer();
+  if (!layer) { if (UIN.el) uiSet(null); UIN.layer = null; return false; }
+  if (!G.pad) { if (UIN.el) uiSet(null); return true; }   // the ring only once the controller is in use
+  const items = uiItems(layer);
+  // keep the ring on the same thing when the menu redraws, else on the nearest, else the first
+  // (each menu remembers where the ring was, so backing out of Settings lands on Settings again)
+  let fresh = false;
+  if (UIN.layer !== layer || !UIN.el || !UIN.el.isConnected || !items.includes(UIN.el)) {
+    if (UIN.layer && UIN.layer !== layer && UIN.el) UIN.mem.set(UIN.layer, UIN.key);
+    const key = UIN.layer === layer ? UIN.key : UIN.mem.get(layer);
+    const same = key && items.find((x) => uiKey(x) === key);
+    const first = (layer.id === 'creator' && $('cGo')) || items[0] || null;
+    fresh = !UIN.el && !!(same || first);
+    UIN.el?.classList.remove('padFocus'); UIN.el = null; UIN.layer = layer; uiSet(same || first);
+  }
+  const x = UIN.el;
+  // direction: the d-pad, or the left stick with a repeat while held
+  let dir = e(BTN.UP) ? [0, -1] : e(BTN.DOWN) ? [0, 1] : e(BTN.LEFT) ? [-1, 0] : e(BTN.RIGHT) ? [1, 0] : null;
+  const sx = out.mx, sy = -out.my, held = Math.abs(sx) > 0.55 || Math.abs(sy) > 0.55 ? (Math.abs(sx) > Math.abs(sy) ? [Math.sign(sx), 0] : [0, Math.sign(sy)]) : h(BTN.UP) ? [0, -1] : h(BTN.DOWN) ? [0, 1] : h(BTN.LEFT) ? [-1, 0] : h(BTN.RIGHT) ? [1, 0] : null;
+  if (!dir && held) {
+    if (!UIN.dir || UIN.dir[0] !== held[0] || UIN.dir[1] !== held[1]) { UIN.dir = held; UIN.rep = 0.38; if (!(h(BTN.UP) || h(BTN.DOWN) || h(BTN.LEFT) || h(BTN.RIGHT))) dir = held; }
+    else if ((UIN.rep -= dt) <= 0) { UIN.rep = 0.11; dir = held; }
+  } else if (!held) UIN.dir = null;
+  // an item picked up with Move: the stick steps it, A sets it down, Y turns it, B puts it back (the ring waits meanwhile)
+  if (layer.id === 'inv' && G.invPad.moving()) {
+    UIN.el?.classList.remove('padFocus'); G.invPad.hideTip();
+    if (dir) G.invPad.moveStep(dir[0], dir[1]);
+    if (e(BTN.A)) G.invPad.movePlace();
+    if (e(BTN.Y)) G.invPad.moveTurn();
+    if (e(BTN.B)) G.invPad.moveCancel();
+    if (e(BTN.START) || e(BTN.VIEW)) closeInv(false);
+    return true;
+  }
+  // map cursor & waypoint markers on controller: left stick (or D-pad) moves cursor, A places/removes, X removes near, Y clears all
+  if (layer.id === 'map' && !$('map').classList.contains('nomap')) {
+    UIN.el?.classList.remove('padFocus');
+    let mdx = out.mx, mdy = -out.my;
+    if (!mdx && !mdy) {
+      mdx = (h(BTN.RIGHT) ? 1 : 0) - (h(BTN.LEFT) ? 1 : 0);
+      mdy = (h(BTN.DOWN) ? 1 : 0) - (h(BTN.UP) ? 1 : 0);
+    }
+    if (mdx || mdy) mapCursorMove(mdx * 440 * dt, mdy * 440 * dt);
+    if (e(BTN.A)) { mapCursorToggle(); sfx.ui(); }
+    if (e(BTN.X)) { if (mapRemoveNear(36)) sfx.ui(); }
+    if (e(BTN.Y)) { if (mapClearMarkers()) sfx.ui(); }
+    if (e(BTN.B) || e(BTN.START) || e(BTN.VIEW)) toggleMap(false);
+    if (e(BTN.LB)) journalStep(-1);
+    if (e(BTN.RB)) journalStep(1);
+    return true;
+  }
+  if (fresh) return true;   // the first press after the ring appears only shows it
+  if (dir && x) {
+    if (dir[0] && (x.tagName === 'SELECT' || x.type === 'range')) uiNudge(x, dir[0]);
+    else { const n = uiMove(items, x, dir[0], dir[1]); if (n) { uiSet(n); sfx.ui(); } }
+  }
+  if (e(BTN.A) && x) {
+    if (x.classList.contains('it')) G.invPad.menu(x);
+    else if (x.tagName === 'SELECT') uiNudge(x, 1);
+    else if (x.tagName === 'INPUT' && x.type !== 'range') x.focus();
+    else if (x.tagName === 'BUTTON') x.click();
+  }
+  if (x && x.classList.contains('it')) { if (e(BTN.X)) G.invPad.quick(x); if (e(BTN.Y)) G.invPad.use(x); }
+  if (e(BTN.B)) uiBack();
+  if (e(BTN.START)) { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) pause(false, false); else if (G.mode === 'play') pause(true); }
+  if (e(BTN.VIEW) && G.mode === 'play') { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) { pause(false, false); journal(lastTab); } }
+  if ((INV.open || mapOpen) && !shown($('ctx'))) { if (e(BTN.LB)) journalStep(-1); if (e(BTN.RB)) journalStep(1); }
+  return true;
+}
+function gatherInput(dt) {
+  const I = G.input; const pad = pollPad(dt);
+  let mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), my = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+  if (G.paused || mapOpen) { mx = my = 0; }
+  const l = Math.hypot(mx, my); if (l > 1) { mx /= l; my /= l; }
+  if (pad && (pad.mx || pad.my)) { mx = pad.mx; my = pad.my; }
+  I.move.x = mx; I.move.y = my;
+  I.held.sprint = (keys.has('ShiftLeft') || keys.has('ShiftRight') || (pad && pad.sprint)) && !INV.open;
+  I.held.block = (mouseBtn.has(2) || (pad && pad.block)) && !INV.open;
+  I.held.fire = (mouseBtn.has(0) || (pad && pad.fire)) && !INV.open;
+  const ak = 320 * dt; if (keys.has('ArrowLeft')) I.lookX -= ak; if (keys.has('ArrowRight')) I.lookX += ak; if (keys.has('ArrowUp')) I.lookY -= ak * 0.6; if (keys.has('ArrowDown')) I.lookY += ak * 0.6;
+  if (pad && !INV.open) { I.lookX += pad.lx * 900 * dt; I.lookY += pad.ly * 600 * dt; if (pad.lx || pad.ly || pad.mx || pad.my) $('clickHint').classList.add('hide'); }
+}
+
+// ---------------- key hints follow the device last used ----------------
+function hintTexts() {
+  const pad = G.pad;
+  const mp = document.querySelector('#map > p'); if (mp) mp.textContent = pad ? 'Left stick: move cursor · A: place/remove marker · X: remove · Y: clear all · B: close' : 'Click map to place or remove a marker · Right-click to clear · M or Esc to close';
+  for (const k of document.querySelectorAll('#jtabs .jk')) k.textContent = pad ? k.dataset.pad : k.dataset.kb;
+  const ih = $('invHint'); if (ih) ih.textContent = pad ? 'D-pad or stick to pick an item. A: its actions. X: take it or put it back. Y: use or equip. LB/RB: journal tabs. B closes.' : ih.dataset.kb || ih.textContent;
+  if (pad) $('clickHint').classList.add('hide');
+}
+onInputDevice(hintTexts);
+
+// ---------------- menus ----------------
+function pause(on, relock = true) {
+  G.paused = on; $('pause').classList.toggle('hide', !on);
+  if (on) { saveGame(); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } } else if (relock) lockPointer();
+}
+$('pRes').onclick = () => pause(false);
+$('pQuit').onclick = () => { saveGame(); G.paused = false; $('pause').classList.add('hide'); toMenu(); };
+const panel = (id, on) => $(id).classList.toggle('hide', !on);
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { panel('ctlPanel', false); panel('setPanel', false); };
+$('bCtl').onclick = $('pCtl').onclick = () => panel('ctlPanel', true);
+$('bSet').onclick = $('pSet').onclick = () => { fillSettings(); panel('setPanel', true); };
+function fillSettings() { const s = G.settings; $('sRes').value = String(s.scale ?? 1); $('sDyn').value = String(s.dyn ?? 0); $('sShadow').value = String(s.shadows ?? 1); $('sBloom').value = String(s.bloom ?? 1); $('sAA').value = String(s.aa ?? 1); $('sGrass').value = String(s.grass ?? 1); $('sWeather').value = String(s.weather ?? 1); $('sClouds').value = String(s.clouds ?? 1); $('sSens').value = s.sens; $('sInv').value = s.inv; $('sVol').value = s.vol; }
+for (const id of ['sRes', 'sDyn', 'sShadow', 'sBloom', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol']) $(id).addEventListener('input', () => {
+  const s = G.settings; s.res = 'native'; s.scale = +$('sRes').value; s.dyn = +$('sDyn').value; s.shadows = +$('sShadow').value; s.bloom = +$('sBloom').value; s.aa = +$('sAA').value; s.grass = +$('sGrass').value; s.weather = +$('sWeather').value; s.clouds = +$('sClouds').value; s.sens = +$('sSens').value; s.inv = +$('sInv').value; s.vol = +$('sVol').value;
+  applySettings(); store.set(SET, s);
+});
+function applySettings() {
+  const s = G.settings; setVolume(s.vol); resize();
+  grassRange(s.grass ?? 1);
+}
+function toggleMap(relock = true) {
+  if (!mapOpen) { const has = hasMap(); $('map').classList.toggle('nomap', !has); if (has) drawMap(true); mapOpen = true; $('map').classList.remove('hide'); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } }
+  else { mapOpen = false; $('map').classList.add('hide'); if (relock) lockPointer(); }
+}
+G.openMap = () => { if (!mapOpen) toggleMap(false); else drawMap(false); };
+function mapCvPos(ev) {
+  const cv = $('mapCv'), r = cv.getBoundingClientRect();
+  return [(ev.clientX - r.left) * cv.width / (r.width || 1), (ev.clientY - r.top) * cv.height / (r.height || 1)];
+}
+$('mapCv').addEventListener('pointermove', (e) => {
+  if (!mapOpen || $('map').classList.contains('nomap')) return;
+  const [cx, cy] = mapCvPos(e);
+  mapCursorSet(cx, cy);
+});
+$('mapCv').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!mapOpen || $('map').classList.contains('nomap')) return;
+  const [cx, cy] = mapCvPos(e);
+  mapCursorSet(cx, cy);
+  mapCursorToggle();
+  sfx.ui();
+});
+$('mapCv').addEventListener('contextmenu', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (!mapOpen || $('map').classList.contains('nomap')) return;
+  const [cx, cy] = mapCvPos(e);
+  mapCursorSet(cx, cy);
+  if (mapRemoveNear(32)) sfx.ui();
+});
+$('map').addEventListener('click', (e) => { if (e.target.closest('#jtabs') || e.target === $('mapCv')) return; toggleMap(true); });
+// ---------------- the journal: tabs over the inventory and the map (more can be added) ----------------
+// Tab/I or M on the keyboard, View on a controller; Q/E or LB/RB move between tabs; the bar shows while any tab is open.
+// It opens on whichever tab was last open (kept between sessions); M still opens straight on the map.
+const JTABS = ['inv', 'map'];
+const jTab = () => (INV.open ? 'inv' : mapOpen ? 'map' : null);
+let lastTab = (() => { try { const t = localStorage.getItem('blightwick.jtab'); return JTABS.includes(t) ? t : 'inv'; } catch (e) { return 'inv'; } })();
+function journal(tab) {
+  if (P.dead) return;
+  const cur = jTab(); if (cur === tab) return;
+  if (cur === 'inv') closeInv(false); else if (cur === 'map') toggleMap(false);
+  if (tab === 'inv') openInv(); else if (tab === 'map') toggleMap(false);
+  sfx.ui();
+}
+function journalStep(d) { const cur = jTab(); if (!cur) return; journal(JTABS[(JTABS.indexOf(cur) + d + JTABS.length) % JTABS.length]); }
+function journalBar() {
+  const cur = jTab(), bar = $('jtabs'); bar.classList.toggle('hide', !cur);
+  if (cur && cur !== lastTab) { lastTab = cur; try { localStorage.setItem('blightwick.jtab', cur); } catch (e) { /* private mode */ } }
+  if (cur) for (const b of bar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === cur);
+}
+for (const b of $('jtabs').querySelectorAll('button')) b.onclick = (e) => { e.stopPropagation(); journal(b.dataset.tab); };
+function hasMap() { if (G.bossMapRead || G.mineMapRead || (G.notePins && G.notePins.length)) return true; for (const k in P.eq) { const it = P.eq[k]; if (it?.cargo?.items.some((i) => ITEMS[i.t]?.cat === 'map')) return true; } return false; }
+
+// ---------------- save / load ----------------
+// The world itself is remade from the seed; a save keeps only what the player changed, grouped by 64 m chunk:
+// felled trees, opened containers, picked-up placed loot. Plus dropped items, fires, slain wardens and the explored map.
+function worldDeltas() {
+  const D = {}, at = (k) => D[k] || (D[k] = {});
+  for (const c of W.containers) if (c.items) { W.loot[c.id] = c.items; W.lootAt[c.id] = ckeyXZ(c.x, c.z); }
+  for (const [id, items] of Object.entries(W.loot)) (at(W.lootAt[id] ?? 0).loot || (at(W.lootAt[id] ?? 0).loot = {}))[id] = items;
+  for (const s of W.plan.sites) if (s.state === 'built') noteTaken(s);
+  for (const id of W.taken) { const k = W.takenAt[id] ?? 0; (at(k).taken || (at(k).taken = [])).push(id); }
+  for (const id of G.felled) { const k = +String(id).split(':')[0]; (at(k).felled || (at(k).felled = [])).push(id); }
+  return D;
+}
+function applyDeltas(D) {
+  W.loot = {}; W.lootAt = {}; W.taken = new Set(); W.takenAt = {}; const felled = [];
+  for (const [k, d] of Object.entries(D || {})) {
+    for (const [id, items] of Object.entries(d.loot || {})) { W.loot[id] = items; W.lootAt[id] = +k; }
+    for (const id of d.taken || []) { W.taken.add(id); W.takenAt[id] = +k; }
+    for (const id of d.felled || []) felled.push(id);
+  }
+  G.felled = felled; W.felled = new Set(felled);
+}
+function saveGame() {
+  if (G.mode !== 'play' || P.dead) return;
+  const corpses = G.corpses.filter((c) => c.player && !c.boss).map((c) => ({ x: c.x, y: c.y, z: c.z, items: c.cont.items, eq: c.eq, look: c.look }));
+  saveMonsterLoot();
+  const dropped = W.ground.filter((g) => g.item && !g.gid && !g.own).map((g) => ({ x: g.x, y: g.y, z: g.z, ry: g.ry, item: g.item }));
+  store.set(SAVE, { v: 2, seed: W.seed, pos: [P.pos.x, P.pos.z, P.y], yaw: P.yaw, hp: P.hp, regen: P.regen, bleed: P.bleed, fever: P.fever, eq: P.eq, hot: P.hot, day: G.dayTime, t: G.t, look: P.look, corpses, uid: maxId(),
+    deltas: worldDeltas(), felled: G.felled, dropped, fires: saveFires(), castles: [...G.deadCastles], doors: [...G.unlockedDoors], bossMapRead: !!G.bossMapRead, mineMapRead: !!G.mineMapRead, explored: [...W.explored], markers: G.markers || [], notePins: G.notePins || [], lootedStashes: [...(G.lootedStashes || [])] });
+}
+G.saveGame = saveGame;
+// boss hoards and remains are regenerated from the seed by monsters.js; keep what is left in them per world
+const MKEY = 'blightwick_monsters';
+function saveMonsterLoot() { try { const s = JSON.parse(localStorage.getItem(MKEY) || '{}'); if (s.seed !== W.seed) return; s.loot = {}; for (const c of G.corpses) if (c.monster && c.t >= 1e12) s.loot[c.name] = c.cont.items; localStorage.setItem(MKEY, JSON.stringify(s)); } catch (e) { /* storage unavailable */ } }
+function restoreMonsterLoot() {
+  try {
+    const s = JSON.parse(localStorage.getItem(MKEY) || '{}'); if (s.seed !== W.seed || !s.loot) return; migrateItems(s.loot);
+    let id = maxId(); const reid = (it) => { it.id = id++; if (it.cargo) it.cargo.items.forEach(reid); };
+    for (const c of G.corpses) if (c.monster && s.loot[c.name]) { c.cont.items = s.loot[c.name]; c.cont.items.forEach(reid); }
+    setUid(id);
+  } catch (e) { /* storage unavailable */ }
+}
+function maxId() { let m = 0; const walk = (it) => { if (!it) return; m = Math.max(m, it.id); if (it.cargo) it.cargo.items.forEach(walk); }; for (const k in P.eq) walk(P.eq[k]); for (const c of G.corpses) c.cont.items.forEach(walk); return m + 1; }
+function loadGame(s) {
+  migrateItems(s);   // things since renamed (an old ragged cloak is a travelling cloak now)
+  setUid(s.uid || 1);
+  if (s.look) setLook(s.look);
+  for (const k in P.eq) P.eq[k] = s.eq[k] || null;
+  syncEquipStats(true);
+  P.hot = s.hot || [null, null, null, null, null];
+  G.dayTime = s.day ?? 8;
+  G.deadCastles = new Set(s.castles || []); G.bossDead = !!(W.castle && G.deadCastles.has(W.castle.id));
+  G.unlockedDoors = new Set(s.doors || []);
+  G.bossMapRead = !!s.bossMapRead;
+  G.mineMapRead = !!s.mineMapRead;
+  W.explored = new Set(s.explored || []);
+  G.markers = Array.isArray(s.markers) ? s.markers.map((m, i) => ({ ...m, id: m.id || 'mk' + (i + 1), x: +m.x || 0, z: +m.z || 0, col: m.col || '#f0c659' })) : [];
+  G.notePins = Array.isArray(s.notePins) ? s.notePins.map((p) => ({ ...p, x: +p.x || 0, z: +p.z || 0 })) : [];
+  G.lootedStashes = new Set(s.lootedStashes || []);
+  if (G.bossMapRead) G.revealDragonLair?.();
+  if (G.mineMapRead) G.revealMineDungeon?.();
+  syncCompassMarkers();
+  applyDeltas(s.deltas);
+  for (const g of W.ground.filter((q) => !q.gid && !q.own && q.item)) { const i = W.ground.indexOf(g); if (i >= 0) W.ground.splice(i, 1); if (g.mesh) scene.remove(g.mesh); }
+  for (const d of s.dropped || []) W.ground.push({ x: d.x, y: d.y, z: d.z, ry: d.ry || 0, item: d.item, mesh: null });
+  let [x, z] = s.pos, sy = s.pos[2]; if (W.bailey && x > W.bailey.x0 && x < W.bailey.x1 && z > W.bailey.z0 && z < W.bailey.z1 + 1 && !G.bossDead) { x = W.bailey.gx; z = W.bailey.gateZ + 4; sy = undefined; }
+  spawnPlayer(Number.isFinite(sy) ? [x, z, sy] : [x, z]); P.regen = s.regen || 0;
+  P.hp = s.hp; P.bleed = s.bleed || 0; P.fever = s.fever || 0; P.yaw = s.yaw || 0; CAM.yaw = P.yaw + Math.PI;
+  for (const c of s.corpses || []) addPlayerCorpse(c.x, c.y, c.z, c.items, c.eq, c.look);
+  restoreFelled(s.felled); restoreFires(s.fires);
+  dressPlayer(); refresh();   // (anything that changed size since it was packed is moved to a free place)
+}
+
+// ---------------- death, corpses, boss ----------------
+function addPlayerCorpse(x, y, z, items, eq, look) {
+  const L = normalizeLook(look || P.look), r = new Rig(lookScale(L), L, null, { cape: !!eq?.cloak }); dressPlayer(r, eq || {});
+  r.apply(deathPose(1, locomotion({ phase: 0, speed: 0 }, r.base), false, r.out)); r.place(x, y, z, Math.random() * 6, y, false);
+  capeSettle(r, y);   // the cape lies where the body fell
+  const cont = { w: 8, h: 10, items: [] }; for (const it of items) { it.x = 0; it.y = 0; it.rot = false; if (!addTo(cont, it)) { cont.h += 4; addTo(cont, it); } }
+  G.corpses.push({ x, y, z, cont, name: 'Your remains', rig: r, t: G.t, player: true, eq, look: L });
+}
+G.onPlayerDeath = () => {
+  setTimeout(() => { bigText('YOU DIED'); }, 1600);
+  const eqLook = {}; for (const k in P.eq) eqLook[k] = P.eq[k] ? { t: P.eq[k].t } : null;
+  const at = { x: P.pos.x, y: P.y, z: P.pos.z };
+  const inBoss = P.inBoss;
+  setTimeout(() => {
+    const items = dumpAll();
+    if (items.length) addPlayerCorpse(at.x, at.y, at.z, items, eqLook);
+    if (G.corpses.filter((c) => c.player).length > 3) { const old = G.corpses.find((c) => c.player); old.rig.dispose(); G.corpses.splice(G.corpses.indexOf(old), 1); }
+    hideBig(); if (inBoss) resetBoss();
+    if (INV.open) closeInv(false);
+    clearZombies(); clearAnimals(); modsDo('clear'); clearProjectiles(); startKit(); spawnPlayer(W.respawnNear(at.x, at.z)); spawnAround(true); populate(true); modsDo('populate', true); saveGame();
+    msg('You wake on the road, with nothing.', '#d8d0bc');
+  }, 6500);
+};
+G.enterFog = () => { if (G.bossDead || P.inBoss || !W.bailey) return; P.state = 'fog'; P.stT = 0; P.pos.x = W.bailey.gx; P.pos.z = W.bailey.gateZ + 1.0; P.lock = null; sfx.whoosh(1); };
+G.onFogPassed = () => { P.inBoss = true; wakeBoss(); bigText(''); setTimeout(hideBig, 10); };
+G.onBossDead = (b) => {
+  G.bossDead = true; if (W.castle) G.deadCastles.add(W.castle.id); sfx.bossMusic(false); sfx.victory();
+  G.clearBossMarker?.({ castleId: W.castle?.id, x: b.pos.x, z: b.pos.z });
+  setTimeout(() => bigText('ROT VANQUISHED', true), 1200); setTimeout(hideBig, 5500);
+  const cont = { w: 8, h: 8, items: [] };
+  for (const [t, o] of [['wardblade', { cond: 70 }], ['brigandine', { cond: 65 }], ['heater', { cond: 80 }], ['herbs', { q: 3 }], ['bandage', { q: 4 }]]) addTo(cont, mkItem(t, o));
+  G.corpses.push({ x: b.pos.x, y: b.y, z: b.pos.z, cont, name: (b.name || 'Ser Aldric').split(',')[0], rig: b.rig, t: G.t, player: true, boss: true });
+  if (W.fogGate) { W.fogGate.mesh.visible = false; W.fogGate.col.on = false; } P.inBoss = false;
+  saveGame();
+};
+G.interact = interact;
+// every castle has its warden; the nearest built castle is the one that matters (stream.js picks it)
+G.deadCastles = new Set();
+G.unlockedDoors = new Set();
+G.bossMapRead = false;
+G.mineMapRead = false;
+G.notePins = [];
+G.lootedStashes = new Set();
+G.onDoorUnlocked = () => { saveGame(); };
+G.readBossMap = () => {
+  G.revealDragonLair?.();
+  saveGame();
+  msg("The King's War-Map marks the Two-Headed Wyrm's lair and the Silk Wood!", '#f0c659');
+  if (INV.open) closeInv(false);
+  if (!mapOpen) toggleMap(false);
+  else drawMap(false);
+};
+G.readMineMap = () => {
+  const m = G.revealMineDungeon?.();
+  saveGame();
+  msg(m ? `The King's Second Map marks the mountain delve: ${m.name}!` : "The King's Second Map marks the Mountain Mineshafts!", '#d9a6ff');
+  if (INV.open) closeInv(false);
+  if (!mapOpen) toggleMap(false);
+  else drawMap(false);
+};
+function wardenFor(c) {
+  if (G.boss && !G.boss.dead) { G.boss.rig.dispose(); G.boss = null; }
+  G.bossDead = !!(c && G.deadCastles.has(c.id));
+  if (!c) return;
+  c.fogGate.mesh.visible = !G.bossDead; c.fogGate.col.on = !G.bossDead;
+  if (!G.bossDead && G.mode === 'play') makeBoss();
+}
+G.onCastle = (c) => { if (G.mode === 'play' && !P.inBoss) wardenFor(c); };
+G.camShake = (a) => { CAM.shake = Math.max(CAM.shake, a); };
+// set by player.js: lighting acts at once, even from the inventory, where the game loop is paused
+
+// ---------------- modes ----------------
+let menuA = 0;
+function toMenu() {
+  G.mode = 'menu'; $('menu').classList.remove('hide'); $('hud').classList.add('hide'); if (INV.open) closeInv(); if (mapOpen) toggleMap();
+  if (document.pointerLockElement) document.exitPointerLock();
+  $('bCont').disabled = !store.get(SAVE); sfx.bossMusic(false);
+}
+function startGame(cont) {
+  initAudio();
+  const s = cont ? store.get(SAVE) : null;
+  clearZombies(); clearAnimals(); modsDo('clear'); for (const c of G.corpses) c.rig.dispose(); G.corpses = [];
+  if (G.boss) { G.boss.rig.dispose(); G.boss = null; } G.bossBar = null;
+  G.bossDead = false;
+  if (s) loadGame(s); else { G.dayTime = 7.5; G.markers = []; G.notePins = []; G.lootedStashes = new Set(); G.unlockedDoors = new Set(); G.bossMapRead = false; G.mineMapRead = false; syncCompassMarkers(); startKit(); spawnPlayer(); }
+  G.mode = 'play'; wardenFor(W.castle); $('menu').classList.add('hide'); $('creator').classList.add('hide'); $('hud').classList.remove('hide'); P.rig.root.visible = true;
+  spawnAround(true); populate(true); modsDo('populate', true); restoreMonsterLoot(); lockPointer(); G.hudDirty = true;
+  if (!s) { if (P.look.name) setTimeout(() => msg(P.look.name + ' wakes on the road.', '#d8d0bc'), 600); setTimeout(() => msg(`${keyText('inv')} opens your gear. Search houses with ${keyText('interact')}. Keep to the shadows.`, '#d8d0bc'), 1700); }
+  saveGame();
+}
+$('bNew').onclick = () => openCreator('life');
+let worldArm = 0;
+$('bWorld').onclick = () => {
+  if (store.get(SAVE) && Date.now() - worldArm > 3500) { worldArm = Date.now(); $('bWorld').textContent = 'Abandon this world?'; setTimeout(() => { $('bWorld').textContent = 'New World'; }, 3500); return; }
+  openCreator('world');
+};
+
+// ---------------- character creator ----------------
+const HAIR_NAMES = { short: 'Short', crop: 'Cropped', long: 'Long', braid: 'Braided', bun: 'Bound up', wild: 'Unkempt', tonsure: 'Tonsure', ponytail: 'Tied back', bob: 'Bobbed', flowing: 'Flowing', curly: 'Curled', bald: 'Shaven' };
+const BEARD_NAMES = { none: 'Clean-shaven', stubble: 'Stubble', moustache: 'Moustache', goatee: 'Goatee', short: 'Short beard', forked: 'Forked beard', full: 'Full beard' };
+const FACE_SPEC = [
+  ['jawW', 'Jaw width'], ['chinL', 'Chin length'], ['chinZ', 'Chin depth'],
+  ['noseL', 'Nose length'], ['noseW', 'Nose width'], ['browH', 'Brow height'],
+  ['eyeS', 'Eye size'], ['eyeX', 'Eye spacing'], ['cheek', 'Cheek fullness'],
+  ['mouthW', 'Mouth width'], ['lipF', 'Lip fullness'],
+];
+let cr = null, faceRaf = 0;
+const hex = (c) => '#' + c.map((v) => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('');
+function buildFaceUI() {
+  const box = $('cFaceList'); if (box.children.length) return;
+  for (const [k, label] of FACE_SPEC) {
+    const row = document.createElement('div'); row.className = 'frow';
+    row.innerHTML = `<label for="f_${k}">${label}</label><input id="f_${k}" data-fk="${k}" type="range" min="-1" max="1" step="0.05" value="0"><span>0</span>`;
+    box.append(row);
+  }
+  box.addEventListener('input', (e) => {
+    const inp = e.target; if (!cr || !inp.dataset.fk) return;
+    const v = +inp.value;
+    cr.look.face[inp.dataset.fk] = v;
+    inp.nextElementSibling.textContent = v > 0 ? '+' + Math.round(v * 100) : String(Math.round(v * 100));
+    store.set(LKEY, cr.look);
+    if (!faceRaf) faceRaf = requestAnimationFrame(() => { faceRaf = 0; if (cr) setLook(cr.look); });
+  });
+}
+function syncAutoRot() {
+  const b = $('cAutoRot'); if (!b || !cr) return;
+  b.classList.toggle('on', !!cr.autoRotate);
+  b.setAttribute('aria-pressed', cr.autoRotate ? 'true' : 'false');
+}
+function setCreatorTab(tab) {
+  if (!cr) return;
+  cr.tab = tab;
+  $('cBodyPane').classList.toggle('hide', tab !== 'body');
+  $('cFacePane').classList.toggle('hide', tab !== 'face');
+  for (const b of $('cTabs').querySelectorAll('button[data-ctab]')) b.classList.toggle('on', b.dataset.ctab === tab);
+  if (tab === 'face') { cr.yaw = cr.cam; cr.autoRotate = false; syncAutoRot(); }
+}
+$('cTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || !cr) return;
+  if (b.id === 'cAutoRot') { cr.autoRotate = !cr.autoRotate; syncAutoRot(); sfx.ui(); return; }
+  if (b.dataset.ctab) { setCreatorTab(b.dataset.ctab); sfx.ui(); }
+});
+$('cFaceReset').onclick = () => { if (!cr) return; cr.look.face = { ...DEFAULT_FACE }; lookChanged(); sfx.ui(); };
+function openCreator(mode) {
+  buildFaceUI();
+  cr = { mode, look: normalizeLook(store.get(LKEY) || P.look), yaw: 0.5, drag: false, tab: 'body', zoom: 0, autoRotate: true };
+  const sp = W.playerSpawns[0]; cr.spot = { x: sp[0], z: sp[1], y: groundH(sp[0], sp[1]) };
+  // stand where the camera can see: try directions until nothing is in the way
+  cr.cam = 0; for (let a = 0; a < 6.28; a += 0.4) { const cx = cr.spot.x + Math.sin(a) * 3, cz = cr.spot.z + Math.cos(a) * 3; if (Math.abs(groundH(cx, cz) - cr.spot.y) < 1.2 && losClear(cr.spot.x, cr.spot.y + 1.3, cr.spot.z, cx, cr.spot.y + 1.4, cz)) { cr.cam = a; break; } }
+  cr.yaw = cr.cam + 0.45;
+  for (const k in P.eq) P.eq[k] = null; startKit(); setLook(cr.look);
+  G.mode = 'create'; $('menu').classList.add('hide'); $('creator').classList.remove('hide');
+  $('cSeedRow').classList.toggle('hide', mode !== 'world'); $('cSeed').value = '';
+  $('cTitle').textContent = mode === 'world' ? 'A new world, a new soul' : 'Who walks the march?';
+  setCreatorTab('body');
+  syncAutoRot();
+  fillCreator();
+}
+function closeCreator() { G.mode = 'menu'; $('creator').classList.add('hide'); toMenu(); P.rig.root.visible = false; }
+function fillCreator() {
+  const L = cr.look;
+  for (const g of document.querySelectorAll('#creator .seg')) for (const b of g.children) b.classList.toggle('on', String(L[g.dataset.k] ?? (g.dataset.k === 'age' ? 'young' : '')) === b.dataset.v);
+  for (const g of document.querySelectorAll('#creator .sw')) { const pal = g.dataset.k === 'skin' ? SKINS : HAIRC; if (g.children.length !== pal.length) { g.innerHTML = ''; pal.forEach((c, i) => { const b = document.createElement('button'); b.style.background = hex(c); b.dataset.v = i; b.setAttribute('aria-label', (g.dataset.k === 'skin' ? 'Skin tone ' : 'Hair colour ') + (i + 1)); g.append(b); }); } for (const b of g.children) b.classList.toggle('on', +b.dataset.v === L[g.dataset.k]); }
+  document.querySelector('#creator .cyc[data-k=hair] span').textContent = HAIR_NAMES[L.hair];
+  document.querySelector('#creator .cyc[data-k=beard] span').textContent = BEARD_NAMES[L.beard];
+  $('cBeardRow').classList.toggle('hide', L.sex === 'f');
+  $('cHeight').value = L.height; if (document.activeElement !== $('cName')) $('cName').value = L.name || '';
+  for (const inp of $('cFaceList').querySelectorAll('input[data-fk]')) {
+    const v = L.face?.[inp.dataset.fk] ?? 0;
+    inp.value = v; inp.nextElementSibling.textContent = v > 0 ? '+' + Math.round(v * 100) : String(Math.round(v * 100));
+  }
+}
+function lookChanged(rebuild = true) { store.set(LKEY, cr.look); if (rebuild) setLook(cr.look); fillCreator(); }
+$('creator').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || !cr) return;
+  const g = b.parentElement, k = g.dataset.k, L = cr.look;
+  if (g.classList.contains('seg')) { L[k] = b.dataset.v; if (k === 'sex') { L.hair = L.sex === 'f' ? 'long' : 'short'; L.beard = L.sex === 'f' ? 'none' : L.beard; } lookChanged(); sfx.ui(); }
+  else if (g.classList.contains('sw')) { L[k] = +b.dataset.v; lookChanged(); sfx.ui(); }
+  else if (g.classList.contains('cyc')) { const list = k === 'hair' ? HAIRS : BEARDS, i = list.indexOf(L[k]); L[k] = list[(i + +b.dataset.d + list.length) % list.length]; lookChanged(); sfx.ui(); }
+});
+$('cHeight').addEventListener('input', () => { cr.look.height = +$('cHeight').value; P.rig.root.scale.setScalar(lookScale(cr.look)); P.rig.scale = lookScale(cr.look); store.set(LKEY, cr.look); });
+$('cHeight').addEventListener('change', () => lookChanged());
+$('cName').addEventListener('input', () => { cr.look.name = $('cName').value.trim().slice(0, 18); store.set(LKEY, cr.look); P.look.name = cr.look.name; });
+$('cRand').onclick = () => {
+  const r = Math.random, f = r() < 0.5, pick = (a) => a[Math.floor(r() * a.length)];
+  const face = {}; for (const [k] of FACE_SPEC) face[k] = +((r() - 0.5) * 0.9).toFixed(2);
+  Object.assign(cr.look, { sex: f ? 'f' : 'm', build: pick(['slim', 'average', 'average', 'stout']), height: +(0.93 + r() * 0.14).toFixed(2), skin: Math.floor(r() * SKINS.length), hairCol: Math.floor(r() * HAIRC.length), hair: f ? pick(['long', 'braid', 'bun', 'short', 'crop', 'wild', 'ponytail', 'bob', 'flowing', 'curly']) : pick(HAIRS), beard: f ? 'none' : pick(BEARDS), age: r() < 0.2 ? 'old' : 'young', face });
+  lookChanged(); sfx.ui();
+};
+$('cBack').onclick = closeCreator;
+$('cGo').onclick = () => {
+  if (!cr) return;
+  store.set(LKEY, cr.look); store.del(SAVE); $('creator').classList.add('hide');
+  if (cr.mode === 'life') { cr = null; startGame(false); return; }
+  const typed = $('cSeed').value.trim();
+  const seed = typed ? (/^\d+$/.test(typed) ? Number(typed) >>> 0 : [...typed].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7)) : (Math.random() * 4294967295) >>> 0;
+  store.set(WKEY, seed); store.set(AKEY, 1); G.ready = false; G.mode = 'menu'; $('menu').classList.remove('hide'); $('load').textContent = 'Forging a new world…'; setTimeout(() => location.reload(), 30);
+};
+$('bCont').onclick = () => startGame(true);
+addEventListener('beforeunload', () => saveGame());
+setInterval(() => saveGame(), 20000);
+
+// ---------------- loop ----------------
+let last = performance.now(), bellHour = -1;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const fT0 = performance.now();
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (G.hitStop > 0) { G.hitStop -= dt; dt *= 0.12; }
+  gatherInput(dt);
+  const mist = clamp(1 - Math.abs(G.dayTime - 6.5) / 2.5, 0, 1) * 0.75 + 0.12 + 0.1 * Math.sin(G.t / 230);
+  G.mist = clamp(mist, 0, 1);
+  if (G.mode === 'play' && !G.menuOpen()) {
+    G.t += dt; G.dayTime = (G.dayTime + dt * G.daySpeed) % 24;
+    let pt = performance.now(); const PR = G.prof;
+    const mark = (k) => { const n = performance.now(); PR[k] = (PR[k] || 0) + n - pt; pt = n; };
+    updatePlayer(dt); mark('player'); updateZombies(dt); updateAnimals(dt); modsDo('update', dt); updateRanged(dt); updateCamp(dt); mark('zombies'); updateCamera(dt); mark('camera'); updateWorld(dt); updateLife(dt); updateGround(dt); updateFx(dt); mark('world'); updateHud(dt); updateNums(dt); mark('hud'); updateAudio(dt); mark('audio');
+  } else if (G.mode === 'menu') {
+    G.t += dt; menuA += dt * 0.03;
+    const mf = G.menuFocus || [0, 6, 0];
+    camera.position.set(mf[0] + Math.sin(menuA) * 120, mf[1] + 40, mf[2] + Math.cos(menuA) * 120); camera.lookAt(mf[0], mf[1] + 6, mf[2]);
+    G.dayTime = 17.25; updateWorld(dt); updateLife(dt);
+  } else if (G.mode === 'create' && cr) {
+    G.t += dt; G.dayTime = 10.5; updateWorld(dt); updateLife(dt);
+    if (!cr.drag && cr.autoRotate) cr.yaw += dt * 0.22;
+    cr.zoom = damp(cr.zoom || 0, cr.tab === 'face' ? 1 : 0, 8, dt);
+    const s = cr.spot; previewTick(dt, s.x, s.y, s.z, cr.yaw);
+    const a = cr.cam, wide = innerWidth > 700, h = lookScale(cr.look), z = cr.zoom;
+    const side = wide ? (0.62 * (1 - z) + 0.18 * z) : 0;
+    const dist = (wide ? 2.9 : 3.4) * (1 - z) + 0.88 * z;
+    const camY = (1.25 * (1 - z) + 1.71 * z) * h;
+    const lookY = ((wide ? 0.98 : 0.75) * (1 - z) + 1.70 * z) * h;
+    const rx = Math.cos(a), rz = -Math.sin(a);
+    camera.position.set(s.x + Math.sin(a) * dist + rx * side, s.y + camY, s.z + Math.cos(a) * dist + rz * side);
+    camera.lookAt(s.x + rx * side, s.y + lookY, s.z + rz * side);
+  } else if (G.mode === 'play') { updateHud(0); updateNums(0); }
+  let rt = performance.now();
+  G.light = updateSky(G.dayTime, G.mist); updateAtmos(dt, G.light); updateStars(G.dayTime, G.light.night, G.mist, MATS.skyU.uSun.value); U.uTime.value = G.t; updateLights();
+  flushShadows();
+  cullNear(camera, SHADOW_R);
+  render();
+  G.prof.render = (G.prof.render || 0) + performance.now() - rt; G.prof.frames = (G.prof.frames || 0) + 1;
+  G.prof.calls = (G.prof.calls || 0) + renderer.info.render.calls; G.prof.tris = (G.prof.tris || 0) + renderer.info.render.triangles;
+  pfCpu += performance.now() - fT0;
+  journalBar();
+  perfOverlay(now);
+  G.input.pressed.clear(); G.input.lookX = 0; G.input.lookY = 0;
+}
+
+// ---------------- performance overlay (F3) ----------------
+let pfT = 0, pfN = 0, pfAcc = 0, pfLast = 0, pfCpu = 0;
+addEventListener('keydown', (e) => { if (e.code === 'F3') { e.preventDefault(); G.showPerf = !G.showPerf; $('perf').classList.toggle('hide', !G.showPerf); } });
+function perfOverlay(now) {
+  pfN++; pfAcc += now - (pfLast || now); pfLast = now;
+  if (!G.showPerf || now - pfT < 500) return;
+  const ms = pfAcc / pfN, info = renderer.info.render;
+  const gm = gpuMs();
+  $('perf').textContent = `${(1000 / ms).toFixed(0)} fps \u00b7 ${ms.toFixed(1)} ms \u00b7 cpu ${(pfCpu / pfN).toFixed(1)} \u00b7 gpu ${gm < 0 ? 'n/a' : gm.toFixed(1)} \u00b7 res ${Math.round(renderScale() * 100)}% \u00b7 ${info.calls} draws \u00b7 ${(info.triangles / 1000).toFixed(0)}k tris \u00b7 ${G.zombies.length} dead\n${G.gpuSoft ? 'SOFTWARE RENDERING (no graphics card in use): ' : ''}${G.gpu}`;
+  pfT = now; pfN = 0; pfAcc = 0; pfCpu = 0;
+}
+
+const modsDo = (fn, arg) => { for (const m of G.mods) { try { m[fn]?.(arg); } catch (e) { console.error(m.name, fn, e); } } };
+// ---------------- boot ----------------
+async function boot() {
+  // frame-rate readout on by default while we tune performance (F3 toggles it)
+  G.showPerf = true; $('perf').classList.remove('hide');
+  $('perf').style.whiteSpace = 'pre';
+  const s = store.get(SET); if (s && s.v >= 3) Object.assign(G.settings, s); else if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
+  initRenderer(canvas);
+  // which graphics device the browser is drawing with: remote desktops and some laptops fall back to software
+  try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); G.gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { G.gpu = 'unknown'; }
+  G.gpuSoft = /swiftshader|basic render|llvmpipe|software|warp|microsoft basic/i.test(G.gpu);
+  $('load').textContent = 'Painting the world…';
+  await Promise.all([
+    loadAssets(),
+    loadChars(),
+    loadTrees(),
+    loadStars(),
+    loadAnimals().catch((e) => console.error('animals', e)),
+    ...G.mods.map((m) => Promise.resolve().then(() => m.load?.()).catch((e) => console.error(m.name, e))),
+  ]);
+  makeTextures(); applySettings();
+  G.light = { night: 0, day: 1 };
+  addEventListener('resize', resize);
+  resize();
+  let seed = store.get(WKEY); if (typeof seed !== 'number') { seed = (Math.random() * 4294967295) >>> 0; store.set(WKEY, seed); }
+  // saves from before the endless world describe a different land: let them go
+  store.del(OLDSAVE);
+  let sv = store.get(SAVE); if (sv && (sv.seed !== seed || sv.v !== 2)) { store.del(SAVE); sv = null; }
+  // what this world remembers has to be known before its places are built
+  if (sv) { applyDeltas(sv.deltas); G.deadCastles = new Set(sv.castles || []); G.unlockedDoors = new Set(sv.doors || []); G.bossMapRead = !!sv.bossMapRead; G.mineMapRead = !!sv.mineMapRead; W.explored = new Set(sv.explored || []); }
+  { const lk = store.get(LKEY); if (lk) P.look = normalizeLook(lk); }
+  await initWorld((t) => { $('load').textContent = t + '…'; }, seed, sv ? sv.pos : null);
+  applySettings();
+  $('worldInfo').innerHTML = `World <b>${seed}</b>`;
+  initLife();
+  renderIcons(); initPlayer(); initHud(); initInvUI();
+  P.rig.root.visible = true; startKit(); spawnPlayer();
+  $('load').textContent = ''; $('bNew').disabled = false; $('bWorld').disabled = false; $('bCont').disabled = !store.get(SAVE);
+  P.rig.root.visible = false;
+  last = performance.now();
+  requestAnimationFrame(frame);
+  if (store.get(AKEY)) { store.del(AKEY); startGame(false); }
+  G.ready = true;
+}
+window.__G = G; window.__W = W; G.prof = {};
+// browsers start sound only after a gesture; the first click or key wakes it
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (G.mode === 'play') initAudio(); }, { capture: true });
+// turn the figure in the character creator
+canvas.addEventListener('pointerdown', (e) => { if (G.mode === 'create' && cr) { cr.drag = true; canvas.setPointerCapture?.(e.pointerId); } });
+addEventListener('pointerup', () => { if (cr) cr.drag = false; });
+addEventListener('pointermove', (e) => { if (G.mode === 'create' && cr && cr.drag) cr.yaw += e.movementX * 0.012; });
+boot().catch((e) => { console.error(e); $('load').textContent = 'Something went wrong: ' + e.message; });
