@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blightwick — Visual Catalog</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0a09'/%3E%3Cpath d='M16 4c3 5 6 8.5 6 13a6 6 0 1 1-12 0c0-4.5 3-8 6-13z' fill='%23d89238'/%3E%3Cpath d='M16 11c1.7 2.8 3 4.8 3 7a3 3 0 1 1-6 0c0-2.2 1.3-4.2 3-7z' fill='%23ffe39e'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0d0b09;--bg2:#15120e;--card:#191510;--card2:#211b14;
+  --ink:#e6decb;--dim:#9c917e;--line:#4a3d2b;--gold:#d4ae62;--rust:#b44936;
+  --uncommon:#7cc47f;--rare:#72aef0;--relic:#e6a84c;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+
+header{
+  position:sticky;top:0;z-index:30;
+  background:rgba(15,12,9,.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line);padding:12px 18px 10px;
+}
+.top-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;justify-content:space-between}
+.brand{display:flex;align-items:baseline;gap:12px}
+.brand h1{margin:0;font:600 22px/1 Cinzel,serif;letter-spacing:.08em;color:var(--gold)}
+.brand span{font:italic 14px "IM Fell English",Georgia,serif;color:var(--dim)}
+.status{font:12px ui-monospace,Consolas,monospace;color:var(--dim);display:flex;align-items:center;gap:10px}
+.status b{color:var(--gold);font-weight:600}
+
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tab{
+  background:var(--bg2);border:1px solid var(--line);border-radius:6px;
+  padding:7px 13px;cursor:pointer;font:600 13px Cinzel,serif;letter-spacing:.04em;color:var(--dim);
+  display:flex;align-items:center;gap:7px;transition:border-color .15s,color .15s,background .15s;
+}
+.tab:hover{color:var(--ink);border-color:#746042}
+.tab.on{background:#2a2217;border-color:var(--gold);color:#f5e5bd}
+.tab em{font:600 11px ui-monospace,monospace;font-style:normal;opacity:.75;background:rgba(0,0,0,.35);padding:1px 6px;border-radius:10px}
+
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:9px}
+.subtabs{display:flex;flex-wrap:wrap;gap:4px;flex:1 1 auto}
+.subtab{
+  background:transparent;border:1px solid transparent;border-radius:999px;
+  padding:4px 10px;font-size:12px;color:var(--dim);cursor:pointer;
+}
+.subtab:hover{color:var(--ink);border-color:var(--line)}
+.subtab.on{background:rgba(212,174,98,.15);border-color:var(--gold);color:#f3e1b4}
+
+.tool-group{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.ctrl-in{
+  background:#110e0b;border:1px solid var(--line);border-radius:5px;
+  padding:5px 9px;font-size:13px;color:var(--ink);
+}
+.ctrl-in:focus{outline:none;border-color:var(--gold)}
+.btn{
+  background:#231c13;border:1px solid #6e593b;border-radius:5px;
+  padding:5px 11px;font-size:12px;font-weight:600;color:#ebdab2;cursor:pointer;
+}
+.btn:hover{background:#32281a;border-color:var(--gold)}
+.btn.primary{background:#3a2b17;border-color:var(--gold);color:#fff0c8}
+.btn:disabled{opacity:.45;cursor:default}
+
+.progress-wrap{height:3px;background:#1d1710;margin-top:8px;border-radius:2px;overflow:hidden}
+.progress-bar{height:100%;width:0%;background:linear-gradient(90deg,#8d6830,#e6be6c);transition:width .15s}
+
+main{padding:16px 18px 48px;max-width:1920px;margin:0 auto}
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+  gap:14px;
+}
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:8px;
+  overflow:hidden;display:flex;flex-direction:column;cursor:pointer;
+  transition:border-color .15s,transform .15s,box-shadow .15s;
+}
+.card:hover{border-color:var(--gold);transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,.55)}
+.card.r-uncommon{border-color:#3f6b42}
+.card.r-rare{border-color:#3d5f8a}
+.card.r-relic{border-color:#91692c}
+
+.shot-box{
+  position:relative;aspect-ratio:4 / 3;background:#12100d;
+  display:grid;place-items:center;overflow:hidden;border-bottom:1px solid #2c2419;
+}
+.shot-box img{width:100%;height:100%;object-fit:cover;display:block}
+.shot-placeholder{font:12px ui-monospace,monospace;color:#726653;text-align:center;padding:12px}
+.shot-err{font:12px ui-monospace,monospace;color:#e07c6a;padding:10px;text-align:center}
+.badge-tl{
+  position:absolute;left:7px;top:7px;font:600 10px ui-monospace,monospace;
+  background:rgba(12,10,8,.78);border:1px solid rgba(110,90,60,.6);
+  color:#d9cca8;padding:2px 6px;border-radius:4px;pointer-events:none;
+}
+.badge-tr{
+  position:absolute;right:7px;top:7px;font:600 10px ui-monospace,monospace;
+  background:rgba(12,10,8,.78);border:1px solid rgba(110,90,60,.6);
+  color:#a89b82;padding:2px 6px;border-radius:4px;pointer-events:none;
+}
+
+.meta{padding:10px 12px 11px;display:flex;flex-direction:column;gap:4px;flex:1}
+.meta-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.meta h3{margin:0;font:600 15px Cinzel,serif;color:#f0e3c6;line-height:1.25}
+.meta h3.r-uncommon{color:var(--uncommon)}
+.meta h3.r-rare{color:var(--rare)}
+.meta h3.r-relic{color:var(--relic)}
+.meta code{font:11px ui-monospace,monospace;color:#8f836f;background:rgba(0,0,0,.3);padding:1px 5px;border-radius:3px;flex-shrink:0}
+.meta .stats{font-size:12px;color:#c2b59b}
+.meta .desc{font:italic 12.5px "IM Fell English",Georgia,serif;color:var(--dim);margin-top:2px}
+
+.empty{text-align:center;color:var(--dim);padding:64px 20px;font-size:15px}
+
+/* Interactive 360 Turntable Modal */
+#modal{
+  position:fixed;inset:0;z-index:60;background:rgba(6,5,4,.84);
+  display:grid;place-items:center;padding:18px;
+}
+#modal.hide{display:none}
+.mbox{
+  width:min(1180px,96vw);height:min(760px,92vh);
+  background:var(--bg2);border:1px solid var(--gold);border-radius:10px;
+  display:grid;grid-template-columns:1fr 310px;overflow:hidden;
+  box-shadow:0 20px 60px rgba(0,0,0,.85);
+}
+@media(max-width:860px){.mbox{grid-template-columns:1fr;grid-template-rows:1fr 260px}}
+.mview{position:relative;background:#12100d;overflow:hidden;cursor:grab;touch-action:none}
+.mview:active{cursor:grabbing}
+.mview canvas{width:100%;height:100%;display:block}
+.mbar{
+  position:absolute;left:10px;right:10px;bottom:10px;
+  display:flex;flex-wrap:wrap;gap:6px;justify-content:center;pointer-events:none;
+}
+.mbar>*{pointer-events:auto}
+.mhint{
+  position:absolute;left:12px;top:10px;font:11px ui-monospace,monospace;
+  color:#b6aa93;background:rgba(12,10,8,.72);padding:3px 8px;border-radius:4px;pointer-events:none;
+}
+.mside{
+  border-left:1px solid var(--line);padding:14px 16px;overflow-y:auto;
+  display:flex;flex-direction:column;gap:10px;background:#14110d;
+}
+.mside-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.mside h2{margin:0;font:600 19px Cinzel,serif;color:var(--gold);line-height:1.2}
+.mclose{
+  background:none;border:1px solid var(--line);border-radius:5px;color:var(--ink);
+  width:30px;height:30px;cursor:pointer;font-size:16px;flex-shrink:0;
+}
+.mclose:hover{border-color:var(--gold);color:var(--gold)}
+.mcode{font:12px ui-monospace,monospace;color:var(--dim)}
+.mkv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;border-top:1px solid #2a2218;padding-top:8px}
+.mkv span{color:var(--dim)}
+.mkv b{color:var(--ink);font-weight:500;text-align:right}
+.mdesc{font:italic 14px/1.45 "IM Fell English",Georgia,serif;color:#c7bba4;border-top:1px solid #2a2218;padding-top:8px;margin:0}
+.mopts{display:grid;gap:7px;border-top:1px solid #2a2218;padding-top:10px}
+.mopts label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--dim)}
+.mopts select{flex:0 0 140px}
+.mactions{margin-top:auto;display:grid;gap:7px;padding-top:10px;border-top:1px solid #2a2218}
+
+#bootOverlay{
+  position:fixed;inset:0;z-index:80;background:#0d0b09;
+  display:grid;place-items:center;text-align:center;
+}
+#bootOverlay.hide{display:none}
+#bootOverlay h2{margin:0 0 8px;font:500 28px Cinzel,serif;color:var(--gold);letter-spacing:.1em}
+#bootOverlay p{margin:0;font:italic 16px "IM Fell English",Georgia,serif;color:var(--dim)}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="bootOverlay">
+  <div>
+    <h2>BLIGHTWICK VISUAL CATALOG</h2>
+    <p id="bootMsg">Loading live game assets, textures, rigs, and flora&hellip;</p>
+  </div>
+</div>
+
+<header>
+  <div class="top-row">
+    <div class="brand">
+      <h1>Blightwick Visual Catalog</h1>
+      <span>Auto-generated live from game modules &middot; 4 angles per asset &middot; click any card for 360&deg; view</span>
+    </div>
+    <div class="status">
+      <span id="statCount">Loading&hellip;</span>
+      <span id="statRender"></span>
+    </div>
+  </div>
+  <div class="tabs" id="catTabs"></div>
+  <div class="controls">
+    <div class="subtabs" id="subTabs"></div>
+    <div class="tool-group">
+      <input class="ctrl-in" id="searchBox" type="search" placeholder="Search name, id, stats&hellip;" style="width:200px">
+      <select class="ctrl-in" id="selLight" title="Studio lighting">
+        <option value="day">Light: Daylight</option>
+        <option value="studio">Light: Neutral Studio</option>
+        <option value="dusk">Light: Warm Dusk</option>
+      </select>
+      <select class="ctrl-in hide" id="selStyle" title="Building architectural style"></select>
+      <select class="ctrl-in hide" id="selWear" title="How to display wearable items">
+        <option value="mannequin-m">Wearables: Mannequin (M)</option>
+        <option value="mannequin-f">Wearables: Mannequin (F)</option>
+        <option value="mesh">Wearables: Item Mesh Only</option>
+      </select>
+      <button class="btn primary" id="btnRenderAll" type="button">Render All in Tab</button>
+      <button class="btn" id="btnRerender" type="button">Refresh Tab</button>
+    </div>
+  </div>
+  <div class="progress-wrap"><div class="progress-bar" id="progBar"></div></div>
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty hide" id="emptyMsg">No matching entries in this category.</div>
+</main>
+
+<div id="modal" class="hide">
+  <div class="mbox">
+    <div class="mview" id="mView">
+      <div class="mhint" id="mHint">Drag to orbit 360&deg; &middot; Scroll to zoom</div>
+      <div class="mbar">
+        <button class="btn" data-ang="0">Front</button>
+        <button class="btn" data-ang="0.72">3/4</button>
+        <button class="btn" data-ang="1.57">Side</button>
+        <button class="btn" data-ang="3.14">Back</button>
+        <button class="btn" data-top="1">Top 3/4</button>
+        <button class="btn" id="mSpin">Auto-Spin: Off</button>
+        <button class="btn" id="mWire">Wireframe: Off</button>
+        <button class="btn" id="mGrid">Floor: On</button>
+      </div>
+    </div>
+    <div class="mside">
+      <div class="mside-head">
+        <div>
+          <h2 id="mTitle"></h2>
+          <div class="mcode" id="mCode"></div>
+        </div>
+        <button class="mclose" id="mClose" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="mkv" id="mStats"></div>
+      <p class="mdesc" id="mDesc"></p>
+      <div class="mopts">
+        <label>Lighting
+          <select class="ctrl-in" id="mLight">
+            <option value="day">Daylight</option>
+            <option value="studio">Neutral Studio</option>
+            <option value="dusk">Warm Dusk</option>
+          </select>
+        </label>
+        <label id="mSexRow" class="hide">Mannequin
+          <select class="ctrl-in" id="mSex">
+            <option value="m">Man</option>
+            <option value="f">Woman</option>
+          </select>
+        </label>
+        <label id="mStyleRow" class="hide">Biome Style
+          <select class="ctrl-in" id="mStyle"></select>
+        </label>
+      </div>
+      <div class="mactions">
+        <button class="btn primary" id="mDlStrip" type="button">Download 4-Angle PNG Sheet</button>
+        <button class="btn" id="mDlShot" type="button">Download Current Angle PNG</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./catalog.js"></script>
+</body>
+</html>

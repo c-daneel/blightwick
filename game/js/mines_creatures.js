@@ -2676,3 +2676,4 @@ const mod = {
 
 G.mods.push(mod);
 export default mod;
+export { getMat, CaveRat, Silverfish, GiantCentipede, OSSUARY_FORMS, OssuaryBoss };

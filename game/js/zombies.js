@@ -64,7 +64,7 @@ function flowDir(x, z) {
 }
 
 // ---------------- zombie types ----------------
-const TYPES = {
+export const TYPES = {
   peasant: { hp: 55, poise: 16, dmg: 13, walk: 0.8, run: 4.25, loot: 'zombie', bleed: 0.34, infect: 0.07, armor: 0 },
   guard: { hp: 110, poise: 34, dmg: 18, walk: 0.75, run: 3.75, loot: 'zguard', bleed: 0.3, infect: 0.06, armor: 0.22 },
   monk: { hp: 70, poise: 20, dmg: 14, walk: 0.7, run: 4.0, loot: 'zmonk', bleed: 0.3, infect: 0.12, armor: 0.05 },
@@ -158,13 +158,13 @@ const GREY = [[0.62, 0.6, 0.58], [0.75, 0.74, 0.72], [0.52, 0.5, 0.48]];
 const HAIRZ = [[0.15, 0.12, 0.1], [0.4, 0.25, 0.14], [0.3, 0.2, 0.12], [0.5, 0.28, 0.14], [0.62, 0.5, 0.3], [0.08, 0.07, 0.06]];
 const FHAIR = ['long', 'braid', 'bun', 'ponytail', 'bob', 'flowing', 'curly'], MHAIR = ['short', 'crop', 'wild', 'curly', 'short', 'crop', 'bald'];
 // who they were: weighted classes per zombie type
-const ZCLASS = { peasant: [['farmer', 3], ['goodwife', 2.6], ['townsman', 3], ['elder', 1.3], ['noble', 0.8]], monk: [['monk', 3], ['priest', 1.2]], guard: [['soldier', 1]] };
+export const ZCLASS = { peasant: [['farmer', 3], ['goodwife', 2.6], ['townsman', 3], ['elder', 1.3], ['noble', 0.8]], monk: [['monk', 3], ['priest', 1.2]], guard: [['soldier', 1]] };
 const wpick = (L, r) => { let t = 0; for (const [, w] of L) t += w; let k = r() * t; for (const [v, w] of L) { k -= w; if (k <= 0) return v; } return L[0][0]; };
 const pickr = (A, r) => A[Math.floor(r() * A.length) % A.length];
 const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
-const NAMES = { farmer: 'Dead farmer', goodwife: 'Dead goodwife', townsman: 'Corpse', elder: 'Dead elder', noble: 'Fallen noble', monk: 'Fallen brother', priest: 'Fallen priest', soldier: 'Fallen watchman' };
+export const NAMES = { farmer: 'Dead farmer', goodwife: 'Dead goodwife', townsman: 'Corpse', elder: 'Dead elder', noble: 'Fallen noble', monk: 'Fallen brother', priest: 'Fallen priest', soldier: 'Fallen watchman' };
 // a body, a haircut and the clothes they died in
-function zombieDress(type, r) {
+export function zombieDress(type, r, forceCls = null) {
   if (type === 'boss') return { cls: 'boss', look: { sex: 'm', build: 'stout', hair: 'crop', beard: 'none' }, wear: { body: { t: 'brigandine' }, legs: { t: 'mailchausses' }, feet: { t: 'boots' }, head: { t: 'greathelm' } }, c: { body: [0.4, 0.1, 0.08] }, sc: 1.38 };
   if (type === 'dreadknight') {
     const T = TYPES.dreadknight, pl = [0.24, 0.25, 0.29];
@@ -267,7 +267,7 @@ function zombieDress(type, r) {
       sc: lerp(T.sc[0], T.sc[1], r()),
     };
   }
-  const cls = wpick(ZCLASS[type] || ZCLASS.peasant, r);
+  const cls = forceCls || wpick(ZCLASS[type] || ZCLASS.peasant, r);
   const build = pickr(['slim', 'average', 'average', 'stout'], r), sk = pickr(ROT, r).map((v) => v + (r() - 0.5) * 0.05);
   let f = false, look, wear = {}, c = {}, hc = pickr(HAIRZ, r);
   const beard = () => pickr(BEARDS, r);
@@ -342,7 +342,7 @@ function zombieDress(type, r) {
   return { cls, look, wear, c, sc };
 }
 // foes: their colours, variants and kit
-const FCOL = {
+export const FCOL = {
   goblin: (r) => { const sk = pickr([[0.42, 0.52, 0.26], [0.5, 0.56, 0.3], [0.36, 0.46, 0.3], [0.55, 0.5, 0.3], [0.45, 0.42, 0.28]], r); return { skin: sk, fore: sk, legs: pickr([[0.35, 0.27, 0.18], [0.28, 0.24, 0.2], [0.42, 0.32, 0.2]], r), leather: [0.22, 0.15, 0.09], eyewhite: pickr([[0.95, 0.8, 0.2], [0.95, 0.5, 0.12], [0.85, 0.9, 0.3]], r), mouth: [0.28, 0.16, 0.14] }; },
   skeleton: (r) => { const b = pickr([[0.82, 0.78, 0.66], [0.78, 0.71, 0.55], [0.74, 0.73, 0.68], [0.68, 0.62, 0.5]], r); return { skin: b, fore: b, feet: b, eyewhite: shade(b, 0.85) }; },
   dwarf: (r) => { const hair = pickr([[0.55, 0.25, 0.1], [0.3, 0.2, 0.12], [0.12, 0.1, 0.09], [0.62, 0.6, 0.56], [0.7, 0.5, 0.25]], r), tun = pickr([[0.35, 0.3, 0.45], [0.4, 0.15, 0.12], [0.2, 0.32, 0.22], [0.45, 0.38, 0.25]], r), tr = pickr([[0.38, 0.3, 0.2], [0.3, 0.28, 0.26]], r);
@@ -371,7 +371,7 @@ const glowMat = (c) => new THREE.SpriteMaterial({ map: TEX.glow, color: c, trans
 export class Zombie {
   constructor(type, x, z, spawn) {
     const T = TYPES[type]; this.type = type; this.T = T; this.id = zid++;
-    const r = rng(Math.floor(Math.random() * 1e9)); this.r = r;
+    const r = rng(spawn?.seed !== undefined ? spawn.seed : Math.floor(Math.random() * 1e9)); this.r = r;
     // a spawn underground (a cave) gives its own height, so the body starts on the cave's floor, not the land above
     this.pos = new THREE.Vector3(x, 0, z); this.y = spawn?.y !== undefined ? groundH(x, z, spawn.y) : groundH(x, z); this.yaw = r() * 6.28; this.vel = { x: 0, z: 0 };
     this.hp = this.maxHp = T.hp; this.poiseAcc = 0; this.poiseT = 0; this.rad = type === 'boss' ? 0.75 : T.rad || 0.36;
@@ -390,7 +390,7 @@ export class Zombie {
       if (T.elite) { this.limp = 0; this.rad = T.rad; }
       if (T.regen) this.regenT = 0;
     } else {
-      const D = zombieDress(type, r); this.cls = D.cls; this.dress = D;
+      const D = zombieDress(type, r, spawn?.cls || null); this.cls = D.cls; this.dress = D;
       if (D.cls === 'elder') { this.slow = 0.78; this.hp = this.maxHp = Math.round(T.hp * 0.8); }
       this.rig = new Rig(D.sc, D.look, { eq: D.wear });
       if (T.heavyArms) {

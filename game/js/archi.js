@@ -123,14 +123,15 @@ export function planKinds(set, style, n, r = R) {
   return out;
 }
 
-// a place by the river for a mill or a boathouse, and the way to the water: [x, z, angle]; spotFn is the planner's
-// own finder of free ground, spotFn(cx, cz, r0, r1, radius) -> [x, z] | null
+// a place right at the water's edge for a marsh boathouse, and the way to the water: [x, z, angle]
 export function waterside(cx, cz, spotFn, rad = 60) {
   if (waterDist(cx, cz) > rad + 20) return null;
-  for (let k = 0; k < 24; k++) {
-    const p = spotFn(cx, cz, 14, rad, 6); if (!p) return null;
-    const dd = waterDist(p[0], p[1]); if (dd < 6 || dd > 18) continue;
-    let a = 0, bd = 1e9; for (let i = 0; i < 16; i++) { const t = i / 16 * Math.PI * 2, q = waterDist(p[0] + Math.sin(t) * 9, p[1] + Math.cos(t) * 9); if (q < bd) { bd = q; a = t; } }
+  for (let k = 0; k < 28; k++) {
+    const p = spotFn(cx, cz, 14, rad, 5.5); if (!p) return null;
+    const dd = waterDist(p[0], p[1]); if (dd < 1.0 || dd > 6.5) continue;
+    let a = 0, bd = 1e9; for (let i = 0; i < 16; i++) { const t = i / 16 * Math.PI * 2, q = waterDist(p[0] + Math.sin(t) * 7, p[1] + Math.cos(t) * 7); if (q < bd) { bd = q; a = t; } }
+    // verify the waterside slip actually reaches open water
+    if (terrainH(p[0] + Math.sin(a) * 4.5, p[1] + Math.cos(a) * 4.5) > WATER - 0.1) continue;
     return [p[0], p[1], a];
   }
   return null;
@@ -1017,8 +1018,8 @@ Object.assign(BUILD, {
       door: [-1.1, 1.5, 2.25], noFurnish: true, upKind: 'mill', stairSide: -1, skipSideWin: 'r',
       chimney: true, smokeHole: false, rm: o.roof || pick(r, ['shingles', 'tiles', 'thatch']), shape: 'gable',
     });
-    // Undershot river waterwheel on the +X (river-facing) wall, lower paddles dipping ~42 cm into WATER = 0
-    const rad = 2.25, wx = w / 2 + 0.72, wy = Math.min(fy + 0.35, WATER + rad - 0.42);
+    // Undershot river waterwheel on the +X (river-facing) wall, lower paddles dipping ~48 cm into WATER = 0
+    const rad = 2.25, wx = w / 2 + 0.72, wy = clamp(WATER + rad - 0.48, fy - 0.35, fy + 0.95);
     waterWheel(F, wx, wy, 0, rad, spinDir);
     // Heavy oak axle spanning from the stone wheelhouse wall into an outer stone bearing pier rooted deep in the riverbed
     lbox(F, 'timber', w / 2 + 0.42, wy, 0, 1.15, 0.24, 0.24, { col: [0.46, 0.35, 0.25, 1] });

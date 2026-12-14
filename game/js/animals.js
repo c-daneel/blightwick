@@ -577,6 +577,6 @@ export function populate(initial) {
   }
 }
 export function clearAnimals() { for (const a of G.animals) { if (G.bossBar === a) G.bossBar = null; a.rig.dispose(); } G.animals.length = 0; for (const s of W.animalSpawns) { s.next = 0; s.out = 0; } }
-export { SPEC as ANIMAL_SPEC };
+export { SPEC as ANIMAL_SPEC, Beast };
 // something with a weapon hits: zombies, the warden and beasts all take hits the same way
 G.targets = () => { const L = G.zombies.concat(G.animals); if (G.boss && G.boss.alive) L.push(G.boss); for (const m of G.mods) if (m.targets) for (const t of m.targets()) L.push(t); return L; };

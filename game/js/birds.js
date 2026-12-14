@@ -280,3 +280,4 @@ function debugSpawn(kind, vi, x, y, z, state = 'ground') {
 const mod = { name: 'birds', load: async () => {}, update, populate: () => { chk = 0; }, clear, targets, debugSpawn };
 G.mods.push(mod);
 export default mod;
+export { COATS, Bird };

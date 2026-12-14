@@ -3,6 +3,7 @@ THREE.ColorManagement.enabled = false;
 export { THREE };
 
 // Shared game state. Modules hang their objects here so they can call each other at run time.
+export const VERSION = 'Alpha 0.1';
 export const G = {
   t: 0, dt: 0, mode: 'menu', paused: false,
   dayTime: 8.0,              // hours, 0..24

@@ -31,6 +31,56 @@ let NR = rng(1); let used = new Set();
 function pname() { for (let k = 0; k < 90; k++) { const n = pick(NR, PRE) + pick(NR, SUF); if (!used.has(n)) { used.add(n); return n; } } return 'Nowhere'; }
 function take(arr) { for (let k = 0; k < 40; k++) { const n = pick(NR, arr); if (!used.has(n)) { used.add(n); return n; } } return pick(NR, arr); }
 
+// Shared shoreline-marching finder so every watermill (standalone or village) sits flush on an actual riverbank
+// with its entire wheel (lx=+4.82, lz=-2..+2) and outer pier (lx=+5.50) genuinely immersed in open river water.
+function findRiverWatermillSpot(rv, idx, side) {
+  const pts = rv.pts, a = pts[idx], b = pts[idx + 1] || pts[idx - 1];
+  if (!a || !b) return null;
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+  if (len < 6) return null;
+  const tx = dx / len, tz = dz / len, mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
+  if (terrainH(mx, mz) > WATER - 0.35) return null;
+  const nx = -tz * side, nz = tx * side;
+  const maxD = (rv.w || 12) * 0.5 + 14;
+  let dShore = -1, prevH = terrainH(mx, mz);
+  for (let d = 0.5; d <= maxD; d += 0.5) {
+    const h = terrainH(mx + nx * d, mz + nz * d);
+    if (h >= WATER) {
+      const t = (WATER - prevH) / Math.max(1e-4, h - prevH);
+      dShore = d - 0.5 + clamp(t, 0, 1) * 0.5;
+      break;
+    }
+    prevH = h;
+  }
+  if (dShore < 2.2) return null;
+  const dCenter = dShore + 3.45;
+  const x = mx + nx * dCenter, z = mz + nz * dCenter;
+  const ry = Math.atan2(nz, -nx), cR = Math.cos(ry), sR = Math.sin(ry);
+  const toW = (lx, lz) => [x + lx * cR + lz * sR, z - lx * sR + lz * cR];
+  // 1) Entire spinning wheel and outer bearing pier must sit in open river water
+  for (const [lx, lz] of [[4.82, -2.0], [4.82, 0], [4.82, 2.0], [5.50, 0]]) {
+    const [wx, wz] = toW(lx, lz);
+    if (terrainH(wx, wz) > WATER - 0.25) return null;
+  }
+  // 2) River-facing wheelhouse wall sits flush at the water's edge
+  { const [wx, wz] = toW(4.1, 0); if (terrainH(wx, wz) > WATER + 0.35) return null; }
+  // 3) Landward doorway and front approach sit on dry, walkable ground
+  for (const [lx, lz] of [[-1.1, 4.6], [-1.1, 6.0]]) {
+    const [dx2, dz2] = toW(lx, lz), dh = terrainH(dx2, dz2);
+    if (dh < WATER + 0.30 || dh > WATER + 2.35) return null;
+  }
+  // 4) Landward corners are dry and gentle (no tall cliff plinth)
+  for (const [lx, lz] of [[-4.1, -3.7], [-4.1, 3.7]]) {
+    const [cx2, cz2] = toW(lx, lz), ch = terrainH(cx2, cz2);
+    if (ch < WATER + 0.20 || ch > WATER + 2.40) return null;
+  }
+  for (const [lx, lz] of [[4.1, -3.7], [4.1, 3.7]]) {
+    const [cx2, cz2] = toW(lx, lz);
+    if (terrainH(cx2, cz2) > WATER + 2.45) return null;
+  }
+  return { x, z, ry, spinDir: side, toW };
+}
+
 // ======================= regions =======================
 const RECS = new Map();
 export function regionRec(ri, rj) {
@@ -273,33 +323,14 @@ function* planRegionRoads(rec) {
   const candRivs = riverList.length ? riverList : rw.rivers.filter((rv) => rv.w >= 7.6 && rv.pts.length >= 6);
   for (const rv of candRivs) {
     if (wm.length >= 2) break;
-    const pts = rv.pts, hw = (rv.w || 12) * 0.5;
-    for (let tries = 0; tries < 28 && wm.length < 2; tries++) {
+    const pts = rv.pts;
+    for (let tries = 0; tries < 36 && wm.length < 2; tries++) {
       const idx = 2 + Math.floor(rWm() * Math.max(1, pts.length - 4));
-      const a = pts[idx], b = pts[idx + 1] || pts[idx - 1];
-      const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
-      if (len < 6) continue;
-      const tx = dx / len, tz = dz / len, mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
       const side = rWm() < 0.5 ? 1 : -1;
-      const nx = -tz * side, nz = tx * side;
-      const x = mx + nx * (hw + 4.25), z = mz + nz * (hw + 4.25);
+      const hit = findRiverWatermillSpot(rv, idx, side);
+      if (!hit) continue;
+      const { x, z, ry } = hit;
       if (x < x0 + 28 || x > x0 + REGION - 28 || z < z0 + 28 || z > z0 + REGION - 28) continue;
-      const h0 = terrainH(x, z);
-      if (h0 < 0.45 || h0 > 2.4) continue;
-      // Local +X points straight into the river (-nx, -nz); local +Z runs parallel to the bank
-      const ry = Math.atan2(nz, -nx), cR = Math.cos(ry), sR = Math.sin(ry);
-      const toW = (lx, lz) => [x + lx * cR + lz * sR, z - lx * sR + lz * cR];
-      // Verify the wheel actually dips into open river water AND the landward corners aren't on a steep cliff
-      const [whx, whz] = toW(4.82, 0);
-      if (terrainH(whx, whz) > WATER - 0.15) continue;
-      const [drx, drz] = toW(-1.1, 4.6);
-      if (terrainH(drx, drz) < WATER + 0.35 || terrainH(drx, drz) > 2.8) continue;
-      let steep = false;
-      for (const [cx2, cz2] of [[-4.1, -3.7], [-4.1, 3.7], [4.1, -3.7], [4.1, 3.7]]) {
-        const [px2, pz2] = toW(cx2, cz2), ch = terrainH(px2, pz2);
-        if (ch > 3.1) { steep = true; break; }
-      }
-      if (steep) continue;
       if (rec.sites.some((s) => Math.hypot(s.x - x, s.z - z) < (s.r || 20) + 38)) continue;
       if (wm.some((m) => Math.hypot(m.x - x, m.z - z) < 150)) continue;
       if (rw.lakes.some((lk) => Math.hypot(lk.x - x, lk.z - z) < (lk.r || 20) + 24)) continue;
@@ -2681,7 +2712,41 @@ function* village(s) {
     W.spawns.push({ x: p[0] + fx, z: p[1] + fz, zone: 'village', next: 0 });
     if (R() < 0.35) { const q = spot(p[0], p[1], d / 2 + 3, d / 2 + 6, 1.5); if (q) { const k = R(); const yy = yAt(...q); if (k < 0.3) woodpile(q[0], q[1], yy, R() * 3); else if (k < 0.55) { garden(q[0], q[1], yy, ry, 3.5, 2.6); } else if (k < 0.75) coop(q[0], q[1], yy, R() * 6); else beehive(q[0], q[1], yy); } }
   }
-  { const q = waterside(cx, cz, spot); if (q) building(style === 'marsh' ? 'boathouse' : 'millhouse', q[0], q[1], style === 'marsh' ? q[2] : q[2] - Math.PI / 2, null, { style }); }   // archi.js
+  if (style === 'marsh') {
+    const q = waterside(cx, cz, spot);
+    if (q) building('boathouse', q[0], q[1], q[2], null, { style });
+  } else {
+    // Only place a village watermill if a real river bank passes nearby and the wheel genuinely dips into river water
+    const riV = Math.floor(cx / REGION), rjV = Math.floor(cz / REGION);
+    let placedMill = false;
+    for (let dri = -1; dri <= 1 && !placedMill; dri++) for (let drj = -1; drj <= 1 && !placedMill; drj++) {
+      const rwV = regionWater(riV + dri, rjV + drj);
+      for (const rv of rwV.rivers) {
+        if (placedMill || rv.creek || rv.pts.length < 4) continue;
+        for (let idx = 1; idx < rv.pts.length - 2 && !placedMill; idx++) {
+          const a = rv.pts[idx], b = rv.pts[idx + 1];
+          const dVill = Math.hypot((a[0] + b[0]) * 0.5 - cx, (a[1] + b[1]) * 0.5 - cz);
+          if (dVill > 78 || dVill < 18) continue;
+          for (const side of [1, -1]) {
+            const hit = findRiverWatermillSpot(rv, idx, side);
+            if (!hit) continue;
+            if (roadDist(hit.x, hit.z) < 14) continue;
+            let clear = true;
+            for (const [lx, lz] of [[0, 0], [-4.2, -3.8], [-4.2, 3.8], [4.2, -3.8], [4.2, 3.8], [-1.1, 5.2]]) {
+              const [px2, pz2] = hit.toW(lx, lz);
+              if (occAt(px2, pz2)) { clear = false; break; }
+            }
+            if (!clear) continue;
+            building('watermill', hit.x, hit.z, hit.ry, null, { style, spinDir: hit.spinDir, w: 8.2, d: 7.4 });
+            const [yx, yz] = hit.toW(-1.1, 5.4);
+            paintRect('dirt', yx - 2.6, yz - 2.4, yx + 2.6, yz + 2.4);
+            placedMill = true;
+            break;
+          }
+        }
+      }
+    }
+  }
   if (R() < 0.6) { const p = spot(cx, cz, 20, 44, 11); if (p) barn(p[0], p[1], facing(p[0], p[1], pts, gx, gz)); }
   // plant village-green trees AFTER houses & barn so their trunks and canopies stay strictly clear of buildings
   for (const [r0, r1, sc, kinds2] of [[6, 15, 1.1, ['oak', 'birch', 'autumn', 'orchard']], [7, 17, 0.85, ['birch', 'autumn', 'orchard', 'oak']]]) {
@@ -2859,3 +2924,4 @@ export function* buildSite(s) {
     case 'mine': yield* mineSite(s); break;
   }
 }
+export { townHall, marketHall, stables, manor, granary, mstall, fountain, maypole, marketCross, pillory, gibbet, noticeBoard, coop, trough, bench, woodpile, beehive, standingStone, bannerPole, minecart };

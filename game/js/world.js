@@ -104,8 +104,10 @@ export function trimHeights(x, z, keep) {
   for (const k of HCACHE.keys()) { const i = Math.round(k / 2097152), j = k - i * 2097152; if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) > 14) HCACHE.delete(k); if (HCACHE.size < keep * 0.7) break; }
   lastK = NaN;
 }
-let lastK = NaN, lastA = null;
+let lastK = NaN, lastA = null, flatTerrainY = null;
+export function setFlatTerrain(y) { flatTerrainY = y; }
 export function terrainH(x, z) {
+  if (flatTerrainY !== null) return flatTerrainY;
   const fx = x / HC, fz = z / HC; let i = Math.floor(fx), j = Math.floor(fz);
   const ci = Math.floor(i / HN), cj = Math.floor(j / HN), k = ckey(ci, cj);
   let a = lastA; if (k !== lastK) { a = chunkHeights(ci, cj); lastK = k; lastA = a; }
@@ -117,6 +119,7 @@ export function terrainH(x, z) {
 }
 // the land's surface as drawn, holes ignored
 export function surfaceH(x, z) {
+  if (flatTerrainY !== null) return flatTerrainY;
   const fx = x / HC, fz = z / HC; let i = Math.floor(fx), j = Math.floor(fz);
   const ci = Math.floor(i / HN), cj = Math.floor(j / HN), a = chunkHeights(ci, cj);
   const u = fx - i, v = fz - j; i -= ci * HN; j -= cj * HN;
@@ -438,7 +441,7 @@ export function addContainer(F, lx, y, lz, kind, table, extra = {}) {
 // Builds a paired lift / mine hoist / rope-hoist station at both `top` (near entrance) and `bot` (deep inside).
 // Locked from the entrance until released from deep within; once unlocked, persists in G.unlockedDoors and allows
 // two-way traversal between entrance and deep area.
-function buildShortcutMesh(style, unlocked) {
+export function buildShortcutMesh(style, unlocked) {
   const grp = new THREE.Group();
   const frameB = new Builder(), lockB = new Builder(), openB = new Builder();
   const IRON = [0.28, 0.30, 0.34, 0.35], IRON2 = [0.38, 0.40, 0.44, 0.4], WOOD = [0.46, 0.34, 0.22, 0.4], ROPE = [0.64, 0.54, 0.36, 0.45], BRASS = [0.76, 0.60, 0.24, 0.5];
@@ -1657,7 +1660,7 @@ function card(b, mat, c, w, h, yaw, pitch, roll, nc, col, nUp = 0, base = false)
   g.i.push(out[0], out[1], out[2], out[0], out[2], out[3]);
 }
 // small things and the far stand-ins: rocks, flower clumps, and card trees sized to the modelled ones
-function plantGeos() {
+export function plantGeos() {
   const geos = {};
   const mk = (force, fn, seed = 1) => { const b = new Builder(1e6); b.force = force; const r = rng(seed); fn(b, r); return b.one(); };
   geos.rock = mk('A', (b) => {

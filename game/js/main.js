@@ -1,4 +1,4 @@
-import { THREE, G, CITY_H, clamp, damp, msg, smooth, keyText, setInputDevice, onInputDevice } from './core.js';
+import { THREE, G, VERSION, CITY_H, clamp, damp, msg, smooth, keyText, setInputDevice, onInputDevice } from './core.js';
 import { initRenderer, makeTextures, loadAssets, resize, render, updateSky, updateLights, camera, U, MATS, postU, scene, renderer, renderScale, SHADOW_R, gpuMs } from './gfx.js';
 import { loadStars, updateStars } from './stars.js';
 import { initWorld, updateWorld, loadTrees, W, groundH, losClear, grassRange, ckeyXZ, noteTaken, cullNear } from './world.js';
@@ -717,6 +717,7 @@ function perfOverlay(now) {
 const modsDo = (fn, arg) => { for (const m of G.mods) { try { m[fn]?.(arg); } catch (e) { console.error(m.name, fn, e); } } };
 // ---------------- boot ----------------
 async function boot() {
+  const verEl = $('version'); if (verEl) verEl.textContent = VERSION;
   // frame-rate readout on by default on desktop while tuning performance (F3 toggles it); off on phones to keep HUD clear
   const mobile = isMobileDevice();
   G.showPerf = !mobile; $('perf').classList.toggle('hide', !G.showPerf);

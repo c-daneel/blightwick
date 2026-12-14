@@ -15,6 +15,7 @@ HOST = "127.0.0.1"
 PORT = 18765
 BASE_DIR = pathlib.Path(__file__).resolve().parent
 GAME_DIR = BASE_DIR / "game"
+TOOLS_DIR = BASE_DIR / "tools"
 
 
 class DevHandler(http.server.SimpleHTTPRequestHandler):
@@ -24,6 +25,7 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
         ".js": "application/javascript; charset=utf-8",
         ".mjs": "application/javascript; charset=utf-8",
         ".json": "application/json; charset=utf-8",
+        ".webmanifest": "application/manifest+json; charset=utf-8",
         ".css": "text/css; charset=utf-8",
         ".html": "text/html; charset=utf-8",
         ".svg": "image/svg+xml",
@@ -31,6 +33,12 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
         ".jpg": "image/jpeg",
         ".txt": "text/plain; charset=utf-8",
     }
+
+    def translate_path(self, path: str) -> str:
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean in ("/catalog.html", "/catalog.js"):
+            return str(TOOLS_DIR / clean.lstrip("/"))
+        return super().translate_path(path)
 
     def end_headers(self) -> None:
         p = self.path.split("?", 1)[0].lower()
@@ -73,7 +81,7 @@ def main() -> None:
     except OSError as exc:
         print(f"Port {PORT} is occupied by another process: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
-    print(f"Blightwick dev server listening at http://{HOST}:{PORT}/ (game + /studio.html)", flush=True)
+    print(f"Blightwick dev server listening at http://{HOST}:{PORT}/ (game + /catalog.html)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

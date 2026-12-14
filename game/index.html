@@ -422,10 +422,11 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
 #pause{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55)}
 #pause>div{text-align:center}
 #pause h2{font:400 40px Cinzel;margin:0 0 16px;letter-spacing:.1em}
+#version{position:fixed;left:max(16px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));font:600 13px Cinzel,serif;letter-spacing:.08em;color:var(--dim);opacity:.85;pointer-events:none;text-shadow:0 1px 4px #000}
 @media(max-width:600px){.keys{grid-template-columns:auto 1fr}}
 </style>
 <div id="menu">
-  <div class="title"><h1>Blightwick</h1><p class="sub">The bells have not rung in forty days. The dead walk the march.</p></div>
+  <div class="title"><h1>Blightwick</h1></div>
   <div style="text-align:center">
     <div id="menuBtns">
       <button class="mb" id="bCont" disabled>Continue</button>
@@ -439,6 +440,7 @@ kbd.pa{background:#3d8a3a;padding:0;width:22px}kbd.pb{background:#b23f36;padding
     <div id="worldRow"><span id="worldInfo"></span></div>
   </div>
   <div></div>
+  <div id="version">Alpha 0.1</div>
 </div>
 <div id="creator" class="hide">
   <div id="cTurnBtns"><button class="tb" id="cTurnL" type="button" aria-label="Turn left">&#x27F2;</button><button class="tb" id="cTurnR" type="button" aria-label="Turn right">&#x27F3;</button></div>

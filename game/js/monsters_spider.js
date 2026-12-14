@@ -1010,3 +1010,4 @@ export function updateSpiders(dt) {
   updateShots(dt);
 }
 export function spiderTargets(out) { for (const s of S.spiders) if (!s.dead && s.rig.mesh.visible) out.push(s); }
+export { SCHEMES, geo as spiderGeo };

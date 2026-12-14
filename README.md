@@ -1,7 +1,5 @@
 # Blightwick
 
-*The bells have not rung in forty days. The dead walk the march.*
-
 **Blightwick** is a 3D medieval dark-fantasy survival action RPG built for the browser with vanilla ES modules and Three.js (zero build step, zero bundler).
 
 ## Play
