@@ -2038,7 +2038,7 @@ class OssuaryBoss {
 
     // Dormant wait until player enters Ossuary Sanctum at same vertical level
     if (!this.active) {
-      if (pv && dy < 4.5 && d < 14.5 && mineLOS(this.mine, this.pos.x, this.y + 1.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
+      if (pv && dy < 5.5 && d < 17.5 && mineLOS(this.mine, this.pos.x, this.y + 1.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
         this.wake();
       } else {
         this.computeFormPose('colossus', G.t * 0.4, {});
@@ -2049,7 +2049,8 @@ class OssuaryBoss {
         }
         if (this.light) {
           this.light.pos.set(this.pos.x, this.y + 2.2, this.pos.z);
-          this.light.int = 0.45 + 0.15 * Math.sin(G.t * 2.0);
+          this.light.int = 0.95 + 0.22 * Math.sin(G.t * 2.0);
+          this.light.range = 18;
         }
         this.pos.y = this.y;
         return;
@@ -2577,11 +2578,13 @@ class OssuaryBoss {
 // SPAWNING, LIFECYCLE & G.mods PLUGIN
 // =========================================================================
 const ALL = [];
+const POPULATED_MINES = new Set();
 
 function spawnMineCreatures(mine, site) {
   if (!mine) return;
   // Prevent duplicate spawns for the same mine instance
   clearMineCreatures(mine);
+  POPULATED_MINES.add(mine);
 
   const seed = (mine.seed ?? ((mine.id ? [...String(mine.id)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7) : 1337))) ^ (W.seed || 0);
   const r = rng(seed >>> 0);
@@ -2627,6 +2630,7 @@ function spawnMineCreatures(mine, site) {
 
 function clearMineCreatures(mine) {
   if (!mine) return;
+  POPULATED_MINES.delete(mine);
   for (let i = ALL.length - 1; i >= 0; i--) {
     if (ALL[i].mine === mine) {
       ALL[i].dispose();
@@ -2638,6 +2642,31 @@ function clearMineCreatures(mine) {
   }
 }
 
+function ensureLoadedMinesPopulated() {
+  for (const c of CAVES) {
+    if (c && c.bossSpot && !POPULATED_MINES.has(c)) {
+      spawnMineCreatures(c);
+    }
+  }
+}
+
+// Underground compass target: when the player is physically inside a MineDungeon whose Ossuary Sovereign is still alive,
+// guide the compass toward the Ossuary Sanctum instead of only pointing backwards to the surface entrance.
+G.mineCompassTarget = () => {
+  if (!P || !CAVES.length) return null;
+  const px = P.pos.x, py = P.y, pz = P.pos.z;
+  for (const c of CAVES) {
+    if (!c || !c.bossSpot || !c.bounds) continue;
+    const b = c.bounds;
+    if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1 || py < b.y0 - 2 || py > b.y1 + 2) continue;
+    if (c.sdf(px, py + 0.9, pz) >= 0.35) continue;
+    const bossKey = 'ossuary:' + (c.id || '0');
+    if (slain(bossKey)) return null;
+    return { x: c.bossSpot.x, z: c.bossSpot.z, label: 'Ossuary Sanctum', id: c.id };
+  }
+  return null;
+};
+
 G.spawnMineCreatures = spawnMineCreatures;
 G.clearMineCreatures = clearMineCreatures;
 
@@ -2645,11 +2674,13 @@ const mod = {
   name: 'mines_creatures',
   load: async () => {},
   update: (dt) => {
+    if (G.mode === 'play') ensureLoadedMinesPopulated();
     if (!ALL.length && !PROJ.length) return;
     // Remove & dispose creatures whose mine was unloaded from CAVES
     for (let i = ALL.length - 1; i >= 0; i--) {
       const e = ALL[i];
       if (e.mine && !CAVES.includes(e.mine)) {
+        POPULATED_MINES.delete(e.mine);
         e.dispose();
         ALL.splice(i, 1);
         continue;
@@ -2664,10 +2695,14 @@ const mod = {
     const B = G.bossBar;
     if (B && B.monster && (B.dead || !B.active)) G.bossBar = null;
   },
-  populate: () => {},
+  populate: () => {
+    // Critical: re-populate every loaded MineDungeon after startGame/Continue or death-respawn clears ALL!
+    ensureLoadedMinesPopulated();
+  },
   clear: () => {
     for (const e of ALL) e.dispose();
     ALL.length = 0;
+    POPULATED_MINES.clear();
     for (let i = PROJ.length - 1; i >= 0; i--) removeProj(i);
     if (G.bossBar?.monster) { G.bossBar = null; sfx.bossMusic(false); }
   },

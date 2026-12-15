@@ -1630,6 +1630,7 @@ const TREE_KINDS = ['oak', 'pine', 'dead', 'birch', 'willow', 'autumn', 'cypress
 const FAR_POOL = { oak: 'oakFar', pine: 'pineFar', dead: 'deadFar', birch: 'birchFar', willow: 'willowFar', autumn: 'autumnFar', cypress: 'cypressFar', orchard: 'orchardFar', gnarled: 'deadFar' };
 const FAR_POOLS = ['oakFar', 'pineFar', 'deadFar', 'birchFar', 'willowFar', 'autumnFar', 'cypressFar', 'orchardFar'];
 const NO_SHADOW_KINDS = new Set(['bush', 'berry', 'gorse', 'heather', 'bramble', 'ferncluster', 'cattail', 'hedgerow', 'mosslog']);
+const GROUND_FLORA_KINDS = new Set(['heather', 'mosslog', 'bramble', 'ferncluster', 'cattail']);
 const stumpScale = (kind) => (kind === 'birch' || kind === 'cypress' || kind === 'orchard') ? 0.72 : kind === 'pine' ? 0.8 : 1;
 let TREES_PROM = null;
 export function loadTrees() {
@@ -1733,33 +1734,57 @@ function initPlants() {
     oakFar: new Pool(GEOS.oakFar, MATS.AF, 40000), pineFar: new Pool(GEOS.pineFar, MATS.AF, 40000), deadFar: new Pool(GEOS.deadFar, MATS.AF, 12000),
     birchFar: new Pool(GEOS.birchFar, MATS.AF, 18000), willowFar: new Pool(GEOS.willowFar, MATS.AF, 12000), autumnFar: new Pool(GEOS.autumnFar, MATS.AF, 18000),
     cypressFar: new Pool(GEOS.cypressFar, MATS.AF, 12000), orchardFar: new Pool(GEOS.orchardFar, MATS.AF, 6000) };
-  NEAR = Object.keys(TREES?.geo || {}).length ? { parts: new Map(), cells: new Set(), dirty: true, sig: '', sigS: '' } : null;
+  NEAR = Object.keys(TREES?.geo || {}).length ? { parts: new Map(), cells: new Set(), dirty: true, hv1: 0, hv2: 0, nVis: -1, hs1: 0, hs2: 0, nShd: -1 } : null;
 }
-// ---- modelled plants near the camera ----
-// Each model (a variant's wood or its leaf cards) is one instanced mesh for the view and one for the sun's shadow (on
-// layer 1, which only the shadow camera sees). Plants are kept in 16 m cells; each frame the cells in view fill the
-// view's meshes and the cells round the shadow box fill the shadow's, and only when that set changes. A draw call per
-// model, in every browser (a BatchedMesh falls back to one call per plant where WEBGL_multi_draw is missing).
+// ---- modelled plants near the camera (3D LOD0 hero + 3D LOD1 mid/shadow proxy + distance-culled undergrowth) ----
+// Each model variant has a hero instanced mesh (LOD0), an optional sculpted 3D mid-distance mesh (LOD1), and a shadow
+// mesh on layer 1 (using LOD1 silhouette geometry when available). Plants live in 16 m cells; each frame visible cells
+// scatter into per-part buckets with hysteresis and only upload GPU buffers when a part's cell set actually changes.
 let NEAR = null;
 const NCELL = 16;
+// Squared distance hysteresis rings (metres^2): [upgradeToLod0, downgradeToLod1, unCullFromFar, cullToFar]
+const TREE_LOD_IN2 = 62 * 62, TREE_LOD_OUT2 = 72 * 72;
+const BUSH_LOD_IN2 = 38 * 38, BUSH_LOD_OUT2 = 46 * 46, BUSH_MAX_IN2 = 142 * 142, BUSH_MAX_OUT2 = 154 * 154;
+const GND_LOD_IN2 = 30 * 30, GND_LOD_OUT2 = 38 * 38, GND_MAX_IN2 = 92 * 92, GND_MAX_OUT2 = 104 * 104;
 function nearPart(key) {
   let P = NEAR.parts.get(key); if (P) return P;
-  const [v, part] = key.split('|'), geo = TREES.geo[v][part];
-  const castShadow = !NO_SHADOW_KINDS.has(v.replace(/\d+$/, ''));
-  P = { key, geo, mat: part === 'solid' ? MATS.TS : MATS.AF, main: null, shadow: null, cap: 0, top: geo.boundingBox.max.y, castShadow };
+  const [v, part] = key.split('|'), entry = TREES.geo[v], geo = entry[part];
+  const kind = v.replace(/\d+$/, '');
+  const castShadow = !NO_SHADOW_KINDS.has(kind);
+  const tierKind = castShadow ? 0 : (GROUND_FLORA_KINDS.has(kind) ? 2 : 1);
+  const midGeo = (part === 'solid' && entry.mid) || null;
+  const shadowGeo = midGeo || geo;
+  P = {
+    key, geo, midGeo, shadowGeo,
+    mat: part === 'solid' ? MATS.TS : MATS.AF,
+    main: null, mid: null, shadow: null,
+    top: geo.boundingBox.max.y, castShadow, tierKind,
+    _b0: [], _b1: [], _bs: [], _n0: 0, _n1: 0, _ns: 0,
+    _th0: 0, _th1: 0, _ths: 0,
+    _h0: 0, _h1: 0, _hs: 0, _c0: -1, _c1: -1, _cs: -1,
+  };
   NEAR.parts.set(key, P); return P;
 }
-function nearMesh(P, cap, shadow) {
-  const im = new THREE.InstancedMesh(P.geo, P.mat, cap); im.count = 0; im.frustumCulled = false; im.matrixAutoUpdate = false;
+function nearMesh(P, cap, mode) {
+  const geo = mode === 'mid' ? P.midGeo : mode === 'shadow' ? P.shadowGeo : P.geo;
+  const im = new THREE.InstancedMesh(geo, P.mat, cap); im.count = 0; im.frustumCulled = false; im.matrixAutoUpdate = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.userData.nearTree = true;
-  if (shadow) { im.layers.set(1); } else im.userData.noCast = true;
+  if (mode === 'shadow') {
+    im.layers.set(1); im.castShadow = true; im.receiveShadow = false;
+    if (P.mat.userData?.depth) im.customDepthMaterial = P.mat.userData.depth;
+  } else {
+    im.userData.noCast = true; im.castShadow = false; im.receiveShadow = true;
+  }
   scene.add(im); return im;
 }
 function nearCell(ch, x, z) {
   const i = clamp(Math.floor((x - ch.ci * CHUNK) / NCELL), 0, CHUNK / NCELL - 1), j = clamp(Math.floor((z - ch.cj * CHUNK) / NCELL), 0, CHUNK / NCELL - 1), k = j * (CHUNK / NCELL) + i;
   const cells = ch.cells || (ch.cells = []);
   let c = cells[k];
-  if (!c) { const x0 = ch.ci * CHUNK + i * NCELL, z0 = ch.cj * CHUNK + j * NCELL; c = cells[k] = { id: ch.key * 16 + k, x0, z0, x1: x0 + NCELL, z1: z0 + NCELL, y0: 1e9, y1: -1e9, runs: new Map() }; }
+  if (!c) {
+    const x0 = ch.ci * CHUNK + i * NCELL, z0 = ch.cj * CHUNK + j * NCELL;
+    c = cells[k] = { id: ch.key * 16 + k, x0, z0, x1: x0 + NCELL, z1: z0 + NCELL, y0: 1e9, y1: -1e9, runs: new Map(), list: null, _lt: 1, _lb: 1, _lg: 1 };
+  }
   return c;
 }
 function nearAdd(ch, v, x, y, z, ry, sc, who) {
@@ -1774,41 +1799,109 @@ function nearAdd(ch, v, x, y, z, ry, sc, who) {
   }
 }
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _bx = new THREE.Box3(), _cf = new THREE.Vector3();
-// pick the cells for the view and for the sun's shadow box (a disc ahead of the camera, as gfx.js places it)
+const _vis = [], _shd = [];
+function stepTier3(cur, d2, lodIn2, lodOut2, maxIn2, maxOut2) {
+  if (d2 > maxOut2) return 2;
+  if (d2 < lodIn2) return 0;
+  if (cur === 0) return d2 > lodOut2 ? 1 : 0;
+  if (cur === 2) return d2 < maxIn2 ? 1 : 2;
+  return 1;
+}
+function nearUpload(P, mode, runs, floatsLen, hash, force) {
+  const n = floatsLen >> 4;
+  const hKey = mode === 'mid' ? '_h1' : mode === 'shadow' ? '_hs' : '_h0';
+  const cKey = mode === 'mid' ? '_c1' : mode === 'shadow' ? '_cs' : '_c0';
+  if (!force && P[hKey] === hash && P[cKey] === n) return;
+  P[hKey] = hash; P[cKey] = n;
+  let im = P[mode];
+  if (n === 0) { if (im) { im.count = 0; im.visible = false; } return; }
+  if (n > (im ? im.instanceMatrix.count : 0)) {
+    if (im) { scene.remove(im); im.dispose(); }
+    im = nearMesh(P, Math.max(64, 1 << Math.ceil(Math.log2(n * 1.25))), mode);
+    P[mode] = im;
+  }
+  const a = im.instanceMatrix.array; let o = 0;
+  for (let i = 0; i < runs.length; i++) { const r = runs[i]; a.set(r, o); o += r.length; }
+  im.count = n; im.visible = true;
+  im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, Math.max(16, floatsLen)); im.instanceMatrix.needsUpdate = true;
+}
+// pick the cells for the view (split into hero LOD0 + sculpted 3D LOD1) and for the sun's shadow box
 export function cullNear(cam, shadowR = 52) {
-  if (!NEAR || !NEAR.cells.size) { if (NEAR && NEAR.dirty) { NEAR.dirty = false; for (const P of NEAR.parts.values()) { if (P.main) P.main.count = 0; if (P.shadow) P.shadow.count = 0; } } return; }
+  if (!NEAR || !NEAR.cells.size) {
+    if (NEAR && NEAR.dirty) {
+      NEAR.dirty = false; NEAR.nVis = -1; NEAR.nShd = -1;
+      for (const P of NEAR.parts.values()) {
+        if (P.main) { P.main.count = 0; P.main.visible = false; }
+        if (P.mid) { P.mid.count = 0; P.mid.visible = false; }
+        if (P.shadow) { P.shadow.count = 0; P.shadow.visible = false; }
+        P._c0 = 0; P._c1 = 0; P._cs = 0;
+      }
+    }
+    return;
+  }
   cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
   cam.getWorldDirection(_cf); _cf.y = 0; if (_cf.lengthSq() < 1e-6) _cf.set(0, 0, -1); _cf.normalize();
-  const sx = cam.position.x + _cf.x * shadowR * 0.5, sz = cam.position.z + _cf.z * shadowR * 0.5, sr = shadowR * 1.42 + 10;
-  const vis = [], shd = [];
+  const cx = cam.position.x, cz = cam.position.z;
+  const sx = cx + _cf.x * shadowR * 0.5, sz = cz + _cf.z * shadowR * 0.5, sr2 = (shadowR * 1.42 + 10) ** 2;
+  _vis.length = 0; _shd.length = 0;
+  let hv1 = 2166136261, hv2 = 16777619, hs1 = 2166136261, hs2 = 16777619;
   for (const c of NEAR.cells) {
+    const cdx = Math.max(c.x0 - cx, 0, cx - c.x1), cdz = Math.max(c.z0 - cz, 0, cz - c.z1);
+    const d2 = cdx * cdx + cdz * cdz;
+    // Update per-cell hysteresis tiers (0 = hero LOD0, 1 = 3D mid LOD1, 2 = distance-culled undergrowth)
+    if (c._lt === 0) { if (d2 > TREE_LOD_OUT2) c._lt = 1; } else if (d2 < TREE_LOD_IN2) c._lt = 0;
+    c._lb = stepTier3(c._lb, d2, BUSH_LOD_IN2, BUSH_LOD_OUT2, BUSH_MAX_IN2, BUSH_MAX_OUT2);
+    c._lg = stepTier3(c._lg, d2, GND_LOD_IN2, GND_LOD_OUT2, GND_MAX_IN2, GND_MAX_OUT2);
     _bx.min.set(c.x0 - 7, c.y0 - 1, c.z0 - 7); _bx.max.set(c.x1 + 7, c.y1 + 1, c.z1 + 7);
-    if (_fr.intersectsBox(_bx)) vis.push(c);
-    const dx = Math.max(c.x0 - sx, 0, sx - c.x1), dz = Math.max(c.z0 - sz, 0, sz - c.z1);
-    if (dx * dx + dz * dz < sr * sr) shd.push(c);
-  }
-  vis.sort((a, b) => a.id - b.id); shd.sort((a, b) => a.id - b.id);
-  const sig = vis.map((c) => c.id).join(','), sigS = shd.map((c) => c.id).join(',');
-  const redo = NEAR.dirty, doV = redo || sig !== NEAR.sig, doS = redo || sigS !== NEAR.sigS;
-  NEAR.dirty = false; NEAR.sig = sig; NEAR.sigS = sigS;
-  if (doV) nearFill(vis, false);
-  if (doS) nearFill(shd, true);
-}
-function nearFill(cells, shadow) {
-  for (const P of NEAR.parts.values()) {
-    if (shadow && !P.castShadow) continue;
-    let n = 0; for (const c of cells) { const r = c.runs.get(P.key); if (r) n += r.length / 16; }
-    let im = shadow ? P.shadow : P.main;
-    if (n > (im ? im.instanceMatrix.count : 0)) {
-      if (im) { scene.remove(im); im.dispose(); }
-      im = nearMesh(P, Math.max(64, 1 << Math.ceil(Math.log2(n * 1.25))), shadow);
-      if (shadow) P.shadow = im; else P.main = im;
+    if (_fr.intersectsBox(_bx)) {
+      _vis.push(c);
+      const token = Math.imul((c.id | 0) ^ ((c._lt) | (c._lb << 2) | (c._lg << 4)), 0x9e3779b1);
+      hv1 = Math.imul(hv1 ^ token, 16777619) | 0;
+      hv2 = (Math.imul(hv2, 31) + (c.id | 0) + ((c._lt + c._lb * 3 + c._lg * 9) << 16)) | 0;
     }
-    if (!im) continue;
-    const a = im.instanceMatrix.array; let o = 0;
-    for (const c of cells) { const r = c.runs.get(P.key); if (r) { a.set(r, o); o += r.length; } }
-    im.count = n; im.visible = n > 0;
-    im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, Math.max(16, n * 16)); im.instanceMatrix.needsUpdate = true;
+    const sdx = Math.max(c.x0 - sx, 0, sx - c.x1), sdz = Math.max(c.z0 - sz, 0, sz - c.z1);
+    if (sdx * sdx + sdz * sdz < sr2) {
+      _shd.push(c);
+      const id = c.id | 0;
+      hs1 = Math.imul(hs1 ^ id, 16777619) | 0;
+      hs2 = (Math.imul(hs2, 31) + id) | 0;
+    }
+  }
+  const redo = NEAR.dirty;
+  const doV = redo || hv1 !== NEAR.hv1 || hv2 !== NEAR.hv2 || _vis.length !== NEAR.nVis;
+  const doS = redo || hs1 !== NEAR.hs1 || hs2 !== NEAR.hs2 || _shd.length !== NEAR.nShd;
+  NEAR.dirty = false; NEAR.hv1 = hv1; NEAR.hv2 = hv2; NEAR.nVis = _vis.length; NEAR.hs1 = hs1; NEAR.hs2 = hs2; NEAR.nShd = _shd.length;
+  if (doV) {
+    for (const P of NEAR.parts.values()) { P._b0.length = 0; P._b1.length = 0; P._n0 = 0; P._n1 = 0; P._th0 = 2166136261; P._th1 = 2166136261; }
+    for (let i = 0; i < _vis.length; i++) {
+      const c = _vis[i], list = c.list, cid = c.id | 0;
+      if (!list) continue;
+      for (let j = 0; j < list.length; j++) {
+        const P = list[j][0], r = list[j][1];
+        const tier = P.tierKind === 0 ? c._lt : P.tierKind === 1 ? c._lb : c._lg;
+        if (tier === 2) continue;
+        if (tier === 1 && P.midGeo) { P._b1.push(r); P._n1 += r.length; P._th1 = Math.imul(P._th1 ^ cid, 16777619) | 0; }
+        else { P._b0.push(r); P._n0 += r.length; P._th0 = Math.imul(P._th0 ^ cid, 16777619) | 0; }
+      }
+    }
+    for (const P of NEAR.parts.values()) {
+      nearUpload(P, 'main', P._b0, P._n0, P._th0, redo);
+      if (P.midGeo) nearUpload(P, 'mid', P._b1, P._n1, P._th1, redo);
+    }
+  }
+  if (doS) {
+    for (const P of NEAR.parts.values()) if (P.castShadow) { P._bs.length = 0; P._ns = 0; P._ths = 2166136261; }
+    for (let i = 0; i < _shd.length; i++) {
+      const c = _shd[i], list = c.list, cid = c.id | 0;
+      if (!list) continue;
+      for (let j = 0; j < list.length; j++) {
+        const P = list[j][0];
+        if (!P.castShadow) continue;
+        const r = list[j][1];
+        P._bs.push(r); P._ns += r.length; P._ths = Math.imul(P._ths ^ cid, 16777619) | 0;
+      }
+    }
+    for (const P of NEAR.parts.values()) if (P.castShadow) nearUpload(P, 'shadow', P._bs, P._ns, P._ths, redo);
   }
 }
 // every tree is remembered so it can be felled (and found by whatever needs trees: spiders' webs, ents' groves)
@@ -1938,7 +2031,12 @@ export function setChunkNear(ch, near) {
     if (NEAR) {
       for (const t of ch.trees) { t.slots = null; if (t.alive && TREES.geo[t.v]) nearAdd(ch, t.v, t.x, t.y, t.z, t.ry, t.s, t); }
       for (const it of ch.bushes) { const v = variantOf(it[0], it[1], it[3]); if (TREES.geo[v]) nearAdd(ch, v, it[1], it[2], it[3], it[4], it[5]); }
-      for (const c of ch.cells || []) if (c) { NEAR.cells.add(c); for (const [k, r] of c.runs) c.runs.set(k, Float32Array.from(r)); }
+      for (const c of ch.cells || []) if (c) {
+        NEAR.cells.add(c);
+        const list = [];
+        for (const [k, r] of c.runs) { const arr = Float32Array.from(r); c.runs.set(k, arr); list.push([NEAR.parts.get(k), arr]); }
+        c.list = list;
+      }
       NEAR.dirty = true;
     } else {
       for (const pk of FAR_POOLS) { const L = alive.filter((t) => (FAR_POOL[t.kind] || 'oakFar') === pk); if (L.length) POOLS[pk].add(ch, L.map((t) => [t.x, t.y, t.z, t.ry, t.s])); }
@@ -1963,7 +2061,11 @@ export function dropChunkVeg(ch) {
   ch.trees = null; ch.bushes = ch.rocks = ch.flowers = null; ch.stumps = null;
 }
 export function flushPlants() { if (POOLS) for (const k in POOLS) POOLS[k].flush(); }
-export const plantStats = () => ({ near: NEAR ? [...NEAR.parts.values()].reduce((n, P) => n + (P.main ? P.main.count : 0), 0) : 0, far: POOLS ? FAR_POOLS.reduce((n, pk) => n + (POOLS[pk]?.im.count || 0), 0) : 0, rocks: POOLS?.rock.im.count });
+export const plantStats = () => {
+  let lod0 = 0, lod1 = 0, shadow = 0;
+  if (NEAR) for (const P of NEAR.parts.values()) { lod0 += P.main ? P.main.count : 0; lod1 += P.mid ? P.mid.count : 0; shadow += P.shadow ? P.shadow.count : 0; }
+  return { near: lod0 + lod1, lod0, lod1, shadow, far: POOLS ? FAR_POOLS.reduce((n, pk) => n + (POOLS[pk]?.im.count || 0), 0) : 0, rocks: POOLS?.rock.im.count };
+};
 
 // ======================= grass: a field of tufts that follows the camera =======================
 // What grows where comes from a mask that scrolls with the camera (a 512 m window, 2 m texels, wrapping),

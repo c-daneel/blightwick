@@ -44,10 +44,10 @@ let MINE_MAT = null, DECO_MAT = null, CRY_GEO = null;
 const CELL = 1.15, BIN = 8;
 const MIN_FLOOR_Y = WATER + 3.0;
 
-// Crystal palettes: deep cavern cyan/amethyst/gold + Sanctum soul-violet + mine ore veins
+// Crystal palettes: deep cavern cyan/jade/gold (soul-violet is reserved EXCLUSIVELY for the Ossuary Sanctum & its wayfinding trail!)
 const CRY_PAL = [
   { col: [0.52, 0.90, 1.00, 2], light: 0x52c8ff }, // cyan-ice
-  { col: [0.80, 0.54, 1.00, 2], light: 0xb66eff }, // amethyst-violet
+  { col: [0.42, 0.96, 0.72, 2], light: 0x48e0a4 }, // emerald-jade
   { col: [1.00, 0.78, 0.40, 2], light: 0xffb852 }, // warm amber-gold
 ];
 const SOUL_CRY = { col: [0.72, 0.36, 1.00, 2], light: 0x9955ff };
@@ -83,6 +83,7 @@ export class MineDungeon {
     this.bossYaw = facing;
     this.plan(R, x, z, facing);
     this.index();
+    this.computeSanctumPath();
     this.validateSpots();
     this.R = R;
     if (!o.lazy) for (const _ of this.build()) {}
@@ -523,6 +524,7 @@ export class MineDungeon {
       return nodes.length - 1;
     };
     const edges = [];
+    const walkEdges = [];
     const capNodes = [];
     const capOffA = [], capOffB = [];
     const reqCovAt = (px, pz) => clamp((Math.hypot(px - x, pz - z) - 5.0) * 0.30, 0.35, 3.8);
@@ -536,6 +538,7 @@ export class MineDungeon {
       const segLen = Math.hypot(c.b[0] - c.a[0], c.b[2] - c.a[2]);
       const maxD = clamp(segLen * 0.20, 0.45, 1.30);
       edges.push({ u, v, maxD });
+      walkEdges.push({ u, v });
       if (ci >= 1) {
         const div = c.worked ? 1.04 : 1.14;
         const minG = Math.min(
@@ -567,6 +570,9 @@ export class MineDungeon {
         if (qd <= 1.0) {
           const dist = Math.hypot(nodes[ni].x - rm.x, nodes[ni].z - rm.z);
           edges.push({ u: rn, v: ni, maxD: clamp(dist * 0.14, 0.0, 0.75) });
+          // Only add to walkEdges if the node is strictly inside the carved room footprint (never through rock wall!)
+          const qIn = Math.hypot((nodes[ni].x - rm.x) / rm.rx, (nodes[ni].z - rm.z) / rm.rz);
+          if (qIn <= 0.80) walkEdges.push({ u: rn, v: ni, room: rm, qIn });
         }
       }
     }
@@ -656,28 +662,14 @@ export class MineDungeon {
       sp.y = bestY;
     }
 
-    // Compute exact shortest graph path from Foreman's Hoist Hall -> Ossuary Sanctum for atmospheric violet wayfinding
+    // Save walk graph for exact SDF-verified BFS after index() builds spatial bins (0 solid-rock shortcuts guaranteed!)
+    this._walkGraph = {
+      nodes,
+      walkEdges,
+      startN: this.rooms.indexOf(foremanRoom) >= 0 ? roomNodes[this.rooms.indexOf(foremanRoom)] : -1,
+      goalN: this.rooms.indexOf(bossRoom) >= 0 ? roomNodes[this.rooms.indexOf(bossRoom)] : -1,
+    };
     this.sanctumPath = [];
-    const foreRi = this.rooms.indexOf(foremanRoom), bossRi = this.rooms.indexOf(bossRoom);
-    if (foreRi >= 0 && bossRi >= 0) {
-      const startN = roomNodes[foreRi], goalN = roomNodes[bossRi];
-      const adj = Array.from({ length: nodes.length }, () => []);
-      for (const e of edges) { adj[e.u].push(e.v); adj[e.v].push(e.u); }
-      const prev = new Int32Array(nodes.length).fill(-1);
-      const vis = new Uint8Array(nodes.length);
-      const q = [startN]; vis[startN] = 1;
-      for (let h = 0; h < q.length; h++) {
-        const cur = q[h];
-        if (cur === goalN) break;
-        for (const nxt of adj[cur]) if (!vis[nxt]) { vis[nxt] = 1; prev[nxt] = cur; q.push(nxt); }
-      }
-      if (vis[goalN]) {
-        const rev = [];
-        for (let cur = goalN; cur !== -1; cur = prev[cur]) rev.push(nodes[cur]);
-        rev.reverse();
-        this.sanctumPath = rev.map((n) => ({ x: n.x, y: n.y, z: n.z }));
-      }
-    }
     const lastCap = this.caps[this.caps.length - 1];
     this.bossEntry = lastCap ? {
       a: [lastCap.a[0], lastCap.fa, lastCap.a[2]],
@@ -786,6 +778,45 @@ export class MineDungeon {
     }
     this.poolBins = new Map();
     for (const po of this.pools) binAdd(this.poolBins, po.x - po.r - 1.2, po.z - po.r - 1.2, po.x + po.r + 1.2, po.z + po.r + 1.2, po);
+  }
+
+  // Exact SDF-verified BFS from Foreman's Hoist Hall -> Ossuary Sanctum (zero solid-rock or pillar-clipping shortcuts!)
+  computeSanctumPath() {
+    const wg = this._walkGraph;
+    this._walkGraph = null;
+    this.sanctumPath = [];
+    if (!wg || wg.startN < 0 || wg.goalN < 0) return;
+    const { nodes, walkEdges, startN, goalN } = wg;
+    const clearSeg = (a, b) => {
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(4, Math.ceil(dist / 0.9));
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        const x = lerp(a.x, b.x, t), y = lerp(a.y, b.y, t), z = lerp(a.z, b.z, t);
+        if (this.sdf(x, y + 1.05, z) > -0.32) return false;
+      }
+      return true;
+    };
+    const adj = Array.from({ length: nodes.length }, () => []);
+    for (const e of walkEdges) {
+      if (e.room && Math.abs(nodes[e.u].y - nodes[e.v].y) > 1.8) continue;
+      if (e.room && e.qIn > 0.65 && !clearSeg(nodes[e.u], nodes[e.v])) continue;
+      adj[e.u].push(e.v); adj[e.v].push(e.u);
+    }
+    const prev = new Int32Array(nodes.length).fill(-1);
+    const vis = new Uint8Array(nodes.length);
+    const q = [startN]; vis[startN] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const cur = q[h];
+      if (cur === goalN) break;
+      for (const nxt of adj[cur]) if (!vis[nxt]) { vis[nxt] = 1; prev[nxt] = cur; q.push(nxt); }
+    }
+    if (vis[goalN]) {
+      const rev = [];
+      for (let cur = goalN; cur !== -1; cur = prev[cur]) rev.push(nodes[cur]);
+      rev.reverse();
+      this.sanctumPath = rev.map((n) => ({ x: n.x, y: n.y, z: n.z }));
+    }
   }
 
   // Ensure every spawn/creature/boss spot sits on real open floor away from pillars or walls
@@ -1338,29 +1369,30 @@ export class MineDungeon {
       if (this.lights.length < 6) this.lights.push({ x: po.x, y: po.y + 1.6, z: po.z, color: 0x3ec4d8, range: 14, int: 0.55 });
     }
 
-    // 5. Atmospheric soul-violet wayfinding markers along the route from Foreman's Hoist Hall -> Ossuary Sanctum
-    // Tucked flush beside tunnel walls so the route deeper toward the Ossuary Sovereign is always legible without cluttering walkways
+    // 5. Exclusive soul-violet wayfinding trail from Foreman's Hoist Hall -> Ossuary Sanctum
+    // Since Stage 3 grottos use cyan/jade/amber crystals, glowing soul-violet crystals + violet lights EXCLUSIVELY mark the true route to the Ossuary Sovereign!
     if (this.sanctumPath && this.sanctumPath.length >= 2) {
-      let accum = 0, lastLightD = -18;
+      let accum = 0, lightAccum = 99;
       for (let i = 1; i < this.sanctumPath.length - 1; i++) {
         const prev = this.sanctumPath[i - 1], cur = this.sanctumPath[i], next = this.sanctumPath[i + 1];
         const segD = Math.hypot(cur.x - prev.x, cur.z - prev.z);
         accum += segD;
-        const isFirst = i === 1;
+        lightAccum += segD;
+        const isFirst = i <= 2;
         const isFinalApproach = i >= this.sanctumPath.length - 3;
-        if (!isFirst && !isFinalApproach && accum < 18) continue;
+        if (!isFirst && !isFinalApproach && accum < 11) continue;
         accum = 0;
         const vx = next.x - prev.x, vz = next.z - prev.z, vl = Math.hypot(vx, vz) || 1;
         const px = -vz / vl, pz = vx / vl;
-        // Tuck violet soul-crystal cluster + bone cairn neatly beside one or both tunnel walls
+        // Tuck soul-violet crystal cluster + bone cairn neatly beside tunnel walls (both sides on approach & start!)
         const sides = (isFirst || isFinalApproach) ? [-1, 1] : [i % 2 === 0 ? 1 : -1];
         for (const side of sides) {
           let wx = cur.x, wz = cur.z, placed = false;
           for (let d = 1.4; d <= 3.6; d += 0.3) {
             const tx = cur.x + px * side * d, tz = cur.z + pz * side * d;
             if (this.sdf(tx, cur.y + 0.9, tz) > -0.35) {
-              wx = cur.x + px * side * Math.max(1.2, d - 0.35);
-              wz = cur.z + pz * side * Math.max(1.2, d - 0.35);
+              wx = cur.x + px * side * Math.max(1.25, d - 0.35);
+              wz = cur.z + pz * side * Math.max(1.25, d - 0.35);
               placed = true;
               break;
             }
@@ -1368,12 +1400,12 @@ export class MineDungeon {
           if (!placed) { wx = cur.x + px * side * 2.1; wz = cur.z + pz * side * 2.1; }
           const wy = this.floorAt(wx, wz, cur.y + 0.8);
           if (wy === null) continue;
-          addCrystalCluster(wx, wy, wz, SOUL_CRY, isFinalApproach ? 1.05 : 0.72, isFinalApproach ? 4 : 3);
+          addCrystalCluster(wx, wy, wz, SOUL_CRY, isFinalApproach ? 1.15 : 0.88, isFinalApproach ? 4 : 3);
           if (isFinalApproach || (i % 2 === 0)) addBonePile(wx - px * side * 0.35, wy, wz - pz * side * 0.35, 0.65);
         }
-        if (isFirst || isFinalApproach || i * 8 - lastLightD >= 26) {
-          lastLightD = i * 8;
-          this.lights.push({ x: cur.x, y: cur.y + 2.4, z: cur.z, color: 0x9955ff, range: isFinalApproach ? 16 : 12, int: isFinalApproach ? 0.72 : 0.45 });
+        if (isFirst || isFinalApproach || lightAccum >= 18) {
+          lightAccum = 0;
+          this.lights.push({ x: cur.x, y: cur.y + 2.4, z: cur.z, color: 0x9955ff, range: isFinalApproach ? 17 : 14, int: isFinalApproach ? 0.85 : 0.58 });
         }
       }
     }

@@ -73,7 +73,7 @@ export function updateHud(dt) {
         if (d.dataset.edge !== String(edge)) {
           d.dataset.edge = String(edge);
           const body = isBoss
-            ? ((d.dataset.boss === 'mine' ? '\u26cf ' : '\u2620 ') + (d.dataset.label || 'Wyrm') + ' \u00b7 ' + (d.dataset.dist || ''))
+            ? ((d.dataset.boss === 'mine' && !d.dataset.ug ? '\u26cf ' : '\u2620 ') + (d.dataset.label || 'Wyrm') + ' \u00b7 ' + (d.dataset.dist || ''))
             : isNote
               ? ((d.dataset.glyph || '\u2726 ') + (d.dataset.label || 'Clue') + ' \u00b7 ' + (d.dataset.dist || ''))
               : ('\u2605 ' + (d.dataset.dist || ''));
@@ -160,7 +160,13 @@ export function syncCompassMarkers() {
     }
   }
   // persistent boss lair compass markers (never deleted by mapClearMarkers)
-  const bosses = (G.monsterLairs || []).filter((l) => l.seen && (l.kind === 'dragon' || l.kind === 'mine' || G.bossMapRead));
+  // When underground inside a MineDungeon with a living Ossuary Sovereign, guide directly to the Ossuary Sanctum!
+  const ugBoss = G.mineCompassTarget?.();
+  const bosses = (G.monsterLairs || []).filter((l) => l.seen && (l.kind === 'dragon' || l.kind === 'mine' || G.bossMapRead))
+    .map((l) => (l.kind === 'mine' && ugBoss) ? { ...l, x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, _ug: true } : l);
+  if (ugBoss && !bosses.some((l) => l.kind === 'mine')) {
+    bosses.push({ kind: 'mine', x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, seen: true, _ug: true });
+  }
   const keepB = new Set(bosses.map((l) => l.kind));
   for (const d of [...cp.children]) if (d.dataset.boss && !keepB.has(d.dataset.boss)) d.remove();
   for (const l of bosses) {
@@ -175,12 +181,12 @@ export function syncCompassMarkers() {
       d.style.textShadow = '0 0 6px rgba(240,198,89,0.8), 0 1px 2px #1a0604';
       cp.append(d);
     }
-    d.dataset.x = l.x; d.dataset.z = l.z; d.dataset.label = label;
+    d.dataset.x = l.x; d.dataset.z = l.z; d.dataset.label = label; d.dataset.ug = l._ug ? '1' : '';
     d.style.color = l.kind === 'dragon' ? '#ff6446' : l.kind === 'mine' ? '#cfa2ff' : '#e89b4c';
     if (d.dataset.dist !== dist || d.dataset.lastLbl !== label) {
       d.dataset.dist = dist; d.dataset.lastLbl = label;
       const edge = +(d.dataset.edge || 0);
-      const glyph = l.kind === 'mine' ? '\u26cf ' : '\u2620 ';
+      const glyph = l._ug ? '\u2620 ' : l.kind === 'mine' ? '\u26cf ' : '\u2620 ';
       d.textContent = (edge < 0 ? '\u25c0 ' : '') + glyph + label + ' \u00b7 ' + dist + (edge > 0 ? ' \u25b6' : '');
     }
   }

@@ -1064,6 +1064,16 @@ function* mineSite(s) {
       const bx = fs.x + Math.cos(ba) * br, bz = fs.z + Math.sin(ba) * br, by = openSpot(bx, bz, fy, 0.55);
       if (by !== null) brazier(bx, bz, by);
     }
+    // Flanking soul-violet braziers framing the breached cavern exit behind the Foreman so the deeper route is immediately unmistakable!
+    if (mine.foremanExitYaw !== undefined) {
+      const ey = mine.foremanExitYaw, edx = Math.sin(ey), edz = Math.cos(ey), epx = -edz, epz = edx;
+      const exD = Math.min(fs.r * 0.72, 8.8);
+      for (const sd of [-1, 1]) {
+        const bx = fs.x + edx * exD + epx * sd * 2.05, bz = fs.z + edz * exD + epz * sd * 2.05;
+        const by = openSpot(bx, bz, fy, 0.45);
+        if (by !== null) violetBrazier(bx, bz, by);
+      }
+    }
     // Mid-boss spawn: The Pit Foreman
     W.spawns.push({ x: fs.x, z: fs.z, y: fy, zone: 'mine_foreman', next: 0, indoor: true, boss: true });
     // Shortcut 1: Mine Loading Deck (Left Hoist) <-> Foreman's Hoist Hall (unlocked by releasing the hoist winch!)

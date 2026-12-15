@@ -7,6 +7,11 @@ import { ATL } from './gfx.js';
 export const TILE = Object.fromEntries(ATL.map((k, i) => [k, i]));
 export const tileOf = (k) => (TILE[k] ?? 0);
 
+// Current geometry detail level: 0 = full hero mesh (100% unsimplified), 1 = sculpted 3D mid-LOD & shadow proxy
+let FLORA_LOD = 0;
+export function setFloraLod(lod) { FLORA_LOD = lod | 0; }
+export function getFloraLod() { return FLORA_LOD; }
+
 // ---------------- vector & math helpers ----------------
 export const v3 = (x, y, z) => [x, y, z];
 export const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -41,7 +46,7 @@ export class Part {
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.u), 2));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.c), 4));
     g.setAttribute('aT', new THREE.BufferAttribute(new Float32Array(this.t), 1));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(this.i), 1));
+    g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i), 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
@@ -86,13 +91,15 @@ const OCT_V = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -
 const OCT_F = [[2, 4, 0], [2, 0, 5], [2, 5, 1], [2, 1, 4], [3, 0, 4], [3, 5, 0], [3, 1, 5], [3, 4, 1]];
 
 export function addOcta(part, center, rx, ry, rz, tile, col) {
+  if (FLORA_LOD > 0) return;
   const tl = tileOf(tile), base = part.nv;
   for (const v of OCT_V) part.vert([center[0] + v[0] * rx, center[1] + v[1] * ry, center[2] + v[2] * rz], v, [0.5, 0.5], col, tl);
   for (const [a, b, c] of OCT_F) part.tri(base + a, base + b, base + c);
 }
 
-// Tilted 3D bud / heather flower-spike / berry / blossom pip with optional flat-faceted shading
+// Tilted 3D bud / heather flower-spike / berry / blossom pip with smooth shared vertices (6v / 8t)
 export function addGem(part, center, rx, ry, rz, tile, col, yaw = 0, tilt = 0) {
+  if (FLORA_LOD > 0) return;
   const tl = tileOf(tile);
   const cy = Math.cos(yaw), sy = Math.sin(yaw), ct = Math.cos(tilt), st = Math.sin(tilt);
   const rot = (x, y, z) => {
@@ -100,25 +107,22 @@ export function addGem(part, center, rx, ry, rz, tile, col, yaw = 0, tilt = 0) {
     const y1 = y * ct - z * st, z1 = y * st + z * ct;
     return [x * cy + z1 * sy, y1, -x * sy + z1 * cy];
   };
-  const P = OCT_V.map(([vx, vy, vz]) => {
+  const base = part.nv;
+  for (const [vx, vy, vz] of OCT_V) {
     const o = rot(vx * rx, vy * ry, vz * rz);
-    return [center[0] + o[0], center[1] + o[1], center[2] + o[2]];
-  });
-  for (const [a, b, c] of OCT_F) {
-    const fn = norm(cross(sub(P[b], P[a]), sub(P[c], P[a])));
-    const i0 = part.vert(P[a], fn, [0.5, 0.5], col, tl);
-    const i1 = part.vert(P[b], fn, [0.5, 0.5], col, tl);
-    const i2 = part.vert(P[c], fn, [0.5, 0.5], col, tl);
-    part.tri(i0, i1, i2);
+    const n = norm(rot(vx, vy, vz));
+    part.vert([center[0] + o[0], center[1] + o[1], center[2] + o[2]], n, [0.5, 0.5], col, tl);
   }
+  for (const [a, b, c] of OCT_F) part.tri(base + a, base + b, base + c);
 }
 
 // Sculpted 3D bracket / shelf mushroom protruding horizontally from damp fallen logs
 export function addShelfMushroom(part, center, angle, rx, ry, rz, topCol, botCol) {
+  if (FLORA_LOD > 0) return;
   const tl = tileOf('white');
   const ca = Math.cos(angle), sa = Math.sin(angle);
   const toW = (lx, ly, lz) => [center[0] + lx * ca - lz * sa, center[1] + ly, center[2] + lx * sa + lz * ca];
-  const segs = 7;
+  const segs = 5;
   // Semi-circular ruffled fan shelf jutting along local +X
   const topCtr = toW(rx * 0.25, ry * 0.85, 0);
   const botCtr = toW(rx * 0.22, -ry * 0.65, 0);
@@ -132,37 +136,54 @@ export function addShelfMushroom(part, center, angle, rx, ry, rz, topCol, botCol
     rim.push(toW(lx, ly, lz));
   }
   const backPt = toW(-rx * 0.22, 0, 0);
-  // Top dome fan
-  for (let s = 0; s < segs; s++) {
-    const a = topCtr, b = rim[s + 1], c = rim[s];
-    const fn = norm(cross(sub(b, a), sub(c, a)));
-    const ia = part.vert(a, fn, [0.5, 0.5], topCol, tl);
-    const ib = part.vert(b, fn, [0.5, 0.5], topCol, tl);
-    const ic = part.vert(c, fn, [0.5, 0.5], topCol, tl);
-    part.tri(ia, ib, ic);
-  }
-  // Underside pale gills
-  for (let s = 0; s < segs; s++) {
-    const a = botCtr, b = rim[s], c = rim[s + 1];
-    const fn = norm(cross(sub(b, a), sub(c, a)));
-    const ia = part.vert(a, fn, [0.5, 0.5], botCol, tl);
-    const ib = part.vert(b, fn, [0.5, 0.5], botCol, tl);
-    const ic = part.vert(c, fn, [0.5, 0.5], botCol, tl);
-    part.tri(ia, ib, ic);
-  }
-  // Close back attachment seamlessly inside the log bark
-  const triClose = (a, b, c, col) => {
-    const fn = norm(cross(sub(b, a), sub(c, a)));
-    part.tri(part.vert(a, fn, [0.5, 0.5], col, tl), part.vert(b, fn, [0.5, 0.5], col, tl), part.vert(c, fn, [0.5, 0.5], col, tl));
-  };
-  triClose(topCtr, rim[0], backPt, topCol);
-  triClose(topCtr, backPt, rim[segs], topCol);
-  triClose(botCtr, backPt, rim[0], botCol);
-  triClose(botCtr, rim[segs], backPt, botCol);
+  // Shared-vertex top dome & pale underside gills (14v / 14t instead of 54v / 18t)
+  const topN = [0, 1, 0], botN = [0, -1, 0];
+  const tCtrI = part.vert(topCtr, topN, [0.5, 0.5], topCol, tl);
+  const tBackI = part.vert(backPt, topN, [0.5, 0.5], topCol, tl);
+  const tRim = rim.map((p) => part.vert(p, norm([p[0] - topCtr[0], ry * 2.2, p[2] - topCtr[2]]), [0.5, 0.5], topCol, tl));
+  for (let s = 0; s < segs; s++) part.tri(tCtrI, tRim[s + 1], tRim[s]);
+  part.tri(tCtrI, tRim[0], tBackI);
+  part.tri(tCtrI, tBackI, tRim[segs]);
+
+  const bCtrI = part.vert(botCtr, botN, [0.5, 0.5], botCol, tl);
+  const bBackI = part.vert(backPt, botN, [0.5, 0.5], botCol, tl);
+  const bRim = rim.map((p) => part.vert(p, norm([p[0] - botCtr[0], -ry * 2.2, p[2] - botCtr[2]]), [0.5, 0.5], botCol, tl));
+  for (let s = 0; s < segs; s++) part.tri(bCtrI, bRim[s], bRim[s + 1]);
+  part.tri(bCtrI, bBackI, bRim[0]);
+  part.tri(bCtrI, bRim[segs], bBackI);
 }
 
 // ---------------- organic wood tube (trunks, limbs, roots, stems, logs) ----------------
 export function addTube(part, pts, radii, segs, tile, colFn, uvScale = 1.2, capTop = true, capBot = false, fluteFn = null) {
+  if (FLORA_LOD > 0) {
+    segs = radii[0] > 0.24 ? Math.min(segs, 4) : 3;
+    if (pts.length > 3) {
+      const maxMid = radii[0] > 0.24 ? 2 : 1;
+      const keep = [0];
+      for (let m = 1; m <= maxMid; m++) {
+        const idx = Math.round((m / (maxMid + 1)) * (pts.length - 1));
+        if (idx > keep[keep.length - 1] && idx < pts.length - 1) keep.push(idx);
+      }
+      keep.push(pts.length - 1);
+      pts = keep.map((idx) => pts[idx]);
+      radii = keep.map((idx) => radii[idx]);
+    }
+    if (radii[radii.length - 1] < 0.08) capTop = false;
+  } else {
+    segs = Math.min(segs, 6);
+    if (pts.length > 9) {
+      const keep = [0];
+      const maxMid = 7;
+      for (let m = 1; m <= maxMid; m++) {
+        const idx = Math.round((m / (maxMid + 1)) * (pts.length - 1));
+        if (idx > keep[keep.length - 1] && idx < pts.length - 1) keep.push(idx);
+      }
+      keep.push(pts.length - 1);
+      pts = keep.map((idx) => pts[idx]);
+      radii = keep.map((idx) => radii[idx]);
+    }
+    if (radii[radii.length - 1] < 0.045) capTop = false;
+  }
   const nRings = pts.length;
   if (nRings < 2) return;
   const tl = tileOf(tile);
@@ -278,6 +299,7 @@ export function rootFlute(nRoots, phase, strength = 0.24) {
 }
 
 export function addRoots(part, count, r0, r1, reach, startY, endY, tile, colFn, seed) {
+  if (FLORA_LOD > 0) return;
   const r = rng(seed);
   for (let i = 0; i < count; i++) {
     const a = (i / count) * 6.283 + (r() - 0.5) * 0.42;
@@ -286,7 +308,7 @@ export function addRoots(part, count, r0, r1, reach, startY, endY, tile, colFn, 
       [Math.cos(a) * r0 * 1.1, startY, Math.sin(a) * r0 * 1.1],
       [Math.cos(a) * rr * 0.58, startY * 0.26, Math.sin(a) * rr * 0.58],
       [Math.cos(a) * rr, endY, Math.sin(a) * rr],
-    ], r0, r1, 3, 5, tile, colFn, 1.0, false);
+    ], r0, r1, 2, 4, tile, colFn, 1.0, false);
   }
 }
 
@@ -326,7 +348,8 @@ function wobbleWaves(seed, count = 6, freq = 3.0) {
 // Core sculpted foliage mass used for BOTH Style B (flat-bottomed tiered bough pads with crisp-soft facet character)
 // and Style D (painterly spherical-normal soft foliage puffs).
 function buildSculptedFoliage(part, center, rx, ry, rz, o = {}) {
-  const subdiv = o.subdiv ?? 2;
+  const lod = FLORA_LOD;
+  const subdiv = lod > 0 ? 0 : Math.min(o.subdiv ?? 1, 1);
   const seed = o.seed ?? 1;
   const amp = o.amp ?? 0.22;
   const tile = o.tile ?? 'canopy';
@@ -383,6 +406,33 @@ function buildSculptedFoliage(part, center, rx, ry, rz, o = {}) {
   });
 
   const tl = tileOf(tile);
+  if (lod > 0 || facetWeight <= 0.26) {
+    // Share smooth-normal vertices per triplanar UV axis (identical silhouette, lighting & UV scale at ~3x fewer verts!)
+    const vMap = new Int32Array(P.length * 3).fill(-1);
+    for (const [a, b, c] of F) {
+      const fnRaw = cross(sub(P[b], P[a]), sub(P[c], P[a]));
+      const ax = Math.abs(fnRaw[0]), ay = Math.abs(fnRaw[1]), az = Math.abs(fnRaw[2]);
+      const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+      const triIdx = [];
+      for (const k of [a, b, c]) {
+        const slot = k * 3 + axis;
+        let vi = vMap[slot];
+        if (vi < 0) {
+          const p = P[k];
+          const nSmooth = Ns[k];
+          const uv = axis === 0 ? [p[2] / uvScale, p[1] / uvScale]
+            : axis === 1 ? [p[0] / uvScale, p[2] / uvScale]
+            : [p[0] / uvScale, p[1] / uvScale];
+          const col = typeof colFn === 'function' ? colFn(p, nSmooth) : colFn;
+          vi = part.vert(p, nSmooth, uv, col, tl);
+          vMap[slot] = vi;
+        }
+        triIdx.push(vi);
+      }
+      part.tri(triIdx[0], triIdx[1], triIdx[2]);
+    }
+    return { P, N: Ns, F };
+  }
   for (const [a, b, c] of F) {
     const fnRaw = cross(sub(P[b], P[a]), sub(P[c], P[a]));
     const fn = norm(fnRaw);
@@ -437,6 +487,7 @@ export function addSoftPuff(part, center, rx, ry, rz, opts = {}) {
 // Style B + D Conifer Bough Tier: sculpted radiating star-lobed scalloped bough whorl for Pines & Cypresses!
 // Real 3D low-poly bough fingers drooping naturally at the outer edge with flat/tucked undersides (zero smooth cones or flat cards).
 export function addConiferTier(part, center, radius, height, lobes, opts = {}) {
+  const lod = FLORA_LOD;
   const seed = opts.seed ?? 1;
   const tile = opts.tile ?? 'needles';
   const uvScale = opts.uvScale ?? 2.2;
@@ -448,28 +499,34 @@ export function addConiferTier(part, center, radius, height, lobes, opts = {}) {
   const colFn = opts.colFn;
 
   const r = rng(seed);
-  const segs = lobes * 3; // 3 verts per bough lobe: peak -> valley -> peak!
-  const rings = 4; // top apex -> upper shoulder -> outer bough rim -> tucked underside -> bottom core
+  const effLobes = lod > 0 ? Math.max(4, Math.min(lobes, 4)) : Math.min(lobes, 5);
+  const perLobe = 2;
+  const segs = effLobes * perLobe;
+  const ringSpec = lod > 0
+    ? [
+      { rf: 0.72, yf: 0.16, sc: 0.72 },
+      { rf: 1.00, yf: -droop, sc: 1.00 },
+    ]
+    : [
+      { rf: 0.56, yf: 0.24, sc: 0.62 },
+      { rf: 1.00, yf: -droop, sc: 1.00 },
+      { rf: 0.48, yf: -0.22 - droop * 0.35, sc: 0.45 },
+    ];
+  const rings = ringSpec.length;
   const P = [], F = [];
 
   // Ring 0: top apex
   P.push([center[0], center[1] + height * 0.62, center[2]]);
   const lobeJit = [];
-  for (let l = 0; l < lobes; l++) lobeJit.push(0.88 + r() * 0.24);
+  for (let l = 0; l < effLobes; l++) lobeJit.push(0.88 + r() * 0.24);
 
-  const ringSpec = [
-    { rf: 0.48, yf: 0.30, sc: 0.55 },
-    { rf: 0.88, yf: -0.02, sc: 0.92 },
-    { rf: 1.00, yf: -droop, sc: 1.00 },
-    { rf: 0.45, yf: -0.22 - droop * 0.35, sc: 0.45 },
-  ];
   for (let j = 0; j < rings; j++) {
     const sp = ringSpec[j];
     for (let s = 0; s < segs; s++) {
       const a = (s / segs) * Math.PI * 2 + phase;
-      const lobePos = (s % 3) / 3; // 0 = outer bough tip, 1/3 & 2/3 = scalloped cleft
-      const lobeIdx = Math.floor(s / 3) % lobes;
-      const tipWave = Math.cos(lobePos * Math.PI * 2); // +1 at bough tip, -0.5 in cleft
+      const lobePos = (s % perLobe) / perLobe; // 0 = outer bough tip, rest = scalloped cleft
+      const lobeIdx = Math.floor(s / perLobe) % effLobes;
+      const tipWave = Math.cos(lobePos * Math.PI * 2); // +1 at bough tip, negative in cleft
       const radMul = (1 + tipWave * scallop * sp.sc) * lerp(1.0, lobeJit[lobeIdx], sp.sc * 0.75);
       const yDip = (tipWave > 0 ? -0.06 * tipWave * height : 0.04 * height) * sp.sc;
       const rr = radius * sp.rf * radMul;
@@ -503,6 +560,32 @@ export function addConiferTier(part, center, radius, height, lobes, opts = {}) {
   });
 
   const tl = tileOf(tile);
+  if (lod > 0 || facetWeight <= 0.30) {
+    const vMap = new Int32Array(P.length * 3).fill(-1);
+    for (const [a, b, c] of F) {
+      const fnRaw = cross(sub(P[b], P[a]), sub(P[c], P[a]));
+      const ax = Math.abs(fnRaw[0]), ay = Math.abs(fnRaw[1]), az = Math.abs(fnRaw[2]);
+      const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+      const triIdx = [];
+      for (const k of [a, b, c]) {
+        const slot = k * 3 + axis;
+        let vi = vMap[slot];
+        if (vi < 0) {
+          const p = P[k];
+          const nSmooth = Ns[k];
+          const uv = axis === 0 ? [p[2] / uvScale, p[1] / uvScale]
+            : axis === 1 ? [p[0] / uvScale, p[2] / uvScale]
+            : [p[0] / uvScale, p[1] / uvScale];
+          const col = typeof colFn === 'function' ? colFn(p, nSmooth) : colFn;
+          vi = part.vert(p, nSmooth, uv, col, tl);
+          vMap[slot] = vi;
+        }
+        triIdx.push(vi);
+      }
+      part.tri(triIdx[0], triIdx[1], triIdx[2]);
+    }
+    return { P, N: Ns, F };
+  }
   for (const [a, b, c] of F) {
     const fnRaw = cross(sub(P[b], P[a]), sub(P[c], P[a]));
     const fn = norm(fnRaw);

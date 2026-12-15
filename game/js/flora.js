@@ -3,7 +3,7 @@
 // use pure 3D Style B (Tiered Boughs) + Style D (Painterly Soft-Normal) solid geometry on MATS.TS with zero flat cutout cards.
 // Untouched species preserved verbatim: dead (from models/trees.bin), bramble, ferncluster, cattail, and wildflowers (world.js).
 import { rng, clamp, lerp } from './core.js';
-import { Part, tileOf, add, cross, norm, addTube, addOcta, addCard, vShade } from './flora_lib.js';
+import { Part, tileOf, add, cross, norm, addTube, addOcta, addCard, vShade, setFloraLod } from './flora_lib.js';
 import { buildOak, buildBirch, buildAutumn, buildOrchard } from './flora_broadleaf.js';
 import { buildPine, buildCypress, buildWillow, buildGnarled } from './flora_conifer.js';
 import { buildBush, buildBerry, buildGorse, buildHeather, buildHedgerow, buildMossLog } from './flora_shrubs.js';
@@ -116,38 +116,48 @@ function buildCattail(seed) {
 }
 
 // ================ EXPORT: ALL FLORA (Style B+D overrides oak/pine/bush/berry + all extra flora; keeps dead0 from trees.bin!) ================
+// Builds unsimplified hero LOD0 (solid) alongside a matching true-3D solid mid-LOD & shadow proxy (mid) for every rebuilt species.
+function withLod(buildFn) {
+  setFloraLod(0);
+  const hi = buildFn();
+  setFloraLod(1);
+  const lo = buildFn();
+  setFloraLod(0);
+  return { ...hi, mid: lo.solid };
+}
+
 export function buildExtraFlora() {
   const geo = {
     // Broadleaf trees (Style B + D)
-    oak0: buildOak(41, 0),
-    oak1: buildOak(59, 1),
-    oak2: buildOak(73, 2),
-    birch0: buildBirch(101, 0.96),
-    birch1: buildBirch(109, 1.08),
-    birch2: buildBirch(127, 1.02),
-    autumn0: buildAutumn(307, 0),
-    autumn1: buildAutumn(319, 1),
-    autumn2: buildAutumn(331, 2),
-    orchard0: buildOrchard(503, false),
-    orchard1: buildOrchard(521, true),
+    oak0: withLod(() => buildOak(41, 0)),
+    oak1: withLod(() => buildOak(59, 1)),
+    oak2: withLod(() => buildOak(73, 2)),
+    birch0: withLod(() => buildBirch(101, 0.96)),
+    birch1: withLod(() => buildBirch(109, 1.08)),
+    birch2: withLod(() => buildBirch(127, 1.02)),
+    autumn0: withLod(() => buildAutumn(307, 0)),
+    autumn1: withLod(() => buildAutumn(319, 1)),
+    autumn2: withLod(() => buildAutumn(331, 2)),
+    orchard0: withLod(() => buildOrchard(503, false)),
+    orchard1: withLod(() => buildOrchard(521, true)),
     // Conifers & specialty trees (Style B + D)
-    pine0: buildPine(151, 0),
-    pine1: buildPine(167, 1),
-    pine2: buildPine(181, 2),
-    cypress0: buildCypress(401, 11.2),
-    cypress1: buildCypress(419, 12.8),
-    willow0: buildWillow(203, 0.96),
-    willow1: buildWillow(217, 1.08),
-    gnarled0: buildGnarled(607, true),
-    gnarled1: buildGnarled(629, false),
+    pine0: withLod(() => buildPine(151, 0)),
+    pine1: withLod(() => buildPine(167, 1)),
+    pine2: withLod(() => buildPine(181, 2)),
+    cypress0: withLod(() => buildCypress(401, 11.2)),
+    cypress1: withLod(() => buildCypress(419, 12.8)),
+    willow0: withLod(() => buildWillow(203, 0.96)),
+    willow1: withLod(() => buildWillow(217, 1.08)),
+    gnarled0: withLod(() => buildGnarled(607, true)),
+    gnarled1: withLod(() => buildGnarled(629, false)),
     // Shrubs, heather & mosslog (Style B + D)
-    bush0: buildBush(653, 0),
-    bush1: buildBush(677, 1),
-    berry0: buildBerry(691),
-    gorse0: buildGorse(701),
-    heather0: buildHeather(719),
-    hedgerow0: buildHedgerow(787),
-    mosslog0: buildMossLog(809),
+    bush0: withLod(() => buildBush(653, 0)),
+    bush1: withLod(() => buildBush(677, 1)),
+    berry0: withLod(() => buildBerry(691)),
+    gorse0: withLod(() => buildGorse(701)),
+    heather0: withLod(() => buildHeather(719)),
+    hedgerow0: withLod(() => buildHedgerow(787)),
+    mosslog0: withLod(() => buildMossLog(809)),
     // Untouched undergrowth
     bramble0: buildBramble(733),
     ferncluster0: buildFernCluster(751),

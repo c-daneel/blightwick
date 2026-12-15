@@ -3,7 +3,7 @@
 import { rng, clamp, lerp } from './core.js';
 import {
   Part, tileOf, addTube, sampleCurve, addCurvedBranch, rootFlute, addRoots,
-  addTierPad, addSoftPuff, addConiferTier,
+  addTierPad, addSoftPuff, addConiferTier, getFloraLod,
   palette3, add, sub, norm, cross, lerp3,
 } from './flora_lib.js';
 
@@ -98,6 +98,7 @@ export function buildPine(seed, variant = 0) {
   addRoots(solid, 4, r0 * 0.44, 0.055, r0 * 2.55, 0.44, -0.45, 'bark', barkCol, seed + 17);
 
   // 2-3 weathered lower branch stubs along the exposed russet trunk
+  const lod = getFloraLod();
   const nStubs = v === 1 ? 3 : 2;
   const stubPhase = r() * 6.283;
   for (let i = 0; i < nStubs; i++) {
@@ -110,7 +111,8 @@ export function buildPine(seed, variant = 0) {
     const p0 = [sp.p[0] + ca * (sp.r * 0.62), yStub, sp.p[2] + sa * (sp.r * 0.62)];
     const p1 = [sp.p[0] + ca * (stubLen * 0.56), yStub + dip * 0.45 + 0.05, sp.p[2] + sa * (stubLen * 0.56)];
     const p2 = [sp.p[0] + ca * stubLen, yStub + dip, sp.p[2] + sa * stubLen];
-    addCurvedBranch(solid, [p0, p1, p2], 0.068 + r() * 0.018, 0.022, 3, 4, 'bark', deadBarkCol, 0.9, true);
+    const rStub = 0.068 + r() * 0.018;
+    if (lod === 0) addCurvedBranch(solid, [p0, p1, p2], rStub, 0.022, 3, 4, 'bark', deadBarkCol, 0.9, true);
   }
 
   const ylo = bareH - 0.25;
@@ -256,43 +258,43 @@ export function buildPine(seed, variant = 0) {
   // the summit so ZERO bare-pole neck peeks through at the top, blending seamlessly into a sculpted alpine spire crown!
   const maxCrownR = v === 2 ? 3.25 + r() * 0.18 : 2.95 + r() * 0.18;
   const yStart = bareH + 0.30;
-  const yTopTier = H - 1.78;
-  const nTiers = v === 2 ? 8 : 7;
+  const yTopTier = H - 1.50;
+  const nTiers = v === 2 ? 7 : 6;
 
   for (let ti = 0; ti < nTiers; ti++) {
     const tf = ti / (nTiers - 1);
     // Concave height progression packs upper tiers closer as boughs narrow — guarantees full vertical overlap all the way to the peak!
     const yTierBase = lerp(yStart, yTopTier, Math.pow(tf, 0.86));
-    const nextY = ti < nTiers - 1 ? lerp(yStart, yTopTier, Math.pow((ti + 1) / (nTiers - 1), 0.86)) : H - 1.25;
+    const nextY = ti < nTiers - 1 ? lerp(yStart, yTopTier, Math.pow((ti + 1) / (nTiers - 1), 0.86)) : H - 1.05;
     const localStep = Math.max(0.65, nextY - yTierBase);
     // Broad sweeping base boughs curving gracefully into a majestic evergreen pyramid
-    const envR = maxCrownR * lerp(1.0, 0.34, Math.pow(tf, 0.88));
-    const nBoughs = ti < 2 ? 5 : ti < nTiers - 2 ? 4 : 3;
+    const envR = maxCrownR * lerp(1.0, 0.32, Math.pow(tf, 0.86));
+    const nBoughs = ti === 0 ? 4 : 3;
     const tierPhase = basePhase + ti * GOLDEN;
 
     for (let bi = 0; bi < nBoughs; bi++) {
       // Gentle individual height stagger breaks up flat rings while preserving dense vertical overlap!
-      const yStagger = (bi / nBoughs - 0.5) * localStep * 0.28 + (r() - 0.5) * 0.12;
+      const yStagger = (bi / nBoughs - 0.5) * localStep * 0.24 + (r() - 0.5) * 0.12;
       const yB = clamp(yTierBase + yStagger, yStart - 0.10, yTopTier + 0.15);
       const sp = sampleSpineY(tPts, tRads, Math.min(yB, trunkTopY));
-      const a = tierPhase + (bi / nBoughs) * 6.283 + (r() - 0.5) * 0.24;
+      const a = tierPhase + (bi / nBoughs) * 6.283 + (r() - 0.5) * 0.22;
       const ca = Math.cos(a), sa = Math.sin(a);
 
-      const reach = envR * (0.92 + r() * 0.16);
+      const reach = envR * (0.93 + r() * 0.14);
       // Wide overlapping fan proportions: inner edge crosses past trunk centerline, siblings overlap 1.55x laterally!
-      const padDist = reach * 0.40;
-      const padRx = reach * 0.64;
-      const padRz = reach * lerp(0.46, 0.58, tf) * (0.94 + r() * 0.12);
-      const padRy = lerp(0.88, 0.66, tf) * (0.94 + r() * 0.12);
+      const padDist = reach * 0.38;
+      const padRx = reach * 0.68;
+      const padRz = reach * lerp(0.64, 0.72, tf) * (0.94 + r() * 0.12);
+      const padRy = lerp(1.02, 0.78, tf) * (0.94 + r() * 0.12);
       const droopAngle = lerp(0.20, 0.10, tf) + (r() - 0.5) * 0.04;
       const dropY = Math.sin(droopAngle) * reach * 0.36;
 
       // Real curved wooden bough limbs peeking out cleanly beneath the lowest 2 sweeping evergreen skirts
-      if (ti < 2) {
+      if (ti < 2 && lod === 0) {
         const b0 = [sp.p[0] + ca * (sp.r * 0.50), yB - 0.14, sp.p[2] + sa * (sp.r * 0.50)];
         const b1 = [sp.p[0] + ca * (reach * 0.48), yB - dropY * 0.58 - 0.18, sp.p[2] + sa * (reach * 0.48)];
         const b2 = [sp.p[0] + ca * (reach * 0.82), yB - dropY - 0.14, sp.p[2] + sa * (reach * 0.82)];
-        addCurvedBranch(solid, [b0, b1, b2], ti === 0 ? 0.095 : 0.072, 0.028, 3, 4, 'bark', barkCol, 1.0, true);
+        addCurvedBranch(solid, [b0, b1, b2], ti === 0 ? 0.095 : 0.072, 0.028, 2, 4, 'bark', barkCol, 1.0, false);
       }
 
       const padC = [sp.p[0] + ca * padDist, yB - dropY * 0.26 + 0.14, sp.p[2] + sa * padDist];
@@ -304,7 +306,7 @@ export function buildPine(seed, variant = 0) {
         uvScale: 2.30,
         crownCenter: [sp.p[0], yB - 0.48, sp.p[2]],
         bottomFlat: lerp(0.40, 0.54, tf),
-        facetWeight: 0.36,
+        facetWeight: 0.24,
         sphereBlend: 0.68,
         skyLift: 0.16,
         yaw: a,
@@ -315,42 +317,19 @@ export function buildPine(seed, variant = 0) {
     }
   }
 
-  // Upper transition collar (3 tight overlapping bough fans nestled directly beneath the summit)
+  // Seamless sculpted evergreen summit spire nested deeply inside the upper tiers (spans [H-2.20, H] — zero exposed neck!)
   const topSp = sampleSpineY(tPts, tRads, trunkTopY);
   const sumPhase = basePhase + nTiers * GOLDEN;
-  for (let s = 0; s < 3; s++) {
-    const a = sumPhase + (s / 3) * 6.283 + (r() - 0.5) * 0.24;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const yS = H - 1.48 + (s - 1) * 0.12;
-    addTierPad(solid, [topSp.p[0] + ca * 0.34, yS, topSp.p[2] + sa * 0.34], 0.72, 0.58, 0.64, {
-      subdiv: 1,
-      seed: padSeed++,
-      amp: 0.20,
-      tile: 'needles',
-      uvScale: 2.05,
-      crownCenter: [topSp.p[0], H - 2.15, topSp.p[2]],
-      bottomFlat: 0.54,
-      facetWeight: 0.32,
-      sphereBlend: 0.72,
-      skyLift: 0.18,
-      yaw: a,
-      pitch: 0.08,
-      droopTip: 0.08,
-      colFn: makePineCol(1.02, 0.98 + r() * 0.06),
-    });
-  }
-
-  // Seamless sculpted evergreen summit spire nested deeply inside the upper tiers (spans [H-2.08, H] — zero exposed neck!)
-  addConiferTier(solid, [topSp.p[0], H - 1.42, topSp.p[2]], 0.98, 2.30, 5, {
+  addConiferTier(solid, [topSp.p[0], H - 1.52, topSp.p[2]], 1.08, 2.48, 5, {
     seed: padSeed++,
     tile: 'needles',
     uvScale: 2.0,
-    crownCenter: [topSp.p[0], H - 2.20, topSp.p[2]],
+    crownCenter: [topSp.p[0], H - 2.30, topSp.p[2]],
     phase: sumPhase + GOLDEN,
     droop: 0.08,
     scallop: 0.15,
     facetWeight: 0.28,
-    colFn: makePineCol(0.96, 1.03),
+    colFn: makePineCol(1.02, 1.03),
   });
 
   return { solid: solid.toGeometry(), cards: null };
@@ -422,8 +401,8 @@ export function buildCypress(seed, height = 11.4) {
     return palette3(p, core, ylo, yhi, Math.max(localR * 0.96, 0.56), CYP_BOT, CYP_MID, CYP_TOP, under);
   };
 
-  // Continuous lush painterly core column of 6 vertically-ovoid overlapping flame plumes (eliminates "stacked mini-pine skirt" gaps!)
-  const coreTs = [0.08, 0.22, 0.37, 0.52, 0.67, 0.81];
+  // Continuous lush painterly core column of 5 vertically-ovoid overlapping flame plumes (eliminates "stacked mini-pine skirt" gaps!)
+  const coreTs = [0.09, 0.26, 0.44, 0.62, 0.80];
   for (let i = 0; i < coreTs.length; i++) {
     const t = coreTs[i];
     const cBase = spineAt(t);
@@ -431,10 +410,10 @@ export function buildCypress(seed, height = 11.4) {
     const ang = ph1 + i * GOLDEN;
     const off = outerR * 0.10;
     const pC = [cBase[0] + Math.cos(ang) * off, cBase[1], cBase[2] + Math.sin(ang) * off];
-    const pr = outerR * 0.82;
-    const py = lerp(1.58, 1.28, t);
+    const pr = outerR * 0.84;
+    const py = lerp(1.75, 1.40, t);
     addSoftPuff(solid, pC, pr, py, pr * (0.94 + r() * 0.10), {
-      subdiv: i < 3 ? 2 : 1,
+      subdiv: 1,
       seed: seed + 29 + i * 19,
       amp: 0.17,
       tile: 'needles',
@@ -448,8 +427,8 @@ export function buildCypress(seed, height = 11.4) {
     });
   }
 
-  // 8 tall, softly-scalloped upward-sweeping feathery cypress whorls hugging the flame core for classic Tuscan texture
-  const nWhorls = 8;
+  // 7 tall, softly-scalloped upward-sweeping feathery cypress whorls hugging the flame core for classic Tuscan texture
+  const nWhorls = 7;
   const basePhase = r() * 6.283;
   for (let i = 0; i < nWhorls; i++) {
     const wf = i / (nWhorls - 1);
@@ -496,11 +475,14 @@ export function buildCypress(seed, height = 11.4) {
 
 // Sculpted 3D fluted cascading weeping willow curtain swag (broad tangentially, softly scalloped undulating hem — zero skinny carrot tubes!)
 function addWillowCurtain(part, originXZ, ang, cfg) {
+  const lod = getFloraLod();
   const {
     radTop, radOut, yTop, yEnd, halfW, halfD,
-    flutes = 3, phase = 0, steps = 6, segs = 12,
+    flutes = 3, phase = 0,
     crownCenter, colFn, uvScale = 2.25, facetWeight = 0.22,
   } = cfg;
+  const steps = lod > 0 ? 2 : Math.min(cfg.steps ?? 4, 4);
+  const segs = lod > 0 ? 5 : Math.min(cfg.segs ?? 7, 7);
   const ca = Math.cos(ang), sa = Math.sin(ang);
   const R = [ca, 0, sa];     // outward radial unit vector
   const T = [-sa, 0, ca];    // tangential horizontal unit vector (T x R = +Y)
@@ -579,21 +561,18 @@ function addWillowCurtain(part, originXZ, ang, cfg) {
   });
 
   const tl = tileOf('canopy');
-  for (const [a, b, c] of F) {
-    const fnRaw = cross(sub(P[b], P[a]), sub(P[c], P[a]));
-    const fn = norm(fnRaw);
-    const triIdx = [];
-    for (const k of [a, b, c]) {
-      const p = P[k];
-      const nFinal = norm([lerp(Ns[k][0], fn[0], facetWeight), lerp(Ns[k][1], fn[1], facetWeight), lerp(Ns[k][2], fn[2], facetWeight)]);
-      const uCoord = (p[0] * T[0] + p[2] * T[2]) / uvScale;
-      const vCoord = p[1] / uvScale;
-      const fHeight = clamp((yTop - p[1]) / drop, 0, 1);
-      const col = colFn(p, nFinal, fHeight);
-      triIdx.push(part.vert(p, nFinal, [uCoord, vCoord], col, tl));
-    }
-    part.tri(triIdx[0], triIdx[1], triIdx[2]);
+  // Pure per-vertex UVs & painterly smooth-normal weeping curtains let all triangles share P.length vertices!
+  const base = part.nv;
+  for (let k = 0; k < P.length; k++) {
+    const p = P[k];
+    const nSmooth = Ns[k];
+    const uCoord = (p[0] * T[0] + p[2] * T[2]) / uvScale;
+    const vCoord = p[1] / uvScale;
+    const fHeight = clamp((yTop - p[1]) / drop, 0, 1);
+    const col = colFn(p, nSmooth, fHeight);
+    part.vert(p, nSmooth, [uCoord, vCoord], col, tl);
   }
+  for (const [a, b, c] of F) part.tri(base + a, base + b, base + c);
 }
 
 // ---------------- 3. RIVERSIDE WEEPING WILLOW (willow0, willow1) ----------------
@@ -723,7 +702,7 @@ export function buildWillow(seed, spread = 1.0) {
       uvScale: 2.38,
       crownCenter: crownC,
       bottomFlat: 0.42,
-      facetWeight: 0.30,
+      facetWeight: 0.25,
       sphereBlend: 0.70,
       skyLift: 0.14,
       colFn: crownCol,
@@ -781,8 +760,8 @@ export function buildWillow(seed, spread = 1.0) {
         halfD: (0.32 + r() * 0.06) * spread,
         flutes: 2,
         phase: r() * 6.283 + i * 2.3,
-        steps: 5,
-        segs: 10,
+        steps: 3,
+        segs: 6,
         crownCenter: crownC,
         colFn: curtainCol(false),
         uvScale: 2.25,
@@ -792,7 +771,7 @@ export function buildWillow(seed, spread = 1.0) {
   }
 
   // 3 deep-shadowed inner hanging swags tucked behind the outer curtains for lush interior volume without blocking the trunk
-  for (let i = 0; i < 3; i++) {
+  if (getFloraLod() === 0) for (let i = 0; i < 3; i++) {
     const sh = limbShoulders[(i * 2) % nLimbs];
     addWillowCurtain(solid, [lx, lz], sh.a + 0.16 + (r() - 0.5) * 0.16, {
       radTop: 1.25 * spread,
@@ -803,8 +782,8 @@ export function buildWillow(seed, spread = 1.0) {
       halfD: 0.28 * spread,
       flutes: 2,
       phase: r() * 6.283 + i * 1.9,
-      steps: 5,
-      segs: 10,
+      steps: 3,
+      segs: 5,
       crownCenter: crownC,
       colFn: curtainCol(true),
       uvScale: 2.2,
@@ -853,17 +832,20 @@ export function buildGnarled(seed, mossy = true) {
   addTube(solid, tPts, tRads, 7, 'bark', barkCol, 1.15, true, false, rootFlute(5, r() * 6.283, 0.34));
 
   // 5 arching clutching exposed swamp roots plunging cleanly down to y = -0.45
+  const lod = getFloraLod();
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * 6.283 + (r() - 0.5) * 0.44;
     const ca = Math.cos(a), sa = Math.sin(a);
     const reach = 1.25 + r() * 0.28;
     const kneeH = 0.40 + r() * 0.16;
-    addCurvedBranch(solid, [
-      [ca * 0.22, 0.68, sa * 0.22],
-      [ca * (reach * 0.48), kneeH, sa * (reach * 0.48)],
-      [ca * (reach * 0.82), 0.06, sa * (reach * 0.82)],
-      [ca * reach, -0.45, sa * reach],
-    ], 0.20, 0.046, 4, 5, 'bark', barkCol, 1.0, false);
+    if (lod === 0) {
+      addCurvedBranch(solid, [
+        [ca * 0.22, 0.68, sa * 0.22],
+        [ca * (reach * 0.48), kneeH, sa * (reach * 0.48)],
+        [ca * (reach * 0.82), 0.06, sa * (reach * 0.82)],
+        [ca * reach, -0.45, sa * reach],
+      ], 0.20, 0.046, 3, 4, 'bark', barkCol, 1.0, false);
+    }
   }
 
   // 6 sinuous claw-like gnarled limbs using golden-angle phyllotaxis so low/mid/high arms radiate cleanly in 360°!
@@ -894,7 +876,7 @@ export function buildGnarled(seed, mossy = true) {
       const dy2 = Math.min(0.85 + r() * 0.45, Math.max(0.28, targetH - origin[1]));
       const q1 = [origin[0] + Math.cos(fa) * fl * 0.52, origin[1] + dy1, origin[2] + Math.sin(fa) * fl * 0.52];
       const q2 = [origin[0] + Math.cos(fa + 0.22) * fl, origin[1] + dy2, origin[2] + Math.sin(fa + 0.22) * fl];
-      addCurvedBranch(solid, [origin, q1, q2], 0.068, 0.015, 3, 4, 'bark', barkCol, 0.9, true);
+      if (lod === 0 || (!mossy && j === 0)) addCurvedBranch(solid, [origin, q1, q2], 0.068, 0.015, 2, 4, 'bark', barkCol, 0.9, false);
     }
 
     // Extra jagged bare thorn-spur on the stark haunted hag variant (!mossy)
@@ -904,7 +886,7 @@ export function buildGnarled(seed, mossy = true) {
       const sl = 0.58 + r() * 0.38;
       const s1 = [origin[0] + Math.cos(sa) * sl * 0.5, origin[1] + 0.16, origin[2] + Math.sin(sa) * sl * 0.5];
       const s2 = [origin[0] + Math.cos(sa) * sl, Math.min(targetH, origin[1] + 0.48), origin[2] + Math.sin(sa) * sl];
-      addCurvedBranch(solid, [origin, s1, s2], 0.036, 0.012, 2, 4, 'bark', barkCol, 0.85, true);
+      if (lod === 0) addCurvedBranch(solid, [origin, s1, s2], 0.036, 0.012, 2, 4, 'bark', barkCol, 0.85, false);
     }
   }
 
@@ -989,31 +971,33 @@ export function buildGnarled(seed, mossy = true) {
     }
 
     // 5 tight clinging sculpted moss cushions hugging the gnarled trunk bends & limb crooks
-    const crookAnchors = [
-      add(tPts[3], [px * 0.14, 0.06, pz * 0.14]),
-      add(tPts[6], [0, 0.10, 0]),
-      add(tPts[8], [0, 0.12, 0]),
-      add(limbs[0].bPts[1], [0, 0.08, 0]),
-      add(limbs[2].bPts[1], [0, 0.08, 0]),
-    ];
-    for (let i = 0; i < crookAnchors.length; i++) {
-      const c = crookAnchors[i];
-      const rx = 0.32 + r() * 0.12;
-      const ry = 0.18 + r() * 0.06;
-      const rz = 0.28 + r() * 0.10;
-      addSoftPuff(solid, c, rx, ry, rz, {
-        subdiv: 1,
-        seed: seed + 211 + i * 17,
-        amp: 0.24,
-        tile: 'canopy',
-        uvScale: 1.8,
-        crownCenter: add(c, [0, -0.16, 0]),
-        bottomFlat: 0.52,
-        facetWeight: 0.24,
-        sphereBlend: 0.68,
-        skyLift: 0.14,
-        colFn: (p, n) => bogCol(p, n, 0.94),
-      });
+    if (lod === 0) {
+      const crookAnchors = [
+        add(tPts[3], [px * 0.14, 0.06, pz * 0.14]),
+        add(tPts[6], [0, 0.10, 0]),
+        add(tPts[8], [0, 0.12, 0]),
+        add(limbs[0].bPts[1], [0, 0.08, 0]),
+        add(limbs[2].bPts[1], [0, 0.08, 0]),
+      ];
+      for (let i = 0; i < crookAnchors.length; i++) {
+        const c = crookAnchors[i];
+        const rx = 0.32 + r() * 0.12;
+        const ry = 0.18 + r() * 0.06;
+        const rz = 0.28 + r() * 0.10;
+        addSoftPuff(solid, c, rx, ry, rz, {
+          subdiv: 0,
+          seed: seed + 211 + i * 17,
+          amp: 0.24,
+          tile: 'canopy',
+          uvScale: 1.8,
+          crownCenter: add(c, [0, -0.16, 0]),
+          bottomFlat: 0.52,
+          facetWeight: 0.24,
+          sphereBlend: 0.68,
+          skyLift: 0.14,
+          colFn: (p, n) => bogCol(p, n, 0.94),
+        });
+      }
     }
   } else {
     // Stark ancient windswept thorn/hag tree: 4 huddled, wind-torn multi-lobe lichen/bog-foliage tufts gripping the branch forks tightly (zero flat pancakes!)
@@ -1052,7 +1036,7 @@ export function buildGnarled(seed, mossy = true) {
       });
 
       // 2 smaller asymmetrical wind-torn daughter nodules clustered tightly beside the fork
-      for (let d = 0; d < 2; d++) {
+      if (lod === 0) for (let d = 0; d < 2; d++) {
         const sgn = d === 0 ? 1 : -1;
         const along = d === 0 ? 0.78 : 0.18;
         const sr = (d === 0 ? 0.36 : 0.30) + r() * 0.08;
@@ -1062,7 +1046,7 @@ export function buildGnarled(seed, mossy = true) {
           lerp(forkP[1], outerP[1], along) + (d === 0 ? 0.10 : -0.04),
           lerp(forkP[2], outerP[2], along) + perpZ * sgn * 0.24 + lz * (windPush * 1.15),
         ], sr, sry, sr * 0.92, {
-          subdiv: 1,
+          subdiv: 0,
           seed: seed + 223 + k * 31 + d * 13,
           amp: 0.28,
           tile: 'canopy',
@@ -1078,10 +1062,10 @@ export function buildGnarled(seed, mossy = true) {
     }
 
     // 3 small dark clinging bark-moss patches along the twisted crone trunk
-    for (let i = 0; i < 3; i++) {
+    if (lod === 0) for (let i = 0; i < 3; i++) {
       const tp = tPts[2 + i * 3];
       addSoftPuff(solid, [tp[0] + px * (i % 2 === 0 ? 0.12 : -0.10), tp[1] + 0.05, tp[2] + pz * (i % 2 === 0 ? 0.12 : -0.10)], 0.24 + r() * 0.08, 0.14 + r() * 0.05, 0.22 + r() * 0.07, {
-        subdiv: 1,
+        subdiv: 0,
         seed: seed + 311 + i * 17,
         amp: 0.24,
         tile: 'canopy',

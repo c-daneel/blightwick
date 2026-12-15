@@ -253,19 +253,21 @@ float contactAO(vec3 wp, vec3 n) {
   if (glowV > 0.5) { reflectedLight.directDiffuse = vec3(0.0); reflectedLight.indirectDiffuse = vec3(0.0); }`);
   sh.vertexShader = v; sh.fragmentShader = f;
 }
-// depth twin for shadow casting: same layer alpha cut-out and the same wind
+// depth twin for shadow casting: same layer alpha cut-out (only when alphaTest > 0) and the same wind
 function depthCompile(sh) {
-  const u = this.uniforms;
+  const u = this.uniforms, hasAlpha = this.alphaTest > 0;
   for (const k in u) sh.uniforms[k] = u[k];
   let v = sh.vertexShader, f = sh.fragmentShader;
-  v = LODP + `uniform vec2 uUvOff; uniform float uWave; uniform float uTime; uniform vec2 uWind; uniform sampler2D uHMap; uniform vec4 uHInfo; varying vec2 vAUv;
+  v = LODP + `uniform float uWave; uniform float uTime; uniform vec2 uWind; uniform sampler2D uHMap; uniform vec4 uHInfo;
+${hasAlpha ? `uniform vec2 uUvOff; varying vec2 vAUv;
 #ifdef ATLAS
 attribute float aT; flat varying float vTile;
-#endif
+#endif` : ''}
 ` + v;
-  v = after(v, 'uv_vertex', 'vAUv = uv + uUvOff;\n#ifdef ATLAS\n vTile = aT;\n#endif');
+  if (hasAlpha) v = after(v, 'uv_vertex', 'vAUv = uv + uUvOff;\n#ifdef ATLAS\n vTile = aT;\n#endif');
   v = after(v, 'begin_vertex', WIND + LODV.replace('LOD_MIN', '0.5'));
-  f = `precision highp sampler2DArray; uniform sampler2DArray tMat; uniform sampler2D tMap; varying vec2 vAUv;
+  if (hasAlpha) {
+    f = `precision highp sampler2DArray; uniform sampler2DArray tMat; uniform sampler2D tMap; varying vec2 vAUv;
 #ifdef LOD
 varying float vLodF;
 #endif
@@ -273,12 +275,13 @@ varying float vLodF;
 flat varying float vTile;
 #endif
 ` + f;
-  f = swap(f, 'map_fragment', `
+    f = swap(f, 'map_fragment', `
   #ifdef ATLAS
     diffuseColor.a = texture(tMat, vec3(vAUv, floor(vTile + 0.5))).a;
   #else
     diffuseColor.a = texture2D(tMap, vAUv).a;
   #endif`);
+  }
   sh.vertexShader = v; sh.fragmentShader = f;
 }
 // geometry made outside the Builder may lack the colour channel; give it white
@@ -305,11 +308,16 @@ export function psx(map, o = {}) {
   m.onBeforeRender = ensureColor;
   m.userData.cast = !o.transparent && !o.noCast;
   m.userData.psx = true;
-  if (o.alphaTest || o.wave) {   // a shadow twin with the same cut-out and the same sway
-    const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  if (o.alphaTest || o.wave) {   // a shadow twin with the same cut-out (if alpha-tested) and the same sway
+    const d = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      side: o.alphaTest ? THREE.DoubleSide : (o.side ?? THREE.FrontSide),
+    });
     d.uniforms = { tMat: U.tMat, tMap: m.uniforms.tMap, uUvOff: m.uniforms.uUvOff, uWave: m.uniforms.uWave, uTime: U.uTime, uWind: U.uWind, uViewPos: U.uViewPos, uHMap: U.uHMap, uHInfo: U.uHInfo, uLod: m.uniforms.uLod || { value: new THREE.Vector4(-1, 0, 1e6, 2e6) } };
-    d.defines = { ...(o.atlas ? { ATLAS: '' } : {}), ...(m.defines.LOD !== undefined ? { LOD: '' } : {}) }; if (o.alphaTest) d.alphaTest = 0.5;
-    d.onBeforeCompile = depthCompile; d.customProgramCacheKey = () => 'psxdepth';
+    d.defines = { ...(o.atlas ? { ATLAS: '' } : {}), ...(m.defines.LOD !== undefined ? { LOD: '' } : {}) };
+    if (o.alphaTest) d.alphaTest = 0.5;
+    d.onBeforeCompile = depthCompile;
+    d.customProgramCacheKey = () => (o.alphaTest ? 'psxdepth_a' : 'psxdepth_o');
     m.userData.depth = d;
     if (o.alphaTest) FOLIAGE.push(m);
   }

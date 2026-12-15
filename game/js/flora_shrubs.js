@@ -3,7 +3,7 @@
 import { rng, clamp, lerp } from './core.js';
 import {
   Part, addTube, sampleCurve, addCurvedBranch, rootFlute,
-  addTierPad, addSoftPuff, addGem, addShelfMushroom,
+  addTierPad, addSoftPuff, addGem, addShelfMushroom, getFloraLod,
   palette3, add, mul, norm, cross,
 } from './flora_lib.js';
 
@@ -353,8 +353,8 @@ export function buildGorse(seed) {
     });
   });
 
-  // 38 sculpted 3D golden-yellow gorse blossom clusters (paired 2-bud little clusters) around upper sunlit surfaces
-  const anchors = sampleExposedAnchors(pads, 38, r, { minY: 0.34, minNy: 0.10, initDist: 0.24, buryThresh: 0.76 });
+  // 26 sculpted 3D golden-yellow gorse blossom clusters (paired 2-bud little clusters) around upper sunlit surfaces
+  const anchors = sampleExposedAnchors(pads, 26, r, { minY: 0.34, minNy: 0.10, initDist: 0.28, buryThresh: 0.76 });
   anchors.forEach(({ p, n }) => {
     const [t1, t2] = tangentBasis(n);
     const basePos = add(p, mul(n, 0.026));
@@ -363,9 +363,9 @@ export function buildGorse(seed) {
     const outTilt = clamp(Math.acos(clamp(n[1], -1, 1)) * 0.65, 0.12, 0.65);
     for (let b = 0; b < 2; b++) {
       const sign = b === 0 ? 1 : -1;
-      const off = add(mul(t1, Math.cos(pairA) * 0.026 * sign), mul(t2, Math.sin(pairA) * 0.026 * sign));
+      const off = add(mul(t1, Math.cos(pairA) * 0.028 * sign), mul(t2, Math.sin(pairA) * 0.028 * sign));
       const bp = add(basePos, add(off, mul(n, b === 0 ? 0.006 : -0.004)));
-      const sc = b === 0 ? 1.0 : 0.84;
+      const sc = b === 0 ? 1.08 : 0.90;
       const rx = (0.036 + r() * 0.010) * sc;
       const ry = (0.048 + r() * 0.016) * sc;
       const rz = (0.034 + r() * 0.009) * sc;
@@ -433,14 +433,14 @@ export function buildHeather(seed) {
     const ry = b.ry * (0.94 + r() * 0.12);
     const rz = b.rz * (0.94 + r() * 0.12);
     const surf = addTierPad(solid, bc, rx, ry, rz, {
-      subdiv: 2,
+      subdiv: i === 0 ? 1 : 0,
       seed: seed + 141 + i * 23,
       amp: 0.22,
       tile: 'canopy',
       uvScale: 1.55,
       crownCenter: [bc[0] * 0.45, 0.04, bc[2] * 0.45],
       bottomFlat: 0.44,
-      facetWeight: 0.38,
+      facetWeight: 0.24,
       sphereBlend: 0.68,
       skyLift: 0.16,
       colFn: (p, n) => {
@@ -452,8 +452,8 @@ export function buildHeather(seed) {
     bloomPads.push({ surf, c: bc, rx, ry, rz, bottomFlat: 0.44 });
   });
 
-  // 36 crisp low-poly paired moorland heather blossom clusters (like gorse0's golden buds, in rich heather-violet, dusty plum & muted lilac!)
-  const anchors = sampleExposedAnchors([...bloomPads, ...pads], 36, r, { minY: 0.19, minNy: 0.18, initDist: 0.17, buryThresh: 0.78 });
+  // 16 crisp low-poly paired moorland heather blossom clusters (rich heather-violet, dusty plum & muted lilac!)
+  const anchors = sampleExposedAnchors([...bloomPads, ...pads], 16, r, { minY: 0.19, minNy: 0.18, initDist: 0.24, buryThresh: 0.78 });
   anchors.forEach(({ p, n }) => {
     const [t1, t2] = tangentBasis(n);
     const basePos = add(p, mul(n, 0.018));
@@ -468,9 +468,9 @@ export function buildHeather(seed) {
       : [0.72 + r() * 0.08, 0.32 + r() * 0.07, 0.60 + r() * 0.07, 1];  // warm heather-plum
     for (let b = 0; b < 2; b++) {
       const sign = b === 0 ? 1 : -1;
-      const off = add(mul(t1, Math.cos(pairA) * 0.025 * sign), mul(t2, Math.sin(pairA) * 0.025 * sign));
+      const off = add(mul(t1, Math.cos(pairA) * 0.027 * sign), mul(t2, Math.sin(pairA) * 0.027 * sign));
       const bp = add(basePos, add(off, mul(n, b === 0 ? 0.005 : -0.004)));
-      const sc = b === 0 ? 1.0 : 0.82;
+      const sc = b === 0 ? 1.12 : 0.92;
       const sz = (0.032 + r() * 0.009) * sc;
       addGem(solid, bp, sz * 1.0, sz * 1.05, sz * 0.96, 'white', col, outYaw + (r() - 0.5) * 0.8, outTilt + (r() - 0.5) * 0.25);
     }
@@ -662,7 +662,7 @@ export function buildMossLog(seed) {
     const c = [tf.x + (r() - 0.5) * 0.05, 0.06, tf.z + (r() - 0.5) * 0.04];
     const localCrown = [c[0], -0.08, c[2]];
     addTierPad(solid, c, tf.rx, tf.ry, tf.rz, {
-      subdiv: 1,
+      subdiv: 0,
       seed: seed + 121 + i * 13,
       amp: 0.20,
       bottomFlat: 0.46,
@@ -673,6 +673,7 @@ export function buildMossLog(seed) {
   });
 
   // 4 tiny 3D forest toadstools (slender pale stems + little russet/cream rounded caps) nestled beside the log
+  if (getFloraLod() === 0) {
   const toadSpecs = [
     { x: -0.32, z: 0.36, h: 0.145, rCap: 0.072, lean: [0.025, 0.032], russet: true },
     { x: -0.22, z: 0.42, h: 0.105, rCap: 0.052, lean: [0.018, 0.022], russet: false },
@@ -701,7 +702,7 @@ export function buildMossLog(seed) {
       return [lerp(capRim[0], capTop[0], t), lerp(capRim[1], capTop[1], t), lerp(capRim[2], capTop[2], t), 1];
     };
     addSoftPuff(solid, capCtr, ts.rCap, ts.rCap * 0.68, ts.rCap, {
-      subdiv: 1,
+      subdiv: 0,
       seed: seed + 157 + i * 11,
       amp: 0.09,
       bottomFlat: 0.26,
@@ -714,6 +715,7 @@ export function buildMossLog(seed) {
       colFn: capCol,
     });
   });
+  }
 
   return { solid: solid.toGeometry(), cards: null };
 }

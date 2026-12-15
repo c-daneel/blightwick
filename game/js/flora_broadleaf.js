@@ -752,9 +752,9 @@ export function buildOrchard(seed, fruiting = false) {
   }
 
   if (!fruiting) {
-    // ~95 crisp 3D low-poly blush-pink & cream blossom cluster buds grouped in 2-3 bud rosettes!
+    // ~62 crisp 3D low-poly blush-pink & cream blossom cluster buds grouped in 2-3 bud rosettes!
     const picked = [];
-    const targetRosettes = 38;
+    const targetRosettes = 26;
     const tryPick = (minDist) => {
       const minD2 = minDist * minDist;
       for (const pt of outerPts) {
@@ -768,23 +768,23 @@ export function buildOrchard(seed, fruiting = false) {
         if (ok) picked.push(pt);
       }
     };
-    tryPick(0.38);
-    if (picked.length < targetRosettes) tryPick(0.22);
+    tryPick(0.44);
+    if (picked.length < targetRosettes) tryPick(0.26);
 
     let budsPlaced = 0;
-    for (let i = 0; i < picked.length && budsPlaced < 96; i++) {
+    for (let i = 0; i < picked.length && budsPlaced < 62; i++) {
       const { P: p0, N: nrm } = picked[i];
-      const center = add(p0, mul(nrm, 0.044));
+      const center = add(p0, mul(nrm, 0.046));
       const isPink = r() < 0.60;
       const baseCol = isPink
         ? [0.98, 0.66 + r() * 0.10, 0.78 + r() * 0.08, 1]
         : [1.00, 0.95 + r() * 0.04, 0.87 + r() * 0.06, 1];
-      const sz = 0.068 + r() * 0.022;
+      const sz = 0.078 + r() * 0.024;
       // Tangent basis around surface normal so rosette buds sit cleanly flush on the crown surface
       const ref = Math.abs(nrm[1]) < 0.88 ? [0, 1, 0] : [1, 0, 0];
       const t1 = norm([nrm[1] * ref[2] - nrm[2] * ref[1], nrm[2] * ref[0] - nrm[0] * ref[2], nrm[0] * ref[1] - nrm[1] * ref[0]]);
       const t2 = norm([nrm[1] * t1[2] - nrm[2] * t1[1], nrm[2] * t1[0] - nrm[0] * t1[2], nrm[0] * t1[1] - nrm[1] * t1[0]]);
-      const nBuds = (i % 2 === 0 && budsPlaced + 3 <= 96) ? 3 : 2;
+      const nBuds = (i % 2 === 0 && budsPlaced + 3 <= 62) ? 3 : 2;
       const rot0 = r() * 6.283;
       for (let b = 0; b < nBuds; b++) {
         const ang = rot0 + (b / nBuds) * 6.283 + (r() - 0.5) * 0.4;
