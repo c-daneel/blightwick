@@ -659,12 +659,19 @@ export class Zombie {
         } else {
           if (t < lockT) face = this.atkYaw;
         }
-        // Telegraph spark & audio cue shortly before Marshal's strike goes active
-        if (this.type === 'marshal' && !this.atkCue && this.atk !== 'fRoar' && t >= clip.act[0] * 0.68) {
+        // Telegraph spark & audio cue shortly before Marshal's strike or knife throw goes active
+        if (this.type === 'marshal' && !this.atkCue && this.atk !== 'fRoar' && t >= (this.atk === 'mKnife' ? 0.36 : clip.act[0] * 0.68)) {
           this.atkCue = true;
-          const [bx, bz] = [this.pos.x + Math.sin(this.yaw) * 1.1, this.pos.z + Math.cos(this.yaw) * 1.1];
-          burst(bx, this.y + 1.9 * this.rig.scale, bz, 0.72, 0xffd858);
-          sfx.whoosh ? sfx.whoosh(0.85) : sfx.swing(0.75);
+          if (this.atk === 'mKnife') {
+            const hp = new THREE.Vector3();
+            (this.rig.B.lHand || this.rig.B.head).getWorldPosition(hp);
+            burst(hp.x, hp.y + 0.06, hp.z, 0.68, 0xfff2c2);
+            sfx.twang ? sfx.twang() : (sfx.whoosh ? sfx.whoosh(1.25) : sfx.swing(1.1));
+          } else {
+            const [bx, bz] = [this.pos.x + Math.sin(this.yaw) * 1.1, this.pos.z + Math.cos(this.yaw) * 1.1];
+            burst(bx, this.y + 1.9 * this.rig.scale, bz, 0.72, 0xffd858);
+            sfx.whoosh ? sfx.whoosh(0.85) : sfx.swing(0.75);
+          }
         }
         // Phase 2 Oathbreaker empower burst at peak of fRoar (gives ~1.55 s to strike & roll out!)
         if (this.type === 'marshal' && this.atk === 'fRoar' && !this.roarBoom && t >= 0.72) {
@@ -752,7 +759,7 @@ export class Zombie {
       const dyOk = Math.abs(P.y - this.y) < 2.2;
       if (cDef?.slam) {
         this.atkHit = true;
-        const reachFwd = clip === 'mOverhead' ? 2.15 : clip === 'mSomersault' ? 1.75 : 1.55;
+        const reachFwd = clip === 'mOverhead' ? 2.15 : 1.55;
         const ix = this.pos.x + Math.sin(this.yaw) * reachFwd, iz = this.pos.z + Math.cos(this.yaw) * reachFwd;
         G.shock && G.shock(ix, this.y, iz); sfx.slam();
         G.camShake && G.camShake(clip === 'mLeap' ? 0.36 : 0.30);
@@ -1078,7 +1085,7 @@ export class Zombie {
         }
         return o;
       }
-      case 'marshal': { // The Lord Marshal (Progression Boss #3): Artorias-inspired greatsword duelist with slow, heavily telegraphed sweeping combos, sliding lunge thrusts, mid-air somersault slams, sky-vault plunges, and fair punish windows
+      case 'marshal': { // The Lord Marshal (Progression Boss #3): Artorias-inspired greatsword duelist with slow, heavily telegraphed sweeping combos, sliding lunge thrusts, telegraphed throwing knives, sky-vault plunges, and fair punish windows
         const p2 = this.hp < this.maxHp * 0.55;
         if (p2 && !this.p2Roar) {
           this.p2Roar = true;
@@ -1118,7 +1125,7 @@ export class Zombie {
         // Close-range duel mixups (all telegraphed >= 0.65 s with clear punish recoveries!)
         if (d < T.reach + 0.55) {
           const k = Math.random();
-          if (k < 0.38) {
+          if (k < 0.46) {
             // Iconic Greatsword Combo: Wide Right Cleave -> Reverse Backhand Cleave -> Delayed Overhead Execution
             this.startAttack('mSweep1');
             this.after = () => {
@@ -1131,16 +1138,7 @@ export class Zombie {
                 };
               }
             };
-          } else if (k < 0.64) {
-            // Signature Aerial Somersault Slam (chains into a 2nd flip in Phase 2!)
-            this.startAttack('mSomersault');
-            if (p2 && Math.random() < 0.55) {
-              this.after = () => {
-                if (P.dead || Math.hypot(P.pos.x - this.pos.x, P.pos.z - this.pos.z) > 7.8) return;
-                this.cd = 0; this.startAttack('mSomersault'); this.after = null;
-              };
-            }
-          } else if (k < 0.84) {
+          } else if (k < 0.76) {
             // Standalone Delayed High-Overhead Execution Slam
             this.startAttack('mOverhead');
           } else {
@@ -1149,26 +1147,22 @@ export class Zombie {
           }
           return o;
         }
-        // Mid-range (4.0 m - 8.2 m): Artorias Sliding Lunge Thrust or Aerial Somersault Slam!
-        if (d >= 3.9 && d <= 8.2 && this.sees && Math.random() < dt * (p2 ? 1.5 : 1.2)) {
-          if (Math.random() < 0.56) {
+        // Mid-range (3.9 m - 9.8 m): Artorias Sliding Lunge Thrust or heavily telegraphed Throwing Knife(s)!
+        if (d >= 3.9 && d <= 9.8 && this.sees && Math.random() < dt * (p2 ? 1.5 : 1.2)) {
+          if (d <= 8.2 && Math.random() < 0.50) {
             this.startAttack('mThrust');
           } else {
-            this.startAttack('mSomersault');
-            if (p2 && Math.random() < 0.5) {
-              this.after = () => {
-                if (P.dead || Math.hypot(P.pos.x - this.pos.x, P.pos.z - this.pos.z) > 7.8) return;
-                this.cd = 0; this.startAttack('mSomersault'); this.after = null;
-              };
-            }
+            this.startAttack('mKnife');
           }
           return o;
         }
-        // Far-range (8.2 m - 16.0 m): Soaring Sky-Vault Plunge Strike or (P2) single Golden Blade-Wave Slash!
-        if (d > 8.2 && d <= 16.0 && this.sees && Math.random() < dt * (p2 ? 1.35 : 1.1)) {
-          if (p2 && !(this.fireCd > 0) && Math.random() < 0.42) {
+        // Far-range (9.8 m - 16.5 m): Telegraphed Throwing Knife volley, Soaring Sky-Vault Plunge Strike, or (P2) Golden Blade-Wave Slash!
+        if (d > 9.8 && d <= 16.5 && this.sees && Math.random() < dt * (p2 ? 1.35 : 1.1)) {
+          if (p2 && !(this.fireCd > 0) && Math.random() < 0.38) {
             this.startAttack('mWave');
             this.fireCd = 5.0 + Math.random() * 2.2;
+          } else if (Math.random() < 0.48) {
+            this.startAttack('mKnife');
           } else {
             this.startAttack('mLeap');
           }
@@ -1188,6 +1182,20 @@ export class Zombie {
       const to = new THREE.Vector3(tg.x, tg.y + 1.25, tg.z);
       const dir = solveDir(from, to, 34); dir.x += (Math.random() - 0.5) * 0.04; dir.y += (Math.random() - 0.5) * 0.03; dir.normalize();
       shoot('arrow', from, dir, 34, T.dmg * (0.9 + Math.random() * 0.25), this); sfx.twang();
+    } else if (kind === 'knife') {
+      // Telegraphed throwing dagger(s) released from left hand toward locked target (1 knife in Phase 1, 3-knife fan spread in Phase 2!)
+      (this.rig.B.lHand || this.rig.B.head).getWorldPosition(from);
+      const to = new THREE.Vector3(tg.x, tg.y + 1.15, tg.z);
+      const kdx = to.x - from.x, kdz = to.z - from.z, kdh = Math.hypot(kdx, kdz), kt = kdh / 23;
+      const baseDir = new THREE.Vector3(kdx, to.y - from.y + 0.5 * (GRAV * 0.45) * kt * kt, kdz).normalize();
+      const p2 = this.hp < this.maxHp * 0.55;
+      const angles = p2 ? [-0.14, 0, 0.14] : [0];
+      for (const a of angles) {
+        const c = Math.cos(a), s = Math.sin(a);
+        const dir = new THREE.Vector3(baseDir.x * c - baseDir.z * s, baseDir.y, baseDir.x * s + baseDir.z * c).normalize();
+        shoot('knife', from, dir, 23, T.dmg * 0.58, this);
+      }
+      sfx.whoosh ? sfx.whoosh(1.45) : sfx.swing(1.25);
     } else if (kind === 'wave') {
       const fx = Math.sin(this.atkYaw ?? this.yaw), fz = Math.cos(this.atkYaw ?? this.yaw);
       from.set(this.pos.x + fx * 1.5, this.y + 1.15, this.pos.z + fz * 1.5);
@@ -1277,7 +1285,7 @@ export class Zombie {
       else {
         const p2 = !!this.p2Roar;
         let sc = p2 ? 0.56 + Math.sin(G.t * 8) * 0.08 : 0.26;
-        if (aClip && this.atk !== 'fRoar') {
+        if (aClip && this.atk !== 'fRoar' && this.atk !== 'mKnife') {
           const wt = clamp(this.stT / this.atkDur, 0, 1);
           if (wt < aClip.act[0]) sc = lerp(p2 ? 0.62 : 0.36, 1.18, clamp(wt / aClip.act[0], 0, 1));
           else if (wt <= aClip.act[1]) sc = 1.25;
@@ -1324,7 +1332,7 @@ export class Zombie {
     // feet on the land under them, for those near enough to see it (skip while airborne in a leap or somersault!)
     plantFeet(this.rig, pose, this.pos.x, this.y, this.pos.z, drawYaw, supportAt, !this.dead && jumpY < 0.08 && fd < 45, dt);
     this.rig.apply(pose);
-    if (this.weapon && (this.two || this.wstyle === 'flail')) heldTick(this.rig, this.weapon, dt, this.dead ? 0 : 1);
+    if (this.weapon && (this.two || this.wstyle === 'flail')) heldTick(this.rig, this.weapon, dt, (this.dead || (this.state === 'attack' && this.atk === 'mKnife')) ? 0 : 1);
     if (this.rig.cape) capeStep(this.rig, dt, { ground: this.y, lite: fd > 12, far: fd > 32 });
     if (this.rig.hairPhys) hairStep(this.rig, dt, { far: fd > 24 });
     this.rig.mat.uniforms.uSunMul.value = this.indoor ? 0.12 : 1;
@@ -1339,7 +1347,17 @@ function foeLoot(list, r) {
   return mkItem(t, { cond: whole ? 100 : 30 + r() * 62, q: d.stack ? (d.cat === 'ammo' ? 2 + Math.floor(r() * 6) : 1 + Math.floor(r() * 2)) : 1 });
 }
 const SHOTS = [], FX = [];
-let arrowG = null, waveG = null;
+let arrowG = null, waveG = null, knifeG = null;
+function knifeGeo() {
+  if (knifeG) return knifeG;
+  const b = new Builder(1e6), bx = (x, y, z, sx, sy, sz, c) => b.box('white', x, y, z, sx, sy, sz, 0, { col: c, seg: 9, uvs: 9 });
+  // Dark wrapped grip, gilded crossguard, gleaming double-edged steel throwing dagger
+  bx(0, 0, -0.14, 0.032, 0.022, 0.14, [0.22, 0.16, 0.12, 1]);
+  bx(0, 0, -0.05, 0.11, 0.022, 0.028, [0.88, 0.72, 0.28, 1]);
+  bx(0, 0, 0.10, 0.052, 0.014, 0.27, [0.88, 0.90, 0.96, 1]);
+  bx(0, 0, 0.26, 0.026, 0.010, 0.08, [0.95, 0.96, 1.0, 1]);
+  return (knifeG = b.one('white'));
+}
 function arrowGeo() {
   if (arrowG) return arrowG;
   const b = new Builder(1e6), bx = (x, y, z, sx, sy, sz, c) => b.box('white', x, y, z, sx, sy, sz, 0, { col: c, seg: 9, uvs: 9 });
@@ -1362,10 +1380,11 @@ function shoot(kind, from, dir, speed, dmg, owner) {
   let mesh;
   const goldFire = owner?.type === 'marshal';
   if (kind === 'arrow') mesh = new THREE.Mesh(arrowGeo(), MATS.white);
+  else if (kind === 'knife') { mesh = new THREE.Mesh(knifeGeo(), MATS.white); mesh.lookAt(from.clone().add(dir)); }
   else if (kind === 'wave') { mesh = new THREE.Mesh(waveGeo(), MATS.emis); mesh.lookAt(from.clone().add(dir)); }
   else { mesh = new THREE.Sprite(glowMat(goldFire ? 0xffd858 : 0xff9a40)); mesh.scale.setScalar(goldFire ? 0.72 : 0.6); }
   mesh.position.copy(from); scene.add(mesh);
-  const s = { kind, pos: from.clone(), vel: dir.clone().multiplyScalar(speed), dmg, mesh, life: 0, owner, light: (kind === 'fire' || kind === 'wave') ? addLight(from.x, from.y, from.z, goldFire || kind === 'wave' ? 0xffc448 : 0xff7a30, 6.5, 1.35, true) : null };
+  const s = { kind, pos: from.clone(), vel: dir.clone().multiplyScalar(speed), dmg, mesh, life: 0, owner, light: (kind === 'fire' || kind === 'wave') ? addLight(from.x, from.y, from.z, goldFire || kind === 'wave' ? 0xffc448 : 0xff7a30, 6.5, 1.35, true) : kind === 'knife' ? addLight(from.x, from.y, from.z, 0xffe4a0, 3.2, 0.65, false) : null };
   SHOTS.push(s);
 }
 // short-lived glowing puffs: breath, bursts, embers
@@ -1390,23 +1409,24 @@ function updateShots(dt) {
     const s = SHOTS[i]; s.life += dt;
     if (s.stuck) { if (s.life > 6) dropShot(i); continue; }
     if (s.life > (s.kind === 'wave' ? 1.8 : 4)) { dropShot(i); continue; }
-    SA.copy(s.pos); s.vel.y -= (s.kind === 'arrow' ? GRAV : s.kind === 'wave' ? 0 : 1.2) * dt; SB.copy(s.pos).addScaledVector(s.vel, dt);
-    if (hitsPlayer(SA, SB, s.kind === 'wave' ? 0.72 : 0.2)) {
+    SA.copy(s.pos); s.vel.y -= (s.kind === 'arrow' ? GRAV : s.kind === 'knife' ? GRAV * 0.45 : s.kind === 'wave' ? 0 : 1.2) * dt; SB.copy(s.pos).addScaledVector(s.vel, dt);
+    if (hitsPlayer(SA, SB, s.kind === 'wave' ? 0.72 : s.kind === 'knife' ? 0.26 : 0.2)) {
       const src = s.owner ? s.owner.pos : SA;
-      hurtPlayer(s.dmg, { x: src.x, z: src.z }, { heavy: s.kind === 'fire' || s.kind === 'wave', bleed: s.kind === 'arrow' ? 0.3 : 0, fire: s.kind === 'fire' || s.kind === 'wave' });
+      hurtPlayer(s.dmg, { x: src.x, z: src.z }, { heavy: s.kind === 'fire' || s.kind === 'wave', bleed: (s.kind === 'arrow' || s.kind === 'knife') ? 0.3 : 0, fire: s.kind === 'fire' || s.kind === 'wave' });
       if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y, SB.z, s.kind === 'wave' ? 1.15 : 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); sfx.ignite(); } else sfx.thunk();
       dropShot(i); continue;
     }
-    const f = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z), gy = groundH(SB.x, SB.z);
+    const f = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z), gy = groundH(SB.x, SB.z, SB.y);
     if (f < 1 || SB.y < gy) {
       if (f < 1) SB.lerpVectors(SA, SB, f); else SB.y = gy + 0.02;
       if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y + 0.1, SB.z, 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); emitNoise(SB.x, SB.z, 8, 'z'); dropShot(i); }
-      else { sfx.thunk(); s.pos.copy(SB); s.mesh.position.copy(SB); s.stuck = true; s.life = 0; }
+      else { sfx.thunk(); s.pos.copy(SB); s.mesh.position.copy(SB); if (s.light) { const k = G.lights.indexOf(s.light); if (k >= 0) G.lights.splice(k, 1); s.light = null; } s.stuck = true; s.life = 0; }
       continue;
     }
     s.pos.copy(SB); s.mesh.position.copy(SB);
-    if (s.kind === 'arrow' || s.kind === 'wave') {
+    if (s.kind === 'arrow' || s.kind === 'wave' || s.kind === 'knife') {
       SH.copy(SB).add(s.vel); s.mesh.lookAt(SH);
+      if (s.kind === 'knife') { s.mesh.rotateX(s.life * 24); if (s.light) s.light.pos.copy(SB); }
       if (s.kind === 'wave') { if (s.light) s.light.pos.copy(SB); if (Math.random() < dt * 26) flame(SB, 0, 0, 0.55, true); }
     }
     else { s.mesh.scale.setScalar(0.55 + Math.sin(s.life * 40) * 0.08); if (s.light) s.light.pos.copy(SB); if (Math.random() < dt * 30) flame(SB, 0, 0, 0.5, true); }

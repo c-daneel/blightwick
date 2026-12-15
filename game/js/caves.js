@@ -203,12 +203,23 @@ export class Cave {
       const c = queue.shift(); let { p, yaw: yw, r } = c, left = c.left, since = 0, turn = 0, branched = false;
       while (left > 0 && total < budget * 1.9) {
         turn = turn * 0.68 + (R() - 0.5) * 0.55; yw += turn * 0.58;
-        const len = 3.8 + R() * 1.4, nx = p[0] + Math.sin(yw) * len, nz = p[2] + Math.cos(yw) * len;
-        // keep safe rock cover overhead while maintaining smooth walkable slopes (|dy| <= 1.1 per step)
+        const len = 3.8 + R() * 1.4;
+        // Steer cave passages toward higher hillside cover so they never burst out the side of a steep ridge
+        const curH = this.heightAt(p[0] + Math.sin(yw) * len, p[2] + Math.cos(yw) * len);
+        if (curH < p[1] + r * 2.2 + 5.0) {
+          let bestA = yw, bestH = curH;
+          for (const da of [-0.45, 0.45, -0.9, 0.9, -1.45, 1.45, -2.1, 2.1]) {
+            const ang = yw + da, th = this.heightAt(p[0] + Math.sin(ang) * len * 1.5, p[2] + Math.cos(ang) * len * 1.5);
+            if (th > bestH) { bestH = th; bestA = ang; }
+          }
+          yw = bestA;
+        }
+        const nx = p[0] + Math.sin(yw) * len, nz = p[2] + Math.cos(yw) * len;
+        // keep safe rock cover overhead while maintaining smooth walkable slopes (|dy| <= 0.85 per step)
         const ground = this.heightAt(nx, nz), cover = ground - (p[1] + r * 2.2);
-        let dy = cover < 7.5 ? -len * (0.22 + R() * 0.08) : cover > 20 ? len * 0.14 * (R() - 0.35) : len * 0.16 * (R() - 0.52);
-        dy = cover < 5.5 ? clamp(dy, -1.25, -0.45) : clamp(dy, -1.05, 0.95);
-        const nr = clamp(r + (R() - 0.5) * 0.55, 1.5, 2.8);
+        let dy = cover < 7.5 ? -len * (0.20 + R() * 0.06) : cover > 20 ? len * 0.13 * (R() - 0.35) : len * 0.15 * (R() - 0.52);
+        dy = cover < 5.5 ? clamp(dy, -0.95, -0.35) : clamp(dy, -0.85, 0.72);
+        const nr = clamp(r + (R() - 0.5) * 0.5, 2.05, 3.0);
         const q = [nx, Math.max(MIN_FLOOR_Y, p[1] + dy), nz];
         this.addCap([p[0], p[1] + r * 0.6, p[2]], [q[0], q[1] + nr * 0.6, q[2]], (r + nr) / 2, p[1], q[1]);
         p = q; r = nr; left -= len; total += len; since += len;
@@ -266,6 +277,143 @@ export class Cave {
         this.spots.push({ x: acx, y: e.p[1], z: acz, kind: R() < 0.55 ? 'loot' : 'lair', r: Math.min(arx, arz), deep: e.dist > 52 || e.depth > 0 });
       }
     }
+    // Connected max-slope elevation relaxation + crossing-tunnel smoothing + corridor obstacle pruning
+    const nodes = [];
+    const getNode = (nx, nz, initY, pin = false) => {
+      for (let i = 0; i < nodes.length; i++) {
+        if (Math.hypot(nodes[i].x - nx, nodes[i].z - nz) < 0.85) {
+          if (pin) { nodes[i].y = initY; nodes[i].pin = true; }
+          return i;
+        }
+      }
+      nodes.push({ x: nx, z: nz, y: initY, maxY: 1e9, pin });
+      return nodes.length - 1;
+    };
+    const edges = [], capNodes = [], capOffA = [], capOffB = [];
+    const reqCovAt = (px, pz) => clamp((Math.hypot(px - x, pz - z) - 5.0) * 0.28, 0.35, 3.4);
+    for (let ci = 0; ci < this.caps.length; ci++) {
+      const c = this.caps[ci];
+      const u = getNode(c.a[0], c.a[2], c.fa, ci === 0);
+      const v = getNode(c.b[0], c.b[2], c.fb, false);
+      capNodes.push([u, v]); capOffA.push(c.a[1] - c.fa); capOffB.push(c.b[1] - c.fb);
+      const segLen = Math.hypot(c.b[0] - c.a[0], c.b[2] - c.a[2]);
+      edges.push({ u, v, maxD: clamp(segLen * 0.20, 0.40, 1.15) });
+      if (ci >= 1) {
+        const minG = Math.min(this.heightAt(c.a[0], c.a[2]), this.heightAt(c.b[0], c.b[2]), this.heightAt((c.a[0] + c.b[0]) * 0.5, (c.a[2] + c.b[2]) * 0.5),
+          this.surfaceAt(c.a[0], c.a[2]), this.surfaceAt(c.b[0], c.b[2]));
+        nodes[u].maxY = Math.min(nodes[u].maxY, minG - (capOffA[ci] + c.r / 1.15 + 0.5 + reqCovAt(c.a[0], c.a[2])));
+        nodes[v].maxY = Math.min(nodes[v].maxY, minG - (capOffB[ci] + c.r / 1.15 + 0.5 + reqCovAt(c.b[0], c.b[2])));
+      }
+    }
+    const roomNodes = [];
+    for (const rm of this.rooms) {
+      const rn = getNode(rm.x, rm.z, rm.floor, false);
+      roomNodes.push(rn);
+      let minG = Math.min(this.heightAt(rm.x, rm.z), this.surfaceAt(rm.x, rm.z));
+      for (let k = 0; k < 8; k++) {
+        const a2 = (k / 8) * Math.PI * 2, sx = rm.x + Math.cos(a2) * rm.rx * 0.8, sz = rm.z + Math.sin(a2) * rm.rz * 0.8;
+        minG = Math.min(minG, this.heightAt(sx, sz), this.surfaceAt(sx, sz));
+      }
+      rm._minG = minG;
+      nodes[rn].maxY = Math.min(nodes[rn].maxY, minG - (4.8 + 3.2));
+      for (let ni = 0; ni < nodes.length; ni++) {
+        if (ni === rn) continue;
+        if (Math.hypot((nodes[ni].x - rm.x) / (rm.rx + 1.8), (nodes[ni].z - rm.z) / (rm.rz + 1.8)) <= 1.0) {
+          const dist = Math.hypot(nodes[ni].x - rm.x, nodes[ni].z - rm.z);
+          edges.push({ u: rn, v: ni, maxD: clamp(dist * 0.14, 0.0, 0.70) });
+        }
+      }
+    }
+    for (let i = 0; i < this.caps.length; i++) {
+      const a = this.caps[i], maX = (a.a[0] + a.b[0]) * 0.5, maZ = (a.a[2] + a.b[2]) * 0.5;
+      for (let j = i + 1; j < this.caps.length; j++) {
+        const b = this.caps[j], [ui, vi] = capNodes[i], [uj, vj] = capNodes[j];
+        if (ui === uj || ui === vj || vi === uj || vi === vj) continue;
+        const reach = (Math.hypot(a.b[0] - a.a[0], a.b[2] - a.a[2]) + Math.hypot(b.b[0] - b.a[0], b.b[2] - b.a[2])) * 0.5 + a.r + b.r + 1.0;
+        if (Math.hypot(maX - (b.a[0] + b.b[0]) * 0.5, maZ - (b.a[2] + b.b[2]) * 0.5) > reach) continue;
+        if (Math.abs(Math.min(a.fa, a.fb) - Math.min(b.fa, b.fb)) > 6.5) continue;
+        for (const nu of [ui, vi]) for (const nv of [uj, vj]) {
+          const d = Math.hypot(nodes[nu].x - nodes[nv].x, nodes[nu].z - nodes[nv].z);
+          if (d < a.r + b.r + 0.8) edges.push({ u: nu, v: nv, maxD: clamp(d * 0.18, 0.25, 0.80) });
+        }
+      }
+    }
+    const minFromMouth = new Float64Array(nodes.length).fill(-1e9);
+    const maxFromMouth = new Float64Array(nodes.length).fill(1e9);
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].pin) { minFromMouth[i] = nodes[i].y; maxFromMouth[i] = nodes[i].y; }
+    for (let iter = 0; iter < nodes.length; iter++) {
+      let ch = false;
+      for (const e of edges) {
+        if (minFromMouth[e.u] - e.maxD > minFromMouth[e.v] + 1e-4) { minFromMouth[e.v] = minFromMouth[e.u] - e.maxD; ch = true; }
+        if (minFromMouth[e.v] - e.maxD > minFromMouth[e.u] + 1e-4) { minFromMouth[e.u] = minFromMouth[e.v] - e.maxD; ch = true; }
+        if (maxFromMouth[e.u] + e.maxD < maxFromMouth[e.v] - 1e-4) { maxFromMouth[e.v] = maxFromMouth[e.u] + e.maxD; ch = true; }
+        if (maxFromMouth[e.v] + e.maxD < maxFromMouth[e.u] - 1e-4) { maxFromMouth[e.u] = maxFromMouth[e.v] + e.maxD; ch = true; }
+      }
+      if (!ch) break;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n.pin) n.y = clamp(Math.min(n.y, n.maxY), Math.max(WATER + 1.8, minFromMouth[i]), maxFromMouth[i]);
+    }
+    for (let iter = 0; iter < 56; iter++) {
+      let moved = false;
+      for (const e of edges) {
+        const a = nodes[e.u], b = nodes[e.v];
+        if (a.y - b.y > e.maxD + 1e-4) {
+          const lo = Math.max(WATER + 1.8, minFromMouth[e.u]);
+          if (!a.pin && b.y + e.maxD >= lo - 1e-4) { a.y = b.y + e.maxD; moved = true; }
+          else { b.y = a.y - e.maxD; moved = true; }
+        } else if (b.y - a.y > e.maxD + 1e-4) {
+          const lo = Math.max(WATER + 1.8, minFromMouth[e.v]);
+          if (!b.pin && a.y + e.maxD >= lo - 1e-4) { b.y = a.y + e.maxD; moved = true; }
+          else { a.y = b.y - e.maxD; moved = true; }
+        }
+      }
+      if (!moved) break;
+    }
+    for (let ci = 0; ci < this.caps.length; ci++) {
+      const c = this.caps[ci], [u, v] = capNodes[ci];
+      c.fa = nodes[u].y; c.fb = nodes[v].y; c.a[1] = c.fa + capOffA[ci]; c.b[1] = c.fb + capOffB[ci];
+    }
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const rm = this.rooms[ri], oldFloor = rm.floor;
+      rm.floor = nodes[roomNodes[ri]].y;
+      const avail = (rm._minG ?? (rm.floor + 20)) - 3.2 - rm.floor;
+      const maxRy = Math.max(3.0, (avail - 0.5) / 1.55);
+      if (rm.ry > maxRy) rm.ry = maxRy;
+      rm.y = rm.floor + rm.ry * 0.55;
+      const df = rm.floor - oldFloor;
+      if (Math.abs(df) > 1e-3) {
+        for (const po of this.pools) if (Math.hypot(po.x - rm.x, po.z - rm.z) < Math.max(rm.rx, rm.rz)) { po.floor = rm.floor; po.y = rm.floor - 0.06; }
+        for (const pl of this.pillars) if (Math.hypot(pl.x - rm.x, pl.z - rm.z) < Math.max(rm.rx, rm.rz)) { pl.y0 = rm.floor - 0.4; pl.y1 = rm.y + rm.ry * 0.96; }
+        for (const sp of this.spikes) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz)) { sp.y += df; }
+      }
+    }
+    for (const sp of this.spots) {
+      let bd = 1e9, by = sp.y;
+      for (const n of nodes) { const d = Math.hypot(n.x - sp.x, n.z - sp.z); if (d < bd) { bd = d; by = n.y; } }
+      sp.y = by;
+    }
+    // Keep all tunnel walkways and doorways 100% free of rock pillars, floor stalagmites & low hanging stalactites
+    const capClear = (px, pz, rad) => {
+      for (const c of this.caps) {
+        const vx = c.b[0] - c.a[0], vz = c.b[2] - c.a[2], l2 = vx * vx + vz * vz || 1e-6;
+        const t = clamp(((px - c.a[0]) * vx + (pz - c.a[2]) * vz) / l2, 0, 1);
+        const dx = px - (c.a[0] + vx * t), dz = pz - (c.a[2] + vz * t);
+        if (dx * dx + dz * dz < (rad + 1.65) * (rad + 1.65)) return false;
+      }
+      return true;
+    };
+    this.pillars = this.pillars.filter((pl) => capClear(pl.x, pl.z, Math.max(pl.r0, pl.r1)));
+    this.spikes = this.spikes.filter((sp) => sp.down || capClear(sp.x, sp.z, sp.r));
+    this.pools = this.pools.filter((po) => capClear(po.x, po.z, po.r * 0.5));
+    for (const sp of this.spikes) {
+      if (!sp.down) continue;
+      let refF = sp.y - sp.h - 4;
+      for (const rm of this.rooms) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz) + 2) refF = Math.max(refF, rm.floor);
+      const maxH = sp.y - (refF + 2.35);
+      if (sp.h > maxH) sp.h = Math.max(0.4, maxH);
+    }
   }
   addCap(a, b, r, fa, fb) { this.caps.push({ a, b, r, fa, fb }); }
   // primitives binned on the ground plane so each sample only looks at its neighbours
@@ -292,19 +440,22 @@ export class Cave {
   sdf(x, y, z) {
     const key = Math.floor(x / BIN) * 100003 + Math.floor(z / BIN);
     const L = this.bins.get(key); if (!L) return 4;
-    let d = 4, near = false;
+    let d = 4, near = false, bestE = 1e9, refFloor = -1e9;
     for (const it of L) {
       if (y < it.y0 - 2 || y > it.y1 + 2) continue;
-      let e;
+      let e, fl;
       if (it.c) {
         const { a, b, r, fa, fb } = it.c, bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
         const t = clamp(((x - a[0]) * bx + (y - a[1]) * by + (z - a[2]) * bz) / (bx * bx + by * by + bz * bz), 0, 1);
         const dx = x - a[0] - bx * t, dy = (y - a[1] - by * t) * 1.15, dz = z - a[2] - bz * t;
-        e = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - r, lerp(fa, fb, t) - y);
+        fl = lerp(fa, fb, t);
+        e = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - r, fl - y);
       } else {
         const m = it.m, qx = (x - m.x) / m.rx, qy = (y - m.y) / m.ry, qz = (z - m.z) / m.rz;
-        e = Math.max((Math.sqrt(qx * qx + qy * qy + qz * qz) - 1) * Math.min(m.rx, m.ry, m.rz), m.floor - y);
+        fl = m.floor;
+        e = Math.max((Math.sqrt(qx * qx + qy * qy + qz * qz) - 1) * Math.min(m.rx, m.ry, m.rz), fl - y);
       }
+      if (e < bestE) { bestE = e; refFloor = fl; }
       if (e < 3) near = true;
       d = smin(d, e, 1.2);
     }
@@ -328,8 +479,9 @@ export class Cave {
       const pd = Math.hypot(x - pl.x, z - pl.z) - pr;
       d = Math.max(d, -pd);
     }
-    // rough rock; the floor (within ~0.4 m of the walkable plane) stays fairly smooth
-    d += (vn3(x * 0.32, y * 0.45, z * 0.32) - 0.5) * 1.1 + (vn3(x * 1.05 + 7, y * 1.05, z * 1.05) - 0.5) * 0.35;
+    // rough rock on walls & ceilings; walkable floor (within 0.75 m of the floor plane) stays smooth & snag-free
+    const roughAmp = Math.abs(y - refFloor) < 0.75 ? 0.14 : 1.0;
+    d += ((vn3(x * 0.32, y * 0.45, z * 0.32) - 0.5) * 1.1 + (vn3(x * 1.05 + 7, y * 1.05, z * 1.05) - 0.5) * 0.35) * roughAmp;
     const S = this.spikeBins.get(key);
     if (S) for (const s of S) {
       const k = s.down ? (s.y - y) / s.h : (y - s.y) / s.h; if (k < 0 || k > 1) continue;
@@ -340,24 +492,31 @@ export class Cave {
   }
   // feet near y: the floor under them, found by stepping down through open air until rock
   floorAt(x, z, y) {
-    const b = this.bounds; if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 1 || y > b.y1 + 2) return null;
-    let yy = y + 0.9; if (this.sdf(x, yy, z) > 0) { yy = y + 0.3; if (this.sdf(x, yy, z) > 0) return null; }
-    for (let i = 0; i < 30; i++) {
+    const b = this.bounds; if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2 || y > b.y1 + 3) return null;
+    let yy = null;
+    for (const oy of [0.9, 0.35, 1.45, 0.08]) { if (this.sdf(x, y + oy, z) <= 0) { yy = y + oy; break; } }
+    if (yy === null) return null;
+    for (let i = 0; i < 48; i++) {
       const n = yy - 0.25; if (this.sdf(x, n, z) > 0) { let lo = n, hi = yy; for (let k = 0; k < 5; k++) { const m = (lo + hi) / 2; if (this.sdf(x, m, z) > 0) lo = m; else hi = m; } return lo; }
       yy = n;
     }
     return null;
   }
-  // push a body (radius r, feet at y) out of the walls; true if it was pushed off real rock
+  // push a body (radius r, feet at y) out of steep rock walls; never pushes off walkable floor slopes/ramps
   push(p, y, r) {
-    // only bodies inside real rock-enclosed cave space are pushed: never collide with trimmed-away air-walls outside the mouth
-    const yc = y + 0.9, d = this.sdf(p.x, yc, p.z); if (d >= 0 || d <= -r) return false;
-    const e = 0.2, gx = this.sdf(p.x + e, yc, p.z) - this.sdf(p.x - e, yc, p.z), gz = this.sdf(p.x, yc, p.z + e) - this.sdf(p.x, yc, p.z - e), l = Math.hypot(gx, gz);
-    if (l < 1e-4) return false;
-    // check whether real hillside rock actually exists at the wall point we would push away from
-    const wx = p.x + gx / l * r, wz = p.z + gz / l * r;
-    if (this.surfaceAt(wx, wz) < y + 0.65) return false;
-    const k = Math.min(0.6, d + r); p.x -= gx / l * k; p.z -= gz / l * k;
+    const yc = y + 1.05, d = this.sdf(p.x, yc, p.z); if (d <= -r) return false;
+    if (d >= 0 && (d > 1.8 || this.surfaceAt(p.x, p.z) < y + 1.2)) return false;
+    const e = 0.22;
+    const gx = this.sdf(p.x + e, yc, p.z) - this.sdf(p.x - e, yc, p.z);
+    const gy = this.sdf(p.x, yc + e, p.z) - this.sdf(p.x, yc - e, p.z);
+    const gz = this.sdf(p.x, yc, p.z + e) - this.sdf(p.x, yc, p.z - e);
+    const l2 = Math.hypot(gx, gz), l3 = Math.hypot(l2, gy);
+    if (l3 < 1e-4 || l2 < l3 * 0.18 || -gy / l3 > 0.48) return false;
+    // check whether real hillside rock actually exists at the wall point we would push away from near the mouth
+    const wx = p.x + gx / l2 * r, wz = p.z + gz / l2 * r;
+    const m = this.mouth;
+    if (m && Math.hypot(p.x - m.a[0], p.z - m.a[2]) < m.r + 3.2 && this.surfaceAt(wx, wz) < y + 0.65) return false;
+    const k = Math.min(0.85, d + r + (d >= 0 ? 0.04 : 0)); p.x -= gx / l2 * k; p.z -= gz / l2 * k;
     return true;
   }
   // ---------------- the rock surface (surface nets) ----------------
@@ -407,10 +566,15 @@ export class Cave {
       const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
       if (fx * N[a] + fy * N[a + 1] + fz * N[a + 2] < 0) { const s = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = s; }
     }
-    // outside the hill the mouth's tube would stick out of the slope: clip rock triangles cleanly along the land surface
-    // (tucked 5 cm under the turf) so no flat rock flaps float above the grass and no floor slivers poke through
-    const CLIP = 0.05, keep = [], nv0 = P.length / 3, h = new Float32Array(nv0);
-    for (let v = 0; v < nv0; v++) h[v] = P[v * 3 + 1] - (this.surfaceAt(P[v * 3], P[v * 3 + 2]) - CLIP);
+    // Clip rock triangles ONLY within the entrance mouth collar so deep tunnels/chambers can never have deleted walls/ceilings
+    const m0 = this.mouth, mPad = m0.r + 5.0;
+    const mx0 = Math.min(m0.a[0], m0.b[0]) - mPad, mx1 = Math.max(m0.a[0], m0.b[0]) + mPad;
+    const mz0 = Math.min(m0.a[2], m0.b[2]) - mPad, mz1 = Math.max(m0.a[2], m0.b[2]) + mPad;
+    const CLIP = -0.06, keep = [], nv0 = P.length / 3, h = new Float32Array(nv0);
+    for (let v = 0; v < nv0; v++) {
+      const vx = P[v * 3], vy = P[v * 3 + 1], vz = P[v * 3 + 2];
+      h[v] = (vx >= mx0 && vx <= mx1 && vz >= mz0 && vz <= mz1) ? (vy - (this.surfaceAt(vx, vz) - CLIP)) : -1;
+    }
     const cutCache = new Map();
     const cutEdge = (a, b) => {
       const k = a < b ? a * 4194304 + b : b * 4194304 + a;

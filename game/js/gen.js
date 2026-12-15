@@ -449,7 +449,8 @@ function* caveSite(s) {
   const m = cave.mouth, ax = m.b[0] - m.a[0], az = m.b[2] - m.a[2], al = Math.hypot(ax, az), dx = ax / al, dz = az / al, px = -dz, pz = dx;
   const ex = [m.a[0], m.a[2], m.a[0] + ax * 1.8, m.a[2] + az * 1.8], pad = m.r + 5;
   const hole = addTerrainHole({ bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
-    val: (x, z, y) => cave.sdf(x, y, z) + 0.08, test: (x, z, y) => cave.sdf(x, y, z) < -0.08, floor: (x, z) => { const y = surfaceH(x, z); return cave.floorAt(x, z, y + 0.5) ?? y; } });
+    val: (x, z, y) => cave.sdf(x, y, z) - 0.04, test: (x, z, y) => cave.sdf(x, y, z) < 0.04,
+    floor: (x, z) => { const y = surfaceH(x, z); return cave.floorAt(x, z, y) ?? cave.floorAt(x, z, y - 1.4) ?? cave.floorAt(x, z, y - 2.6) ?? y; } });
   s.onUnload = () => { removeTerrainHole(hole); const i = LIVE_CAVES.indexOf(cave); if (i >= 0) LIVE_CAVES.splice(i, 1); const b = cave.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); cave.dispose(); };
   // an outcrop frames the mouth: an arch of boulders where the land closes over the passage, more along the cut's lips,
   // and scree on the slope above, so the cut ground never shows a raw edge
@@ -481,7 +482,7 @@ function* caveSite(s) {
     if (cave.sdf(x, rawH(x, z), z) < 0.5) continue;
     boulder(x, rawH(x, z) - sc * 0.25, z, sc * 1.2, sc * 0.7, sc, R() * 6.28, false);
   }
-  const om = m.r + 3.5, ox0 = Math.min(ex[0], Px) - om, oz0 = Math.min(ex[1], Pz) - om, ox1 = Math.max(ex[0], Px) + om, oz1 = Math.max(ex[1], Pz) + om;
+  const om = m.r + 3.5, ox0 = Math.min(ex[0], ex[2], Px) - om, oz0 = Math.min(ex[1], ex[3], Pz) - om, ox1 = Math.max(ex[0], ex[2], Px) + om, oz1 = Math.max(ex[1], ex[3], Pz) + om;
   occMark(ox0, oz0, ox1, oz1);   // no grass or trees in the mouth
   // soft crystal / grotto ambient lights from the cave itself
   for (const l of cave.lights) addLight(l.x, l.y, l.z, l.color, l.range, l.int, false);
@@ -498,7 +499,7 @@ function* caveSite(s) {
     const mx = (cap.a[0] + cap.b[0]) * 0.5, mz = (cap.a[2] + cap.b[2]) * 0.5, fy = (cap.fa + cap.fb) * 0.5;
     const vx = cap.b[0] - cap.a[0], vz = cap.b[2] - cap.a[2], vl = Math.hypot(vx, vz) || 1;
     const ry = Math.atan2(vx, vz), px2 = -vz / vl, pz2 = vx / vl;
-    const halfW = clamp(cap.r * 0.72, 1.05, 1.85), archH = clamp(cap.r * 1.35, 2.3, 3.2);
+    const halfW = clamp(cap.r * 0.80, 1.45, 2.05), archH = clamp(cap.r * 1.35, 2.5, 3.3);
     const fL = cave.floorAt(mx - px2 * halfW, mz - pz2 * halfW, fy + 0.8) ?? fy;
     const fR = cave.floorAt(mx + px2 * halfW, mz + pz2 * halfW, fy + 0.8) ?? fy;
     const topY = Math.max(fL, fR) + archH;
@@ -631,46 +632,76 @@ export function mineEntrances(ri, rj) {
   const rec = regionPlan(ri, rj), r = rng(seedOf(ri, rj, 211)), out = [], x0 = ri * REGION, z0 = rj * REGION;
   // Probe region mountain coverage so mountain ranges get 1 mine (or 2 on heavy alpine ranges)
   let maxMtn = 0; const mb = {};
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-    biomeAt(x0 + (0.2 + i * 0.3) * REGION, z0 + (0.2 + j * 0.3) * REGION, mb);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    biomeAt(x0 + (0.12 + i * 0.25) * REGION, z0 + (0.12 + j * 0.25) * REGION, mb);
     if (mb.mtn > maxMtn) maxMtn = mb.mtn;
   }
-  const want = maxMtn >= 0.45 ? 2 : maxMtn >= 0.22 ? 1 : 0;
+  const want = maxMtn >= 0.45 ? 2 : maxMtn >= 0.20 ? 1 : 0;
   if (!want) { MINES.set(key, out); return out; }
   const caves = caveEntrances(ri, rj);
-  for (let k = 0; k < 420 && out.length < want; k++) {
-    const x = x0 + 60 + r() * (REGION - 120), z = z0 + 60 + r() * (REGION - 120);
-    biomeAt(x, z, mb);
-    if (mb.mtn < 0.22) continue;
-    const h = baseH(x, z);
-    if (h < 18 || exactWaterDist(x, z) < 32) continue;
-    const gx = (baseH(x + 3, z) - baseH(x - 3, z)) / 6, gz = (baseH(x, z + 3) - baseH(x, z - 3)) / 6, sl = Math.hypot(gx, gz);
-    if (sl < 0.36) continue;
-    const ux = gx / sl, uz = gz / sl;
-    if (baseH(x + ux * 16, z + uz * 16) - h < 4.5) continue;
-    if (rec.sites.some((s) => s.kind !== 'mine' && Math.hypot(s.x - x, s.z - z) < (s.reach || s.r) + 40)) continue;
-    if (caves.some((c) => Math.hypot(c.x - x, c.z - z) < 90)) continue;
-    if (out.some((m) => Math.hypot(m.x - x, m.z - z) < 360)) continue;
-    out.push({ id: key + ':mine' + out.length, seed: seedOf(ri, rj, 211 + out.length * 37), x, z, y: h, ry: Math.atan2(-gx, -gz), slope: sl, region: key });
-  }
+  // Search mountain foothills / lower mountainside first (walkable approach, high mountain massif rising behind it!)
+  const pickTier = (minH, maxH, minSl, maxSl, maxDrop14, minRise40, tries) => {
+    const cands = [];
+    for (let k = 0; k < tries; k++) {
+      const x = x0 + 70 + r() * (REGION - 140), z = z0 + 70 + r() * (REGION - 140);
+      biomeAt(x, z, mb);
+      const h = baseH(x, z);
+      if (h < minH || h > maxH || exactWaterDist(x, z) < 32) continue;
+      const gx = (baseH(x + 3, z) - baseH(x - 3, z)) / 6, gz = (baseH(x, z + 3) - baseH(x, z - 3)) / 6, sl = Math.hypot(gx, gz);
+      if (sl < minSl || sl > maxSl) continue;
+      const ux = gx / sl, uz = gz / sl; // uphill into the mountain
+      const rise16 = baseH(x + ux * 16, z + uz * 16) - h;
+      const rise40 = baseH(x + ux * 40, z + uz * 40) - h;
+      const rise80 = baseH(x + ux * 80, z + uz * 80) - h;
+      if (rise16 < 5.0 || rise40 < minRise40 || rise80 < minRise40 + 4.0) continue;
+      // Ensure the mountain massif behind is genuinely mountainous (even if the adit itself is at the lower foothill edge)
+      biomeAt(x + ux * 60, z + uz * 60, mb);
+      if (mb.mtn < 0.20) continue;
+      // Ensure downhill approach in front of the entrance is gentle & walkable (no cliff drop-off!)
+      const drop8 = h - baseH(x - ux * 8, z - uz * 8);
+      const drop14 = h - baseH(x - ux * 14, z - uz * 14);
+      if (drop8 < 1.0 || drop8 > maxDrop14 * 0.62 || drop14 > maxDrop14) continue;
+      if (rec.sites.some((s) => s.kind !== 'mine' && Math.hypot(s.x - x, s.z - z) < (s.reach || s.r) + 42)) continue;
+      if (caves.some((c) => Math.hypot(c.x - x, c.z - z) < 90)) continue;
+      // Score strongly prefers lower foothills (20..40m), moderate mouth cut slope (~0.48), gentle approach & tall mountain cover behind
+      const hIdeal = Math.abs(h - 28);
+      const slIdeal = Math.abs(sl - 0.48);
+      const sc = Math.min(rise80, 90) * 0.12 + Math.min(rise40, 45) * 0.14 - hIdeal * 0.22 - slIdeal * 6.0 - drop14 * 0.35;
+      cands.push({ x, z, y: h, ry: Math.atan2(-gx, -gz), slope: sl, sc });
+    }
+    cands.sort((a, b) => b.sc - a.sc);
+    for (const c of cands) {
+      if (out.length >= want) break;
+      if (out.some((m) => Math.hypot(m.x - c.x, m.z - c.z) < 340)) continue;
+      out.push({ id: key + ':mine' + out.length, seed: seedOf(ri, rj, 211 + out.length * 37), x: c.x, z: c.z, y: c.y, ry: c.ry, slope: c.slope, region: key });
+    }
+  };
+  pickTier(14, 52, 0.32, 0.72, 8.8, 12.0, 900);
+  if (out.length < want) pickTier(12, 74, 0.30, 0.82, 10.8, 9.0, 700);
   MINES.set(key, out); return out;
 }
 
 export function mineSpot(c) {
   const x0 = c.x0 ?? (c.x0 = c.x), z0 = c.z0 ?? (c.z0 = c.z);
   const others = W.plan.sites.filter((q) => q.kind !== 'mine' && q.kind !== 'cave' && Math.hypot(q.x - x0, q.z - z0) < 340);
-  let best = null, bs = -1e9;
-  for (let k = 0; k < 96; k++) {
-    const a = k * 2.39996, rr = k ? 4 + Math.sqrt(k) * 4.8 : 0, x = x0 + Math.cos(a) * rr, z = z0 + Math.sin(a) * rr, h = rawH(x, z);
-    const gx = (rawH(x + 2.5, z) - rawH(x - 2.5, z)) / 5, gz = (rawH(x, z + 2.5) - rawH(x, z - 2.5)) / 5, sl = Math.hypot(gx, gz);
-    if (sl < 0.36 || h < 16) continue;
-    const ux = gx / sl, uz = gz / sl, rise = rawH(x + ux * 14, z + uz * 14) - h, below = h - rawH(x - ux * 6, z - uz * 6);
-    if (rise < 4.0 || below < 1.2 || roadDist(x, z) < 12 || occAt(x, z) || occAt(x + ux * 10, z + uz * 10)) continue;
-    if (others.some((q) => Math.hypot(q.x - x, q.z - z) < (q.reach || q.r) + 32)) continue;
-    const sc = Math.min(sl, 1.1) * 2 + Math.min(rise, 12) * 0.16 - rr * 0.012;
-    if (sc > bs) { bs = sc; best = { x, z, y: h, ry: Math.atan2(-gx, -gz) }; }
-  }
-  return best;
+  const search = (maxSl, maxH, minRise40, maxBelow14) => {
+    let best = null, bs = -1e9;
+    for (let k = 0; k < 120; k++) {
+      const a = k * 2.39996, rr = k ? 4 + Math.sqrt(k) * 5.0 : 0, x = x0 + Math.cos(a) * rr, z = z0 + Math.sin(a) * rr, h = rawH(x, z);
+      const gx = (rawH(x + 2.5, z) - rawH(x - 2.5, z)) / 5, gz = (rawH(x, z + 2.5) - rawH(x, z - 2.5)) / 5, sl = Math.hypot(gx, gz);
+      if (sl < 0.30 || sl > maxSl || h < 11 || h > maxH) continue;
+      const ux = gx / sl, uz = gz / sl;
+      const rise14 = rawH(x + ux * 14, z + uz * 14) - h, rise40 = rawH(x + ux * 40, z + uz * 40) - h;
+      const below6 = h - rawH(x - ux * 6, z - uz * 6), below14 = h - rawH(x - ux * 14, z - uz * 14);
+      if (rise14 < 4.2 || rise40 < minRise40 || below6 < 0.8 || below6 > maxBelow14 * 0.52 || below14 > maxBelow14) continue;
+      if (roadDist(x, z) < 12 || occAt(x, z) || occAt(x + ux * 10, z + uz * 10)) continue;
+      if (others.some((q) => Math.hypot(q.x - x, q.z - z) < (q.reach || q.r) + 32)) continue;
+      const sc = Math.min(rise40, 45) * 0.14 - Math.abs(sl - 0.48) * 5.0 - Math.max(0, h - 46) * 0.18 - below14 * 0.25 - rr * 0.015;
+      if (sc > bs) { bs = sc; best = { x, z, y: h, ry: Math.atan2(-gx, -gz) }; }
+    }
+    return best;
+  };
+  return search(0.80, 76, 10.5, 9.8) || search(0.92, 88, 7.5, 12.0);
 }
 
 // Wooden iron-banded ore minecart (overflowing with dark rock & amber ore glints)
@@ -726,9 +757,12 @@ function* mineSite(s) {
   const ex = [m.a[0], m.a[2], m.a[0] + ax * 1.8, m.a[2] + az * 1.8], pad = m.r + 5;
   const hole = addTerrainHole({
     bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
-    val: (x, z, y) => mine.sdf(x, y, z) + 0.08,
-    test: (x, z, y) => mine.sdf(x, y, z) < -0.08,
-    floor: (x, z) => { const y = surfaceH(x, z); return mine.floorAt(x, z, y + 0.5) ?? y; },
+    val: (x, z, y) => mine.sdf(x, y, z) - 0.04,
+    test: (x, z, y) => mine.sdf(x, y, z) < 0.04,
+    floor: (x, z) => {
+      const y = surfaceH(x, z);
+      return mine.floorAt(x, z, y) ?? mine.floorAt(x, z, y - 1.4) ?? mine.floorAt(x, z, y - 2.6) ?? y;
+    },
   });
   s.onUnload = () => {
     removeTerrainHole(hole);
@@ -772,17 +806,23 @@ function* mineSite(s) {
 
   // Heavy timber gantry portal right at the mouth threshold (+Z in frame points OUT of the mine)
   const portalX = Px - dx * 1.1, portalZ = Pz - dz * 1.1;
-  const portalY = mine.floorAt(portalX, portalZ, surfaceH(portalX, portalZ) + 1.0) ?? (c.y - 0.15);
+  const portalY = (mine.floorAt(portalX, portalZ, surfaceH(portalX, portalZ) + 0.4) ?? mine.floorAt(portalX, portalZ, surfaceH(portalX, portalZ) - 1.2) ?? (c.y - 0.15)) + 0.08;
   const outRy = Math.atan2(-dx, -dz);
   const PF = frame(portalX, portalZ, outRy);
   const oakCol = [0.54, 0.40, 0.27, 1], plankCol = [0.64, 0.48, 0.34, 1], railCol = [0.28, 0.30, 0.34, 1];
+  // Solid timber wing-cribbing walls tucking cleanly into the hillside rock on both sides of the mouth (seals any terrain cut seam!)
+  for (const sx of [-2.42, 2.42]) {
+    lbox(PF, 'timber', sx, portalY + 1.85, -1.2, 0.46, 4.1, 2.8, { col: [0.46, 0.35, 0.24, 0.7] }, true);
+  }
+  // Overhead timber brow beam tucking back into the hillside above the mouth arch
+  lbox(PF, 'timber', 0, portalY + 3.92, -1.05, 5.4, 0.48, 2.5, { col: [0.46, 0.35, 0.24, 0.7] });
   // Two thick oak gantry posts + heavy lintel beam + angled rain canopy roof + knee braces
   for (const sx of [-2.45, 2.45]) {
-    const [gx, gz] = PF.P(sx, 0), gy = Math.min(portalY, surfaceH(gx, gz)) - 0.4;
+    const [gx, gz] = PF.P(sx, 0), gy = Math.min(portalY, surfaceH(gx, gz)) - 0.6;
     const postH = (portalY + 4.1) - gy;
     lbox(PF, 'timber', sx, gy + postH * 0.5, 0, 0.42, postH, 0.42, { col: oakCol }, true);
     // front canopy prop post
-    const [fx2, fz2] = PF.P(sx, 2.1), fy2 = Math.min(portalY, surfaceH(fx2, fz2)) - 0.4;
+    const [fx2, fz2] = PF.P(sx, 2.1), fy2 = Math.min(portalY, surfaceH(fx2, fz2)) - 0.6;
     const fH = (portalY + 3.55) - fy2;
     lbox(PF, 'timber', sx, fy2 + fH * 0.5, 2.1, 0.28, fH, 0.28, { col: oakCol }, true);
     // pitched side canopy runner aligned smoothly under the stepped roof planks
@@ -806,36 +846,78 @@ function* mineSite(s) {
   lbox(PF, 'planks', -3.35, portalY + 2.35, 1.7, 1.35, 0.62, 0.10, { rot: 0.22, col: plankCol });
   lbox(PF, 'metal', -3.35, portalY + 2.38, 1.77, 0.62, 0.12, 0.04, { rot: 0.22, col: railCol });
 
-  // Raised timber ore-loading deck extending 7.2 m out from the mouth on heavy hillside stilts (wide enough for twin shortcut hoists)
-  const deckLen = 7.2, deckW = 5.8, deckZ = 3.6;
+  // Raised timber ore-loading deck extending from -1.4m inside the mouth out to +6.2m (seamless bridge into rock floor + room for twin shortcut hoists)
+  const deckStart = -1.4, deckEnd = 6.2, deckLen = deckEnd - deckStart, deckW = 5.8, deckZ = (deckStart + deckEnd) * 0.5;
   lbox(PF, 'planks', 0, portalY - 0.08, deckZ, deckW, 0.18, deckLen, { col: plankCol });
   const [dcx, dcz] = PF.P(0, deckZ);
   addFloor(dcx, dcz, deckW * 0.5, deckLen * 0.5, outRy, portalY + 0.01);
   // Stilt posts anchoring loading deck down into mountain slope
-  for (const sx of [-2.6, 0, 2.6]) for (const sz of [1.4, 4.2, 6.8]) {
-    const [stx, stz] = PF.P(sx, sz), sg = surfaceH(stx, stz) - 0.6;
+  for (const sx of [-2.6, 0, 2.6]) for (const sz of [1.2, 3.8, 6.0]) {
+    const [stx, stz] = PF.P(sx, sz), sg = surfaceH(stx, stz) - 0.8;
     const sh = (portalY - 0.1) - sg;
     if (sh > 0.2) lbox(PF, 'timber', sx, sg + sh * 0.5, sz, 0.26, sh, 0.26, { col: oakCol });
   }
-  // Iron minecart tracks (non-solid) + timber crossties extending 7 m onto loading deck
-  for (const sx of [-0.52, 0.52]) lbox(PF, 'metal', sx, portalY + 0.04, 3.3, 0.08, 0.05, 7.6, { col: railCol });
-  for (let lz = -0.4; lz <= 6.8; lz += 1.0) lbox(PF, 'timber', 0, portalY + 0.02, lz, 1.5, 0.05, 0.15, { col: oakCol });
-  // Parked ore minecart overflowing with rock & ore on the deck end + lantern post + supplies
-  const [mcx, mcz] = PF.P(0, 6.1);
-  minecart(mcx, portalY + 0.06, mcz, outRy, true, 1);
+  // Walkable timber access stairs descending from the front center of the loading deck straight down onto the mountainside!
+  const stairW = 2.4, stepRun = 0.52, stepRise = 0.28;
+  let stairEndZ = deckEnd;
+  for (let si = 0; si < 24; si++) {
+    const sz = deckEnd + 0.26 + si * stepRun;
+    const sy = portalY - (si + 1) * stepRise;
+    const [stx, stz] = PF.P(0, sz);
+    const sg = surfaceH(stx, stz);
+    if (sy < sg - 0.18) break;
+    stairEndZ = sz + 0.35;
+    lbox(PF, 'planks', 0, sy - 0.06, sz, stairW, 0.14, stepRun + 0.08, { col: plankCol });
+    addFloor(stx, stz, stairW * 0.5, stepRun * 0.55, outRy, sy + 0.01);
+    // Support posts under stair stringers every 3 steps
+    if (si % 3 === 2 || sy - sg < 0.65) {
+      for (const sx of [-stairW * 0.44, stairW * 0.44]) {
+        const [px3, pz3] = PF.P(sx, sz), pg = surfaceH(px3, pz3) - 0.6;
+        const ph = (sy - 0.1) - pg;
+        if (ph > 0.15) lbox(PF, 'timber', sx, pg + ph * 0.5, sz, 0.18, ph, 0.18, { col: oakCol });
+      }
+    }
+  }
+  if (stairEndZ > deckEnd + 0.4) {
+    // Flanking timber stair railings
+    const sLen = stairEndZ - deckEnd, sDrop = (sLen / stepRun) * stepRise;
+    const sMidZ = (deckEnd + stairEndZ) * 0.5, sMidY = portalY - sDrop * 0.5 + 0.92;
+    const railAng = Math.atan2(sDrop, sLen);
+    for (const sx of [-stairW * 0.48, stairW * 0.48]) {
+      const [rx3, rz3] = PF.P(sx, sMidZ);
+      const rm2 = new THREE.Matrix4().compose(
+        new THREE.Vector3(rx3, sMidY, rz3),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(railAng, outRy, 0, 'YXZ')),
+        new THREE.Vector3(1, 1, 1)
+      );
+      B.geo('timber', new THREE.BoxGeometry(0.11, 0.11, Math.hypot(sLen, sDrop) + 0.2), rm2, oakCol);
+      lbox(PF, 'timber', sx, portalY + 0.45, deckEnd, 0.13, 1.0, 0.13, { col: oakCol }, true);
+      lbox(PF, 'timber', sx, portalY - sDrop + 0.45, stairEndZ - 0.15, 0.13, 1.0, 0.13, { col: oakCol }, true);
+    }
+  }
+  // Iron minecart tracks (non-solid) + timber crossties extending out onto loading deck (clear center path to stairs!)
+  for (const sx of [-0.52, 0.52]) lbox(PF, 'metal', sx, portalY + 0.04, 2.2, 0.08, 0.05, 7.2, { col: railCol });
+  for (let lz = -1.2; lz <= 5.6; lz += 1.0) lbox(PF, 'timber', 0, portalY + 0.02, lz, 1.5, 0.05, 0.15, { col: oakCol });
+  // Parked ore minecart tucked cleanly on the right side of the deck (keeping central walk-in lane completely clear!)
+  const [mcx, mcz] = PF.P(1.95, 3.35);
+  minecart(mcx, portalY + 0.06, mcz, outRy + 0.18, true, 1);
   const [lpx, lpz] = PF.P(3.2, 1.9);
   lantern(lpx, lpz, Math.max(portalY, surfaceH(lpx, lpz) - 0.1), outRy - 1.2, true);
   pCrate(PF, -2.15, 2.4, portalY + 0.01, 'mine', true);
   pBarrel(PF, -2.15, 3.25, portalY + 0.01, 'mine', true);
-  const [wpx, wpz] = PF.P(2.15, 2.6);
+  const [wpx, wpz] = PF.P(2.2, 1.55);
   woodpile(wpx, wpz, portalY + 0.01, outRy + 0.4);
-  const [pkx, pkz] = PF.P(1.5, 1.6);
+  const [pkx, pkz] = PF.P(1.4, 1.5);
   groundItem(pkx, portalY + 0.05, pkz, 'pickaxe');
   const [shx, shz] = PF.P(-1.55, 1.7);
   groundItem(shx, portalY + 0.05, shz, 'shovel');
 
+  const [sex, sez] = PF.P(0, stairEndZ + 1.5);
   const om = m.r + 7.5;
-  occMark(Math.min(ex[0], dcx) - om, Math.min(ex[1], dcz) - om, Math.max(ex[0], dcx) + om, Math.max(ex[1], dcz) + om);
+  occMark(
+    Math.min(ex[0], ex[2], dcx, sex) - om, Math.min(ex[1], ex[3], dcz, sez) - om,
+    Math.max(ex[0], ex[2], dcx, sex) + om, Math.max(ex[1], ex[3], dcz, sez) + om
+  );
   yield;
 
   // ---------------- 3. Interior Mineshaft Dressing (mine.mineDrifts & mine.mineSpots) ----------------
@@ -927,9 +1009,8 @@ function* mineSite(s) {
         W.spawns.push({ x: gx, z: gz, y: gy, zone: 'mine_shaft', next: 0, indoor: true });
       }
     } else {
-      const [kx, kz] = F.P(-1.5, 0), ky = openSpot(kx, kz, cy, 0.45);
-      if (ky !== null) pCrate(F, -1.5, 0, ky, 'mine', true);
-      if (R() < 0.55) groundItem(sp.x + 1.1, cy + 0.05, sp.z, R() < 0.5 ? 'pickaxe' : 'shovel');
+      // Keep main haulage shaft walkway clear of mid-tunnel crates; drop loose tools beside the track instead
+      if (R() < 0.65) groundItem(sp.x + 0.9, cy + 0.05, sp.z, R() < 0.5 ? 'pickaxe' : 'shovel');
       const gx = sp.x + (R() - 0.5) * 2.2, gz = sp.z + (R() - 0.5) * 2.2, gy = openSpot(gx, gz, cy, 0.5) ?? cy;
       W.spawns.push({ x: gx, z: gz, y: gy, zone: 'mine_shaft', next: 0, indoor: true });
     }
@@ -942,17 +1023,22 @@ function* mineSite(s) {
     const fy = openSpot(fs.x, fs.z, fs.y, 0.85) ?? fs.y;
     const FF = frame(fs.x, fs.z, mine.foremanYaw);
     const edgeD = Math.min(7.8, fs.r * 0.66);
+    // Place the hoist frame on the side of the hall away from the breached cavern exit so the exit stays 100% unobstructed
+    const [ppx, ppz] = FF.P(edgeD, 0), [pmx, pmz] = FF.P(-edgeD, 0);
+    const exX = fs.x + Math.sin(mine.foremanExitYaw ?? mine.foremanYaw) * edgeD;
+    const exZ = fs.z + Math.cos(mine.foremanExitYaw ?? mine.foremanYaw) * edgeD;
+    const hs = Math.hypot(ppx - exX, ppz - exZ) >= Math.hypot(pmx - exX, pmz - exZ) ? 1 : -1;
     // Timber hoist frame & pulley scaffolding tucked on one side edge (leaving central arena wide open!)
-    const [hx, hz] = FF.P(edgeD, 0);
+    const [hx, hz] = FF.P(hs * edgeD, 0);
     const hy = openSpot(hx, hz, fy, 0.7) ?? fy;
-    const HF = frame(hx, hz, mine.foremanYaw + Math.PI * 0.5);
+    const HF = frame(hx, hz, mine.foremanYaw + hs * Math.PI * 0.5);
     const hoistCol = [0.46, 0.35, 0.24, 0.25];
     for (const sx of [-2.1, 2.1]) for (const sz of [-1.3, 1.3]) {
       lbox(HF, 'timber', sx, hy + 2.8, sz, 0.32, 5.6, 0.32, { col: hoistCol }, true);
     }
     // Raised hoist platform + overhead gantry crossbeams + pulley drum & iron crank
     lbox(HF, 'planks', 0, hy + 1.4, 0, 4.5, 0.16, 2.8, { col: [0.58, 0.44, 0.32, 0.25] });
-    addFloor(hx, hz, 2.2, 1.4, mine.foremanYaw + Math.PI * 0.5, hy + 1.48, true);
+    addFloor(hx, hz, 2.2, 1.4, mine.foremanYaw + hs * Math.PI * 0.5, hy + 1.48, true);
     lbox(HF, 'timber', 0, hy + 5.55, -1.3, 4.7, 0.32, 0.28, { col: hoistCol });
     lbox(HF, 'timber', 0, hy + 5.55, 1.3, 4.7, 0.32, 0.28, { col: hoistCol });
     lbox(HF, 'timber', 0, hy + 5.35, 0, 0.36, 0.36, 3.0, { col: hoistCol });
@@ -961,14 +1047,14 @@ function* mineSite(s) {
     B.cyl('timber', pdx, hy + 4.45, pdz, 0.42, 0.9, 8, { top: true, col: [0.50, 0.38, 0.26, 0.25] });
     B.box('metal', pdx, hy + 2.97, pdz, 0.08, 3.0, 0.08, 0, { col: inRailCol });
     // Parked ore cart, supply chest ('mine'), military weapon rack & pickaxe beside the hoist
-    const [fcx, fcz] = FF.P(-edgeD + 0.6, -2.2), fcy = openSpot(fcx, fcz, fy, 0.65);
+    const [fcx, fcz] = FF.P(-hs * (edgeD - 0.6), -2.2), fcy = openSpot(fcx, fcz, fy, 0.65);
     if (fcy !== null) minecart(fcx, fcy, fcz, mine.foremanYaw + 0.35, true, 0.25);
-    const [chx, chz] = FF.P(edgeD - 1.2, -3.4), chy = openSpot(chx, chz, fy, 0.55);
-    if (chy !== null) pChest(FF, edgeD - 1.2, -3.4, chy, -1.4, 'mineshaft');
-    const [wrx, wrz] = FF.P(edgeD - 1.0, 3.3), wry = openSpot(wrx, wrz, fy, 0.55);
+    const [chx, chz] = FF.P(hs * (edgeD - 1.2), -3.4), chy = openSpot(chx, chz, fy, 0.55);
+    if (chy !== null) pChest(FF, hs * (edgeD - 1.2), -3.4, chy, -1.4 * hs, 'mineshaft');
+    const [wrx, wrz] = FF.P(hs * (edgeD - 1.0), 3.3), wry = openSpot(wrx, wrz, fy, 0.55);
     if (wry !== null) {
-      lbox(FF, 'timber', edgeD - 1.0, wry + 1.0, 3.3, 0.22, 2.0, 1.7, { rot: -0.25, col: hoistCol }, true);
-      addContainer(FF, edgeD - 1.3, wry + 1.0, 3.3, 'rack', 'mineshaft');
+      lbox(FF, 'timber', hs * (edgeD - 1.0), wry + 1.0, 3.3, 0.22, 2.0, 1.7, { rot: -0.25 * hs, col: hoistCol }, true);
+      addContainer(FF, hs * (edgeD - 1.3), wry + 1.0, 3.3, 'rack', 'mineshaft');
     }
     groundItem(fs.x + (hx - fs.x) * 0.6, fy + 0.05, fs.z + (hz - fs.z) * 0.6, 'pickaxe');
     // 3 flickering braziers dramatically lighting the Foreman's arena
@@ -982,8 +1068,8 @@ function* mineSite(s) {
     W.spawns.push({ x: fs.x, z: fs.z, y: fy, zone: 'mine_foreman', next: 0, indoor: true, boss: true });
     // Shortcut 1: Mine Loading Deck (Left Hoist) <-> Foreman's Hoist Hall (unlocked by releasing the hoist winch!)
     const [topHx, topHz] = PF.P(-2.2, 5.0), [topLx, topLz] = PF.P(-0.7, 4.6);
-    const [botHx, botHz] = FF.P(edgeD - 2.35, 0), botHy = openSpot(botHx, botHz, fy, 0.55) ?? fy;
-    const [botLx, botLz] = FF.P(edgeD - 3.9, 0), botLy = openSpot(botLx, botLz, fy, 0.55) ?? fy;
+    const [botHx, botHz] = FF.P(hs * (edgeD - 2.35), 0), botHy = openSpot(botHx, botHz, fy, 0.55) ?? fy;
+    const [botLx, botLz] = FF.P(hs * (edgeD - 3.9), 0), botLy = openSpot(botLx, botLz, fy, 0.55) ?? fy;
     addShortcutPair({
       id: (s.id ?? ('mine_' + Math.round(c.x) + '_' + Math.round(c.z))) + ':hoist_foreman',
       style: 'hoist',
@@ -993,7 +1079,7 @@ function* mineSite(s) {
       toBotLabel: "Ride Hoist to Foreman's Hall",
       toTopLabel: 'Ride Hoist to Mine Entrance',
       top: { x: topHx, y: portalY + 0.02, z: topHz, ry: outRy + Math.PI * 0.5, landX: topLx, landY: portalY + 0.02, landZ: topLz, landYaw: outRy + Math.PI, destName: s.name + ' Entrance' },
-      bot: { x: botHx, y: botHy, z: botHz, ry: mine.foremanYaw - Math.PI * 0.5, landX: botLx, landY: botLy, landZ: botLz, landYaw: mine.foremanYaw - Math.PI * 0.5, destName: "Foreman's Hoist Hall" },
+      bot: { x: botHx, y: botHy, z: botHz, ry: mine.foremanYaw - hs * Math.PI * 0.5, landX: botLx, landY: botLy, landZ: botLz, landYaw: mine.foremanYaw - hs * Math.PI * 0.5, destName: "Foreman's Hoist Hall" },
     });
   }
 
@@ -1050,6 +1136,17 @@ function* mineSite(s) {
     const bs = mine.bossSpot;
     const by0 = openSpot(bs.x, bs.z, bs.y, 1.0) ?? bs.y;
     const BF = frame(bs.x, bs.z, mine.bossYaw);
+    // Flanking violet braziers at the outer threshold of the Ossuary Entry Gallery so the boss passage stands out clearly!
+    if (mine.bossEntry) {
+      const ea = mine.bossEntry.a, eb = mine.bossEntry.b;
+      const evx = eb[0] - ea[0], evz = eb[2] - ea[2], evl = Math.hypot(evx, evz) || 1;
+      const epx = -evz / evl, epz = evx / evl;
+      for (const sd of [-1, 1]) {
+        const bx = ea[0] + epx * sd * 1.95, bz = ea[2] + epz * sd * 1.95;
+        const by = openSpot(bx, bz, ea[1], 0.45);
+        if (by !== null) violetBrazier(bx, bz, by);
+      }
+    }
     // Ring of 4 eerie violet-lit stone braziers keeping the central 10 m radius completely open!
     const brazR = Math.max(10.4, Math.min(11.6, bs.r * 0.72));
     for (let k = 0; k < 4; k++) {

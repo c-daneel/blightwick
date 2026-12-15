@@ -135,7 +135,7 @@ let FOCUS = null;
 const READY_SITE_R = 190, READY_UG_R = 85, READY_VEG_K = 2, READY_TERRAIN_R = 320;
 const siteNeededForLoad = (s, x, z) => {
   if (!s.kind || s.region?.plan !== true) return false;
-  const lim = (s.kind === 'mine' || s.kind === 'cave') ? READY_UG_R : READY_SITE_R;
+  const lim = s.kind === 'mine' ? 360 : s.kind === 'cave' ? READY_UG_R : READY_SITE_R;
   return Math.hypot(s.x - x, s.z - z) - s.r < lim;
 };
 function focus() {

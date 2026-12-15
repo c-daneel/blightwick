@@ -293,8 +293,8 @@ function holeMesh(t, g, HL, pos, nor, tint) {
     const nx = -dz / l * 0.96, ny = -0.28, nz = dx / l * 0.96;
     const s0 = pushV(exP[o0], exP[o0 + 1], exP[o0 + 2], nx, ny, nz, exT[o0], exT[o0 + 1], exT[o0 + 2]);
     const s1 = pushV(exP[o1], exP[o1 + 1], exP[o1 + 2], nx, ny, nz, exT[o1], exT[o1 + 1], exT[o1 + 2]);
-    const s0b = pushV(exP[o0], exP[o0 + 1] - 0.14, exP[o0 + 2], nx, ny, nz, exT[o0] * 0.7, exT[o0 + 1] * 0.7, exT[o0 + 2] * 0.7);
-    const s1b = pushV(exP[o1], exP[o1 + 1] - 0.14, exP[o1 + 2], nx, ny, nz, exT[o1] * 0.7, exT[o1 + 1] * 0.7, exT[o1 + 2] * 0.7);
+    const s0b = pushV(exP[o0], exP[o0 + 1] - 0.36, exP[o0 + 2], nx, ny, nz, exT[o0] * 0.7, exT[o0 + 1] * 0.7, exT[o0 + 2] * 0.7);
+    const s1b = pushV(exP[o1], exP[o1 + 1] - 0.36, exP[o1 + 2], nx, ny, nz, exT[o1] * 0.7, exT[o1 + 1] * 0.7, exT[o1 + 2] * 0.7);
     idx.push(s0, s0b, s1, s1, s0b, s1b);
   };
   for (const [i, j, fv] of fine) {

@@ -496,12 +496,15 @@ G.notePins = [];
 G.lootedStashes = new Set();
 G.onDoorUnlocked = () => { saveGame(); };
 G.readBossMap = () => {
-  G.revealDragonLair?.();
+  const res = G.revealDragonLair?.() || {};
   saveGame();
-  msg("The King's War-Map marks the Two-Headed Wyrm's lair and the Silk Wood!", '#f0c659');
+  if (res.dragon && res.spider) msg("The King's War-Map marks Vaskhar's lair and the Silk Wood!", '#f0c659');
+  else if (res.spider) msg("Vaskhar lies slain — the King's War-Map marks the Silk Wood!", '#f0c659');
+  else if (res.dragon) msg("The Brood-Mother lies slain — the King's War-Map marks Vaskhar's lair!", '#f0c659');
+  else msg("Both Vaskhar and the Brood-Mother have already been slain.", '#c8b89a');
   if (INV.open) closeInv(false);
   if (!mapOpen) toggleMap(false);
-  else drawMap(false);
+  else drawMap(true);
 };
 G.readMineMap = () => {
   const m = G.revealMineDungeon?.();
@@ -509,7 +512,7 @@ G.readMineMap = () => {
   msg(m ? `The King's Second Map marks the mountain delve: ${m.name}!` : "The King's Second Map marks the Mountain Mineshafts!", '#d9a6ff');
   if (INV.open) closeInv(false);
   if (!mapOpen) toggleMap(false);
-  else drawMap(false);
+  else drawMap(true);
 };
 function wardenFor(c) {
   if (G.boss && !G.boss.dead) { G.boss.rig.dispose(); G.boss = null; }

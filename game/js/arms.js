@@ -311,13 +311,17 @@ const NEW = {
       [0.78, deg({ chest: [16, 18, 0], spine: [20, 8, 0], hipY: -0.22, hipZ: 0.28, lTh: [-46, 0, 0], lSh: [48, 0, 0], rTh: [28, 0, 0], rSh: [24, 0, 0], rUA: [-64, 4, -14], rFA: [-24, 0, 0], rHand: [46, -4, 0], lUA: [-48, -26, 12], lFA: [-56, 0, 0], lHand: [58, 8, 0] })],
       [1, 'base'],
     ] },
-  mSomersault: {
-    roll: -110, dur: 1.85, act: [0.55, 0.62], move: 3.9, lockT: 0.24, jump: [0.24, 0.57, 2.05], flip: [0.24, 0.57], slam: true, slamR: 2.4, keys: [
+  mKnife: {
+    roll: -24, dur: 1.52, act: [0.58, 0.65], move: 0.2, lockT: 0.44, shot: 'knife', keys: [
       [0, 'base'],
-      [0.24, deg({ chest: [16, -8, 0], spine: [18, 0, 0], hipY: -0.32, hipZ: -0.06, lTh: [-58, 0, 0], lSh: [88, 0, 0], rTh: [-44, 0, 0], rSh: [82, 0, 0], rUA: [-124, 14, -18], rFA: [-68, 0, 0], rHand: [18, 0, 0], lUA: [-126, -20, 14], lFA: [-48, 0, 0], lHand: [-10, 0, 0] })],
-      [0.41, deg({ chest: [24, 0, 0], spine: [24, 0, 0], hipY: 0.0, hipZ: 0.0, lTh: [-64, 0, 0], lSh: [96, 0, 0], rTh: [-58, 0, 0], rSh: [92, 0, 0], rUA: [-152, 8, -14], rFA: [-44, 0, 0], rHand: [32, 0, 0], lUA: [-150, -14, 14], lFA: [-38, 0, 0], lHand: [6, 0, 0] })],
-      [0.58, deg({ chest: [34, 0, 0], spine: [22, 0, 0], hipY: -0.30, hipZ: 0.26, lTh: [-56, 0, 0], lSh: [84, 0, 0], rTh: [-28, 0, 0], rSh: [76, 0, 0], rUA: [-40, 10, -16], rFA: [-58, 0, 0], rHand: [76, -6, 0], lUA: [-34, -24, 12], lFA: [-68, 0, 0], lHand: [60, 8, 0] })],
-      [0.82, deg({ chest: [32, 0, 0], spine: [20, 0, 0], hipY: -0.28, hipZ: 0.22, lTh: [-52, 0, 0], lSh: [80, 0, 0], rTh: [-24, 0, 0], rSh: [72, 0, 0], rUA: [-36, 8, -14], rFA: [-62, 0, 0], rHand: [74, -6, 0], lUA: [-30, -24, 10], lFA: [-72, 0, 0], lHand: [60, 8, 0] })],
+      // Reach left hand down across hip to draw a steel throwing dagger while lowering greatsword to right side
+      [0.22, deg({ chest: [-4, -32, -4], spine: [-2, -14, 0], hipY: -0.06, hipZ: -0.04, rUA: [14, 14, -22], rFA: [-38, 0, 0], rHand: [26, 0, 0], lUA: [16, 26, -12], lFA: [-92, 0, 0], lHand: [10, 14, 0] })],
+      // High, unmistakable over-the-shoulder cock-back telegraph (held ~0.38s with steel glint & audio cue before release!)
+      [0.38, deg({ chest: [-12, -48, -6], spine: [-6, -20, 0], hipY: -0.08, hipZ: -0.08, rUA: [22, 18, -28], rFA: [-32, 0, 0], rHand: [20, 0, 0], lUA: [-132, -26, 28], lFA: [-86, 0, 0], lHand: [-18, -12, 0] })],
+      [0.50, deg({ chest: [-14, -54, -8], spine: [-8, -22, 0], hipY: -0.10, hipZ: -0.10, rUA: [24, 20, -30], rFA: [-30, 0, 0], rHand: [20, 0, 0], lUA: [-138, -32, 32], lFA: [-92, 0, 0], lHand: [-22, -14, 0] })],
+      // Crisp forward whip release
+      [0.62, deg({ chest: [16, 36, 6], spine: [10, 16, 0], hipY: -0.12, hipZ: 0.14, rUA: [26, 12, -26], rFA: [-42, 0, 0], rHand: [24, 0, 0], lUA: [-52, 22, -12], lFA: [-12, 0, 0], lHand: [24, 8, 0] })],
+      [0.78, deg({ chest: [12, 28, 4], spine: [8, 12, 0], hipY: -0.08, hipZ: 0.10, rUA: [20, 8, -20], rFA: [-48, 0, 0], rHand: [24, 0, 0], lUA: [-34, 16, -8], lFA: [-24, 0, 0], lHand: [18, 6, 0] })],
       [1, 'base'],
     ] },
   mLeap: {

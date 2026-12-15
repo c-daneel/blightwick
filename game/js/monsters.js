@@ -53,10 +53,16 @@ function plan() {
   // move it out from under its sleeping dragon)
   if (planned === W.seed) {
     if (dragonState.cols.length && !W.cols.includes(dragonState.cols[0])) dressDragon();
-    if (G.monsterLairs) {
-      G.monsterLairs = G.monsterLairs.filter((l) => !(l.kind === 'dragon' && slain('dragon')) && !(l.kind === 'spider' && slain('broodmother')) && !(l.kind === 'mine' && (slain('mine_boss_cleared') || (l.id && slain('ossuary:' + l.id)))));
-      if (G.bossMapRead) for (const l of G.monsterLairs) l.seen = true;
+    if (!G.monsterLairs) G.monsterLairs = [];
+    G.monsterLairs = G.monsterLairs.filter((l) => !(l.kind === 'dragon' && slain('dragon')) && !(l.kind === 'spider' && slain('broodmother')) && !(l.kind === 'mine' && (slain('mine_boss_cleared') || (l.id && slain('ossuary:' + l.id)))));
+    const seen = !!G.bossMapRead;
+    if (dragonState.lair && !slain('dragon') && !G.monsterLairs.some((l) => l.kind === 'dragon')) {
+      G.monsterLairs.push({ kind: 'dragon', name: 'Vaskhar, the Twin-Headed Wyrm', x: dragonState.lair.x, z: dragonState.lair.z, seen });
     }
+    if (spiderState.lair && !slain('broodmother') && !G.monsterLairs.some((l) => l.kind === 'spider')) {
+      G.monsterLairs.push({ kind: 'spider', name: 'The silk wood', x: spiderState.lair.x, z: spiderState.lair.z, seen });
+    }
+    if (G.bossMapRead) for (const l of G.monsterLairs) if (l.kind === 'dragon' || l.kind === 'spider') l.seen = true;
     if (G.mineMapRead) ensureMineLairMarker();
     return;
   }
@@ -77,21 +83,26 @@ const safe = (name, fn) => { try { fn(); } catch (e) { console.error('monsters',
 
 export function revealDragonLair() {
   G.bossMapRead = true;
-  if (planned !== W.seed) safe('plan', plan);
+  safe('plan', plan);
+  let hasDragon = false, hasSpider = false;
   if (G.monsterLairs) {
     G.monsterLairs = G.monsterLairs.filter((l) => !(l.kind === 'dragon' && slain('dragon')) && !(l.kind === 'spider' && slain('broodmother')));
     for (const l of G.monsterLairs) {
-      l.seen = true;
       if (l.kind === 'dragon') {
+        l.seen = true;
         l.name = 'Vaskhar, the Twin-Headed Wyrm';
         explore(l.x, l.z, 130);
+        hasDragon = true;
       } else if (l.kind === 'spider') {
+        l.seen = true;
         explore(l.x, l.z, 110);
+        hasSpider = true;
       }
     }
   }
   if (ready && populated !== W.seed && G.mode === 'play') mod.populate();
   G.syncCompass?.();
+  return { dragon: hasDragon, spider: hasSpider, dragonSlain: slain('dragon'), spiderSlain: slain('broodmother') };
 }
 export function revealMineDungeon() {
   G.mineMapRead = true;
@@ -108,7 +119,7 @@ const mod = {
     try { await loadAssets(); ready = true; } catch (e) { console.error('monsters: assets failed to load, monsters disabled', e); ready = false; }
   },
   update: (dt) => {
-    if (ready && populated !== W.seed && G.mode === 'play' && (planned === W.seed || nearHome()) && (waitT -= dt) < 0) { waitT = 2; mod.populate(); }
+    if (ready && populated !== W.seed && G.mode === 'play' && (planned === W.seed || nearHome() || G.bossMapRead || G.mineMapRead) && (waitT -= dt) < 0) { waitT = 2; mod.populate(); }
     if (!ready || planned < 0) return;
     safe('spiders', () => updateSpiders(dt));
     safe('ents', () => updateEnts(dt));
@@ -123,8 +134,8 @@ const mod = {
   },
   populate: () => {
     if (!ready) return;
-    // the lairs are planned round the start once the woods there are grown (the world streams in around the player)
-    if (planned !== W.seed && !nearHome()) return;
+    // the lairs are planned round the start once the woods there are grown (or immediately if a boss/mine map was already read)
+    if (planned !== W.seed && !nearHome() && !G.bossMapRead && !G.mineMapRead) return;
     safe('plan', plan);
     safe('spiders', populateSpiders); safe('ents', populateEnts); safe('dragon', populateDragon);
     populated = W.seed;

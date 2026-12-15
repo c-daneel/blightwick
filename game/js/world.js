@@ -221,8 +221,12 @@ export function inCaveAt(x, z, y) {
 // the ground under a point: pass the feet's height (y) where a body may be underground, so a cave's floor is found
 export function groundH(x, z, y) {
   const t = terrainH(x, z);
-  if (y !== undefined && CAVES.length && t > y + 1.2) { const f = caveFloor(x, z, y); if (f !== null) return f; }
-  return Math.max(t, floorAt(x, z, y));
+  const fl = floorAt(x, z, y);
+  if (y !== undefined && CAVES.length && (t > y + 1.2 || holeAt(x, z))) {
+    const f = caveFloor(x, z, y);
+    if (f !== null) return Math.max(f, fl);
+  }
+  return Math.max(t, fl);
 }
 // how far along a segment (0..1) before it runs into cave rock, for a camera underground
 export function caveRay(ax, ay, az, bx, by, bz) {
@@ -387,6 +391,21 @@ const cellArr = (M, ci, cj, n) => { const k = ckey(ci, cj); let a = M.get(k); if
 export function occMark(x0, z0, x1, z1) {
   for (let j = Math.floor(z0 / OCC); j <= Math.floor(z1 / OCC); j++) for (let i = Math.floor(x0 / OCC); i <= Math.floor(x1 / OCC); i++) {
     const ci = Math.floor(i / ON), cj = Math.floor(j / ON); cellArr(OCCM, ci, cj, ON)[(j - cj * ON) * ON + (i - ci * ON)] = 1;
+  }
+  if (gMask) {
+    const d = gMask.image.data, pad = GMC;
+    for (let gz = Math.floor((z0 - pad) / GMC); gz <= Math.ceil((z1 + pad) / GMC); gz++) {
+      const rz = ((gz % GMN) + GMN) % GMN;
+      for (let gx = Math.floor((x0 - pad) / GMC); gx <= Math.ceil((x1 + pad) / GMC); gx++) {
+        const k = (rz * GMN + (((gx % GMN) + GMN) % GMN)) * 4;
+        d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0;
+      }
+    }
+    const m = GMN * GMC / CHUNK;
+    for (let cj = Math.floor(z0 / CHUNK); cj <= Math.floor(z1 / CHUNK); cj++) for (let ci = Math.floor(x0 / CHUNK); ci <= Math.floor(x1 / CHUNK); ci++) {
+      gOwn.delete(((((cj % m) + m) % m) * m) + (((ci % m) + m) % m));
+    }
+    gDirty = true;
   }
 }
 export function clearMark(x, z, r) {
@@ -1972,7 +1991,7 @@ function grassChunk(ch, j0, j1) {
     const x = x0 + (i + 0.5) * GMC, z = z0 + (j + 0.5) * GMC, h = terrainH(x, z);
     const k = ((((ch.cj * n + j) % GMN) + GMN) % GMN * GMN + (((ch.ci * n + i) % GMN) + GMN) % GMN) * 4;
     d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0;
-    if (h < WATER + 0.15 || occAt(x, z) || rects.some((r) => x > r.x0 - 2 && x < r.x1 + 2 && z > r.z0 - 2 && z < r.z1 + 2)) continue;
+    if (h < WATER + 0.15 || occAt(x, z) || holeAt(x, z) || rects.some((r) => x > r.x0 - 2 && x < r.x1 + 2 && z > r.z0 - 2 && z < r.z1 + 2)) continue;
     biomeAt(x, z, b);
     const f = forestAt(x, z, h, b), rd = roadDist(x, z), hx = terrainH(x + 2, z) - h, hz = terrainH(x, z + 2) - h, slope = Math.hypot(hx, hz) / 2;
     const v = vnoise(x / 13, z / 13), v2 = vnoise(x / 41 + 7, z / 41 - 3);

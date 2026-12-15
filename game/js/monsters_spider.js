@@ -518,38 +518,52 @@ export function planSpiders() {
   const farFromSettle = (x, z, m) => sites.every((s) => ['ruin', 'stones', 'graves'].includes(s.kind) || Math.hypot(s.x - x, s.z - z) > s.r + m);
   for (const s of sites) if (s.kind === 'ruin') S.nests.push({ x: s.x + (r() - 0.5) * s.r, z: s.z + (r() - 0.5) * s.r, kind: 'ruin', n: 4 + Math.floor(r() * 3), alive: [], next: 0, killed: 0, sp: 0 });
   // the Silk Wood heart: elevated dry woodland hillside far from settlements so the entire Spider Cave stays well above WATER
-  let best = null, bs = -1e9;
-  for (let i = 0; i < 1200; i++) {
-    const x = (W.home?.[0] || 0) + (r() * 2 - 1) * 420, z = (W.home?.[1] || 0) + (r() * 2 - 1) * 420;
-    if (isWater(x, z)) continue;
-    const h = rawH(x, z); if (h < 10) continue;
-    let pen = 0;
-    for (const s of sites) { if (['ruin', 'stones', 'graves'].includes(s.kind)) continue; const m = s.r + 95, dd = Math.hypot(s.x - x, s.z - z); if (dd < m) pen += (m - dd) * 0.025; }
-    const rd = roadDist(x, z); if (rd < 34) pen += (34 - rd) * 0.02;
-    const gx = (rawH(x + 3, z) - rawH(x - 3, z)) / 6, gz = (rawH(x, z + 3) - rawH(x, z - 3)) / 6, sl = Math.hypot(gx, gz);
-    const upYaw = sl > 0.06 ? Math.atan2(gx, gz) : r() * 6.283;
-    // Test 8 compass angles around uphill gradient to find a dry ridge path (65m deep into the hill, never dipping toward water!)
-    let bestYaw = upYaw, bestMinH = -1e9, bestEndH = -1e9;
-    for (let k = 0; k < 8; k++) {
-      const yw = upYaw + (k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.52);
-      const sx = Math.sin(yw), sz = Math.cos(yw), px = -sz, pz = sx;
-      let minH = h, wet = false;
-      for (const [df, dp] of [[10, 0], [22, 0], [34, 0], [46, 0], [58, 0], [54, -12], [54, 12], [66, 0]]) {
-        const tx = x + sx * df + px * dp, tz = z + sz * df + pz * dp;
-        if (isWater(tx, tz)) { wet = true; break; }
-        const th = rawH(tx, tz);
-        if (th < minH) minH = th;
+  const searchLair = (span, minElev, samples) => {
+    let found = null, bestScore = -1e9;
+    for (let i = 0; i < samples; i++) {
+      const x = (W.home?.[0] || 0) + (r() * 2 - 1) * span, z = (W.home?.[1] || 0) + (r() * 2 - 1) * span;
+      if (isWater(x, z)) continue;
+      const h = rawH(x, z); if (h < minElev) continue;
+      let pen = 0;
+      for (const s of sites) { if (['ruin', 'stones', 'graves'].includes(s.kind)) continue; const m = s.r + 95, dd = Math.hypot(s.x - x, s.z - z); if (dd < m) pen += (m - dd) * 0.025; }
+      const rd = roadDist(x, z); if (rd < 34) pen += (34 - rd) * 0.02;
+      const gx = (rawH(x + 3, z) - rawH(x - 3, z)) / 6, gz = (rawH(x, z + 3) - rawH(x, z - 3)) / 6, sl = Math.hypot(gx, gz);
+      const upYaw = sl > 0.06 ? Math.atan2(gx, gz) : r() * 6.283;
+      // Test 8 compass angles around uphill gradient to find a dry ridge path (65m deep into the hill, never dipping toward water!)
+      let bestYaw = upYaw, bestMinH = -1e9, bestEndH = -1e9;
+      for (let k = 0; k < 8; k++) {
+        const yw = upYaw + (k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.52);
+        const sx = Math.sin(yw), sz = Math.cos(yw), px = -sz, pz = sx;
+        let minH = h, wet = false;
+        for (const [df, dp] of [[10, 0], [22, 0], [34, 0], [46, 0], [58, 0], [54, -12], [54, 12], [66, 0]]) {
+          const tx = x + sx * df + px * dp, tz = z + sz * df + pz * dp;
+          if (isWater(tx, tz)) { wet = true; break; }
+          const th = rawH(tx, tz);
+          if (th < minH) minH = th;
+        }
+        if (wet) continue;
+        const endH = rawH(x + sx * 54, z + sz * 54);
+        if (minH > bestMinH || (Math.abs(minH - bestMinH) < 0.5 && endH > bestEndH)) { bestMinH = minH; bestEndH = endH; bestYaw = yw; }
       }
-      if (wet) continue;
-      const endH = rawH(x + sx * 54, z + sz * 54);
-      if (minH > bestMinH || (Math.abs(minH - bestMinH) < 0.5 && endH > bestEndH)) { bestMinH = minH; bestEndH = endH; bestYaw = yw; }
+      if (bestMinH < minElev) continue;
+      const f = forestAt(x, z), tn = treesNear(x, z, 14).length;
+      const elevBonus = clamp((bestMinH - 12) / 14, -1.5, 1.4) * 1.4 + (bestEndH >= h + 1.5 ? 0.55 : 0);
+      const slopeBonus = clamp(sl, 0, 0.45) * 1.2 - Math.max(0, sl - 0.55) * 1.2;
+      const sc = f * 1.2 + Math.min(tn, 25) * 0.04 + elevBonus + slopeBonus - pen;
+      if (sc > bestScore) { bestScore = sc; found = { x, z, caveYaw: bestYaw }; }
     }
-    if (bestMinH < 10) continue;
-    const f = forestAt(x, z), tn = treesNear(x, z, 14).length;
-    const elevBonus = clamp((bestMinH - 12) / 14, -1.5, 1.4) * 1.4 + (bestEndH >= h + 1.5 ? 0.55 : 0);
-    const slopeBonus = clamp(sl, 0, 0.45) * 1.2 - Math.max(0, sl - 0.55) * 1.2;
-    const sc = f * 1.2 + Math.min(tn, 25) * 0.04 + elevBonus + slopeBonus - pen;
-    if (sc > bs) { bs = sc; best = { x, z, caveYaw: bestYaw }; }
+    return found;
+  };
+  let best = searchLair(420, 10, 1200) || searchLair(720, 5.5, 1200) || searchLair(900, 3.0, 900);
+  if (!best) {
+    // Guaranteed fallback so even an ultra-flat world always gets a dry Silk Wood
+    let bh = -1e9;
+    for (let i = 0; i < 600; i++) {
+      const x = (W.home?.[0] || 0) + (r() * 2 - 1) * 700, z = (W.home?.[1] || 0) + (r() * 2 - 1) * 700;
+      if (isWater(x, z)) continue;
+      const h = rawH(x, z);
+      if (h > bh) { bh = h; best = { x, z, caveYaw: r() * 6.283 }; }
+    }
   }
   S.lair = best;
   let tries = 0;

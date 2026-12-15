@@ -52,8 +52,8 @@ const CRY_PAL = [
 ];
 const SOUL_CRY = { col: [0.72, 0.36, 1.00, 2], light: 0x9955ff };
 const ORE_PALS = [
-  [1.00, 0.76, 0.28, 2], // amber-gold vein
-  [0.94, 0.50, 0.24, 2], // copper-iron glint
+  [0.82, 0.62, 0.22, 0.42], // warm gold-pyrite mineral vein (lit naturally, subtle sheen)
+  [0.74, 0.40, 0.20, 0.38], // raw copper-iron ore seam
 ];
 
 export class MineDungeon {
@@ -97,33 +97,89 @@ export class MineDungeon {
   plan(R, x, z, yaw) {
     const g = this.heightAt(x, z), fx = Math.sin(yaw), fz = Math.cos(yaw);
 
-    // Helper: pick yaw bias toward higher mountain cover when terrain dips, and keep footprint coiled under mountain
-    const steerCover = (px, pz, yw, len, minCover, anchorX, anchorZ, maxRadius) => {
+    // Helper: probe deep mountain core ahead of the mouth so the whole dungeon coils under the tallest rock massif
+    let massifX = x + fx * 80, massifZ = z + fz * 80, bestMassifH = -1e9;
+    for (let dist = 55; dist <= 155; dist += 25) {
+      for (let da = -1.0; da <= 1.01; da += 0.25) {
+        const ang = yaw + da, tx = x + Math.sin(ang) * dist, tz = z + Math.cos(ang) * dist;
+        const th = this.heightAt(tx, tz) + Math.min(this.heightAt(tx + 12, tz), this.heightAt(tx - 12, tz), this.heightAt(tx, tz + 12), this.heightAt(tx, tz - 12)) * 0.5;
+        if (th > bestMassifH) { bestMassifH = th; massifX = tx; massifZ = tz; }
+      }
+    }
+
+    // Helper: minimum terrain elevation over a segment or circular room footprint
+    const segMinGround = (ax, az, bx, bz, rad) => {
+      const vx = bx - ax, vz = bz - az, vl = Math.hypot(vx, vz) || 1, px = -vz / vl, pz = vx / vl;
+      let mn = 1e9;
+      for (let k = 1; k <= 4; k++) {
+        const t = k / 4, sx = lerp(ax, bx, t), sz = lerp(az, bz, t);
+        mn = Math.min(mn, this.heightAt(sx, sz), this.heightAt(sx + px * rad, sz + pz * rad), this.heightAt(sx - px * rad, sz - pz * rad));
+      }
+      return mn;
+    };
+    const roomMinGround = (cx, cz, rx, rz) => {
+      let mn = this.heightAt(cx, cz);
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const sx = cx + Math.cos(a) * rx * 0.85, sz = cz + Math.sin(a) * rz * 0.85;
+        mn = Math.min(mn, this.heightAt(sx, sz));
+      }
+      return mn;
+    };
+
+    // Helper: steer heading strongly toward high mountain cover (checks 1x and 2x ahead across full fan)
+    const steerCover = (px, pz, yw, len, minCoverY, anchorX, anchorZ, maxRadius) => {
       const score = (ang) => {
         const nx = px + Math.sin(ang) * len, nz = pz + Math.cos(ang) * len;
-        let sc = this.heightAt(nx, nz);
+        const nx2 = px + Math.sin(ang) * (len * 2.1), nz2 = pz + Math.cos(ang) * (len * 2.1);
+        const h1 = segMinGround(px, pz, nx, nz, 2.8);
+        const h2 = this.heightAt(nx2, nz2);
+        const hm = Math.min(h1, h2);
+        let sc = hm;
+        if (h1 < minCoverY) sc -= (minCoverY - h1) * 14.0;
+        if (h2 < minCoverY - 1.5) sc -= (minCoverY - 1.5 - h2) * 6.0;
         const dA = Math.hypot(nx - anchorX, nz - anchorZ);
-        if (dA > maxRadius) sc -= (dA - maxRadius) * 0.6;
+        if (dA > maxRadius) sc -= (dA - maxRadius) * 0.85;
         // avoid looping straight back into the mouth
         const dM = Math.hypot(nx - x, nz - z);
-        if (dM < 24) sc -= (24 - dM) * 2.5;
+        if (dM < 26) sc -= (26 - dM) * 3.5;
         return sc;
       };
-      const curH = this.heightAt(px + Math.sin(yw) * len, pz + Math.cos(yw) * len);
+      const curH1 = segMinGround(px, pz, px + Math.sin(yw) * len, pz + Math.cos(yw) * len, 2.8);
+      const curH2 = this.heightAt(px + Math.sin(yw) * len * 2.1, pz + Math.cos(yw) * len * 2.1);
       const curD = Math.hypot(px + Math.sin(yw) * len - anchorX, pz + Math.cos(yw) * len - anchorZ);
-      if (curH >= minCover && curD <= maxRadius) return yw;
+      if (curH1 >= minCoverY + 3.0 && curH2 >= minCoverY && curD <= maxRadius) return yw;
       let bestA = yw, bestS = score(yw);
-      for (const da of [-0.55, -0.32, 0.32, 0.55, -0.85, 0.85]) {
-        const sc = score(yw + da);
-        if (sc > bestS) { bestS = sc; bestA = yw + da; }
+      const towardMassif = Math.atan2(massifX - px, massifZ - pz);
+      for (const ang of [
+        yw - 0.28, yw + 0.28, yw - 0.56, yw + 0.56, yw - 0.90, yw + 0.90,
+        yw - 1.30, yw + 1.30, yw - 1.75, yw + 1.75, yw - 2.30, yw + 2.30, towardMassif,
+      ]) {
+        const sc = score(ang);
+        if (sc > bestS) { bestS = sc; bestA = ang; }
       }
       return bestA;
     };
 
+    // Helper: pick the deepest-covered center for a large chamber while staying clear of overlaps
+    const pickRoomCenter = (ox, oz, baseYaw, dist, rx, rz, avoidFn) => {
+      const towardMassif = Math.atan2(massifX - ox, massifZ - oz);
+      let best = null, bestSc = -1e9;
+      for (const ang of [baseYaw, baseYaw + 0.32, baseYaw - 0.32, baseYaw + 0.65, baseYaw - 0.65, baseYaw + 1.05, baseYaw - 1.05, towardMassif]) {
+        const cx = ox + Math.sin(ang) * dist, cz = oz + Math.cos(ang) * dist;
+        if (avoidFn && avoidFn(cx, cz)) continue;
+        const mg = roomMinGround(cx, cz, rx, rz);
+        const sc = mg - Math.abs(Math.atan2(Math.sin(ang - baseYaw), Math.cos(ang - baseYaw))) * 2.5;
+        if (sc > bestSc) { bestSc = sc; best = { x: cx, z: cz, yaw: ang, minG: mg }; }
+      }
+      return best;
+    };
+
     // ---- Mouth Adit ----
     const r0 = 2.4;
-    const f0 = g - 0.15, f1 = Math.max(MIN_FLOOR_Y + 4.0, g - 1.1);
-    const a0 = [x - fx * 2.5, f0 + r0 * 0.52, z - fz * 2.5];
+    const f0 = Math.max(MIN_FLOOR_Y + 3.5, g - 0.15);
+    const f1 = Math.max(MIN_FLOOR_Y + 2.8, g - 1.15);
+    const a0 = [x - fx * 4.2, f0 + r0 * 0.52, z - fz * 4.2];
     const b0 = [x + fx * 8.0, f1 + r0 * 0.52, z + fz * 8.0];
     this.mouth = { a: a0, b: b0, r: r0 + 0.35 };
     this.addCap(a0, b0, r0, f0, f1, 1, true);
@@ -134,26 +190,29 @@ export class MineDungeon {
     let yw = yaw;
     let r = 2.6;
     const branchCandidates = [];
-    const anchorX = x + fx * 65, anchorZ = z + fz * 65;
+    const anchorX = massifX, anchorZ = massifZ;
 
     for (let i = 0; i < mainSegs; i++) {
       // Worked mineshafts run in straighter stretches with crisp deliberate heading bends every 2-3 segments
       if (i > 0 && i % 3 === 0) yw += (R() < 0.5 ? -1 : 1) * (0.22 + R() * 0.24);
       else yw += (R() - 0.5) * 0.08;
       const len = 6.5 + R() * 1.5; // 6.5..8.0 m
-      yw = steerCover(p[0], p[2], yw, len, p[1] + 9.5, anchorX, anchorZ, 95);
+      yw = steerCover(p[0], p[2], yw, len, p[1] + 10.5, anchorX, anchorZ, 95);
       const nx = p[0] + Math.sin(yw) * len, nz = p[2] + Math.cos(yw) * len;
-      const ground = this.heightAt(nx, nz), cover = ground - (p[1] + r * 2.3);
-      let dy = -(0.35 + R() * 0.30); // gentle downward haulage slope -0.35..-0.65
-      if (cover < 8.5) dy = Math.min(dy, -0.78);
-      const ny = Math.max(MIN_FLOOR_Y + 2.2, p[1] + dy);
       const nr = clamp(2.5 + R() * 0.3, 2.5, 2.8);
+      const minG = segMinGround(p[0], p[2], nx, nz, nr + 0.6);
+      const maxSafeY = minG - (nr * 1.58 + 4.8);
+      let dy = -(0.35 + R() * 0.30); // gentle downward haulage slope -0.35..-0.65
+      if (p[1] + dy > maxSafeY) dy = Math.max(-1.25, maxSafeY - p[1]);
+      dy = clamp(dy, -1.25, 0.25);
+      const ny = Math.max(MIN_FLOOR_Y + 2.0, p[1] + dy);
       const q = [nx, ny, nz];
       const ca = [p[0], p[1] + r * 0.55, p[2]];
       const cb = [q[0], q[1] + nr * 0.55, q[2]];
       const rm = (r + nr) * 0.5;
+      const capIdx = this.caps.length;
       this.addCap(ca, cb, rm, p[1], q[1], 1, true);
-      this.mineDrifts.push({ a: [p[0], p[1], p[2]], b: [q[0], q[1], q[2]], main: true, r: rm, fa: p[1], fb: q[1] });
+      this.mineDrifts.push({ capIdx, a: [p[0], p[1], p[2]], b: [q[0], q[1], q[2]], main: true, r: rm, fa: p[1], fb: q[1] });
 
       // Record shaft work-spots & side-drift junction candidates
       if (i >= 2 && i <= mainSegs - 2) {
@@ -178,34 +237,46 @@ export class MineDungeon {
     for (let bi = 0; bi < chosenBranches.length; bi++) {
       const bc = chosenBranches[bi];
       let sp = bc.p.slice();
-      let syw = bc.yw + bc.side * (1.15 + R() * 0.42);
+      // Prefer branching toward the higher-cover side of the ridge
+      const sywPos = bc.yw + (1.15 + R() * 0.40), sywNeg = bc.yw - (1.15 + R() * 0.40);
+      const hPos = this.heightAt(sp[0] + Math.sin(sywPos) * 26, sp[2] + Math.cos(sywPos) * 26);
+      const hNeg = this.heightAt(sp[0] + Math.sin(sywNeg) * 26, sp[2] + Math.cos(sywNeg) * 26);
+      let syw = (bc.side > 0 ? hPos >= hNeg - 6 : hNeg < hPos - 6) ? sywPos : sywNeg;
       const sSegs = 4 + Math.floor(R() * 3); // 4..6 segments
-      let sr = 2.25;
+      let sr = 2.25, builtSide = 0;
       for (let j = 0; j < sSegs; j++) {
         if (j > 0 && j % 2 === 0) syw += (R() - 0.5) * 0.34;
         const slen = 5.4 + R() * 1.4;
-        syw = steerCover(sp[0], sp[2], syw, slen, sp[1] + 7.5, anchorX, anchorZ, 120);
+        syw = steerCover(sp[0], sp[2], syw, slen, sp[1] + 9.0, anchorX, anchorZ, 110);
         const nx = sp[0] + Math.sin(syw) * slen, nz = sp[2] + Math.cos(syw) * slen;
-        const ground = this.heightAt(nx, nz), cover = ground - (sp[1] + sr * 2.2);
-        let dy = cover < 7.0 ? -0.62 : (R() - 0.65) * 0.38;
-        const ny = Math.max(MIN_FLOOR_Y + 1.4, sp[1] + clamp(dy, -0.7, 0.3));
         const nsr = clamp(2.1 + R() * 0.3, 2.1, 2.4);
+        const minG = segMinGround(sp[0], sp[2], nx, nz, nsr + 0.6);
+        const maxSafeY = minG - (nsr * 1.58 + 5.0);
+        if (maxSafeY < MIN_FLOOR_Y + 0.8 || sp[1] - maxSafeY > 2.2) break;
+        let dy = (R() - 0.65) * 0.38;
+        if (sp[1] + dy > maxSafeY) dy = maxSafeY - sp[1];
+        const ny = Math.max(MIN_FLOOR_Y + 1.2, sp[1] + clamp(dy, -1.15, 0.25));
         const sq = [nx, ny, nz];
         const srm = (sr + nsr) * 0.5;
+        const capIdx = this.caps.length;
         this.addCap([sp[0], sp[1] + sr * 0.55, sp[2]], [sq[0], sq[1] + nsr * 0.55, sq[2]], srm, sp[1], sq[1], 1, true);
-        this.mineDrifts.push({ a: [sp[0], sp[1], sp[2]], b: [sq[0], sq[1], sq[2]], main: false, r: srm, fa: sp[1], fb: sq[1] });
-        sp = sq; sr = nsr;
+        this.mineDrifts.push({ capIdx, a: [sp[0], sp[1], sp[2]], b: [sq[0], sq[1], sq[2]], main: false, r: srm, fa: sp[1], fb: sq[1] });
+        sp = sq; sr = nsr; builtSide++;
       }
-      // End each side-drift with an ore-vein alcove / supply chamber
-      const arx = 4.8 + R() * 1.6, arz = 4.8 + R() * 1.6;
-      const acx = sp[0] + Math.sin(syw) * arx * 0.55, acz = sp[2] + Math.cos(syw) * arz * 0.55;
-      const arc = this.heightAt(acx, acz);
-      const ary = clamp(Math.min(3.8 + R() * 0.8, (arc - sp[1] - 3.0) / 1.3), 3.3, 4.6);
-      const alc = { x: acx, y: sp[1] + ary * 0.52, z: acz, rx: arx, ry: ary, rz: arz, floor: sp[1], stage: 1, worked: true };
-      this.rooms.push(alc);
-      this.mineSpots.push({ kind: 'side', x: acx, y: sp[1], z: acz, r: Math.min(arx, arz) });
-      // Damp side-drifts host rats or silverfish
-      this.creatureSpots.push({ kind: bi % 2 === 0 ? 'rat' : 'silverfish', x: acx, y: sp[1], z: acz, r: Math.min(arx, arz) * 0.75 });
+      if (!builtSide) continue;
+      // End each side-drift with an ore-vein alcove / supply chamber safely buried under rock
+      const arx = 4.6 + R() * 1.4, arz = 4.6 + R() * 1.4;
+      const alcPick = pickRoomCenter(sp[0], sp[2], syw, arx * 0.55, arx, arz, null) || { x: sp[0] + Math.sin(syw) * arx * 0.55, z: sp[2] + Math.cos(syw) * arz * 0.55, minG: roomMinGround(sp[0], sp[2], arx, arz) };
+      const acx = alcPick.x, acz = alcPick.z;
+      const aFloor = Math.max(MIN_FLOOR_Y + 0.8, sp[1] + clamp((alcPick.minG - 9.8) - sp[1], -0.65, 0.0));
+      const ary = clamp((alcPick.minG - aFloor - 4.8) / 1.52, 3.0, 4.4);
+      if (aFloor + ary * 1.52 + 3.8 <= alcPick.minG) {
+        const alc = { x: acx, y: aFloor + ary * 0.52, z: acz, rx: arx, ry: ary, rz: arz, floor: aFloor, stage: 1, worked: true };
+        this.rooms.push(alc);
+        this.mineSpots.push({ kind: 'side', x: acx, y: aFloor, z: acz, r: Math.min(arx, arz) });
+        // Damp side-drifts host rats or silverfish
+        this.creatureSpots.push({ kind: bi % 2 === 0 ? 'rat' : 'silverfish', x: acx, y: aFloor, z: acz, r: Math.min(arx, arz) * 0.75 });
+      }
     }
     // Add 2-3 rat packs along the main haulage shaft
     for (let k = 0; k < Math.min(3, this.mineSpots.length); k++) {
@@ -215,10 +286,11 @@ export class MineDungeon {
 
     // ---- Stage 2: Foreman's Hoist Hall (Mid-Boss Arena) ----
     const frx = 11.5 + R() * 2.0, frz = 11.5 + R() * 2.0;
-    const fcx = p[0] + Math.sin(yw) * frx * 0.74, fcz = p[2] + Math.cos(yw) * frz * 0.74;
-    const fFloor = Math.max(MIN_FLOOR_Y + 1.5, p[1]);
-    const frc = this.heightAt(fcx, fcz);
-    const fry = clamp(Math.min(6.5 + R() * 1.0, (frc - fFloor - 3.2) / 1.3), 5.6, 7.6);
+    const fPick = pickRoomCenter(p[0], p[2], yw, frx * 0.76, frx, frz, null) || { x: p[0] + Math.sin(yw) * frx * 0.74, z: p[2] + Math.cos(yw) * frz * 0.74, yaw: yw, minG: roomMinGround(p[0], p[2], frx, frz) };
+    const fcx = fPick.x, fcz = fPick.z;
+    yw = fPick.yaw;
+    const fFloor = Math.max(MIN_FLOOR_Y + 1.2, p[1] + clamp((fPick.minG - 13.8) - p[1], -1.15, 0.0));
+    const fry = clamp((fPick.minG - fFloor - 5.2) / 1.52, 4.6, 7.2);
     // Wide entry haulage arch into Hoist Hall
     this.addCap([p[0], p[1] + 1.5, p[2]], [fcx, fFloor + 1.8, fcz], 2.9, p[1], fFloor, 1, true);
     const foremanRoom = { x: fcx, y: fFloor + fry * 0.52, z: fcz, rx: frx, ry: fry, rz: frz, floor: fFloor, stage: 2, worked: true, isForeman: true };
@@ -228,10 +300,13 @@ export class MineDungeon {
     this.foremanSpot = { x: fcx, y: fFloor, z: fcz, r: Math.min(frx, frz) };
 
     // ---- Stage 3: Massive Deep Cavern System (Breaking Through Behind the Foreman!) ----
-    const exitYaw = yw + (R() - 0.5) * 0.4;
+    let exitYaw = steerCover(fcx, fcz, yw + (R() - 0.5) * 0.4, frx * 0.9 + 6, fFloor + 11.5, massifX, massifZ, 115);
+    this.foremanExitYaw = exitYaw;
     const breachX = fcx + Math.sin(exitYaw) * (frx * 0.78);
     const breachZ = fcz + Math.cos(exitYaw) * (frz * 0.78);
-    const cavernStart = [breachX + Math.sin(exitYaw) * 5.0, Math.max(MIN_FLOOR_Y + 0.8, fFloor - 0.45), breachZ + Math.cos(exitYaw) * 5.0];
+    const csX = breachX + Math.sin(exitYaw) * 5.0, csZ = breachZ + Math.cos(exitYaw) * 5.0;
+    const csMinG = segMinGround(fcx, fcz, csX, csZ, 3.0);
+    const cavernStart = [csX, Math.max(MIN_FLOOR_Y + 0.6, fFloor + clamp((csMinG - 10.5) - fFloor, -1.1, -0.35)), csZ];
     // Breached rock passage linking Hoist Hall back wall into the wild cavern network
     this.addCap([fcx + Math.sin(exitYaw) * (frx * 0.45), fFloor + 1.6, fcz + Math.cos(exitYaw) * (frz * 0.45)],
       [cavernStart[0], cavernStart[1] + 1.5, cavernStart[2]], 2.75, fFloor, cavernStart[1], 3, false);
@@ -284,7 +359,7 @@ export class MineDungeon {
 
     const targetCavernSegs = 28 + Math.floor(R() * 8); // 28..35 organic segments (within 26-36)
     const targetGrottos = 6 + Math.floor(R() * 3); // 6..8 large grottos
-    const cavAnchorX = fcx + Math.sin(exitYaw) * 55, cavAnchorZ = fcz + Math.cos(exitYaw) * 55;
+    const cavAnchorX = massifX, cavAnchorZ = massifZ;
     const queue = [{ p: cavernStart.slice(), yaw: exitYaw, r: 2.5, segsLeft: Math.ceil(targetCavernSegs * 0.52), depth: 0, mainSpine: true }];
     const ends = [];
     let cavSegs = 0, grottos = 0;
@@ -298,16 +373,20 @@ export class MineDungeon {
         turn = turn * 0.62 + (R() - 0.5) * 0.58;
         cyw += turn * 0.55;
         const len = 5.0 + R() * 1.5; // 5.0..6.5 m
-        cyw = steerCover(cp[0], cp[2], cyw, len, cp[1] + 9.5, cavAnchorX, cavAnchorZ, 110);
+        cyw = steerCover(cp[0], cp[2], cyw, len, cp[1] + 11.0, cavAnchorX, cavAnchorZ, 115);
         const nx = cp[0] + Math.sin(cyw) * len, nz = cp[2] + Math.cos(cyw) * len;
-        const ground = this.heightAt(nx, nz), cover = ground - (cp[1] + cr * 2.4);
+        const ncr = clamp(cr + (R() - 0.5) * 0.6, 2.0, 3.0);
+        const minG = segMinGround(cp[0], cp[2], nx, nz, ncr + 0.6);
+        const maxSafeY = minG - (ncr * 1.58 + 5.2);
+        if (!branch.mainSpine && (maxSafeY < MIN_FLOOR_Y + 0.2 || cp[1] - maxSafeY > 2.8)) break;
+        const cover = minG - (cp[1] + ncr * 1.6);
         let dy;
-        if (cover < 8.5) dy = -(0.55 + R() * 0.40);
-        else if (cover > 26) dy = (R() - 0.42) * 0.85;
-        else dy = (R() - 0.54) * 0.90;
-        dy = clamp(dy, -0.95, 0.85);
+        if (cover < 9.5) dy = -(0.65 + R() * 0.45);
+        else if (cover > 26) dy = (R() - 0.42) * 0.75;
+        else dy = (R() - 0.54) * 0.80;
+        if (cp[1] + dy > maxSafeY) dy = maxSafeY - cp[1];
+        dy = clamp(dy, -1.15, 0.65);
         const ny = Math.max(MIN_FLOOR_Y, cp[1] + dy);
-        const ncr = clamp(cr + (R() - 0.5) * 0.6, 2.0, 3.2);
         const cq = [nx, ny, nz];
         this.addCap([cp[0], cp[1] + cr * 0.58, cp[2]], [cq[0], cq[1] + ncr * 0.58, cq[2]], (cr + ncr) * 0.5, cp[1], cq[1], 3, false);
         cp = cq; cr = ncr; left--; cavSegs++; sinceGrotto++;
@@ -315,31 +394,35 @@ export class MineDungeon {
         // Open into dramatic branching cavern grottos (6..8 total)
         const wantGrotto = grottos < targetGrottos && sinceGrotto >= 3 && (left <= 2 || R() < 0.46);
         if (wantGrotto) {
-          const rx = 8.0 + R() * 5.5, rz = 8.0 + R() * 5.5;
-          const gcx = cp[0] + Math.sin(cyw) * rx * 0.62, gcz = cp[2] + Math.cos(cyw) * rz * 0.62;
-          // Avoid overlapping Foreman's Hoist Hall or existing grottos too tightly
-          const tooClose = Math.hypot(gcx - fcx, gcz - fcz) < frx + rx * 0.65
-            || grottosList.some((m) => Math.hypot(gcx - m.x, gcz - m.z) < (Math.min(rx, rz) + Math.min(m.rx, m.rz)) * 0.72);
-          if (!tooClose) {
+          const rx = 8.0 + R() * 5.0, rz = 8.0 + R() * 5.0;
+          const gPick = pickRoomCenter(cp[0], cp[2], cyw, rx * 0.62, rx, rz, (gx, gz) =>
+            Math.hypot(gx - fcx, gz - fcz) < frx + rx * 0.68
+            || grottosList.some((m) => Math.hypot(gx - m.x, gz - m.z) < (Math.min(rx, rz) + Math.min(m.rx, m.rz)) * 0.74)
+          );
+          if (gPick && gPick.minG - MIN_FLOOR_Y >= 12.0) {
             sinceGrotto = 0; grottos++;
-            const grc = this.heightAt(gcx, gcz);
-            const ry = clamp(Math.min(5.0 + R() * 3.0, (grc - cp[1] - 3.5) / 1.35), 4.6, 8.0);
-            const room = { x: gcx, y: cp[1] + ry * 0.55, z: gcz, rx, ry, rz, floor: cp[1], stage: 3, worked: false };
-            const outP = [gcx + Math.sin(cyw) * rx * 0.56, cp[1], gcz + Math.cos(cyw) * rz * 0.56];
+            const gcx = gPick.x, gcz = gPick.z;
+            cyw = gPick.yaw;
+            const gFloor = Math.max(MIN_FLOOR_Y, cp[1] + clamp((gPick.minG - 12.2) - cp[1], -0.95, 0.0));
+            const ry = clamp((gPick.minG - gFloor - 5.2) / 1.55, 4.2, 7.6);
+            this.addCap([cp[0], cp[1] + cr * 0.58, cp[2]], [gcx, gFloor + 1.8, gcz], 2.55, cp[1], gFloor, 3, false);
+            const room = { x: gcx, y: gFloor + ry * 0.55, z: gcz, rx, ry, rz, floor: gFloor, stage: 3, worked: false };
+            const outYaw = steerCover(gcx, gcz, cyw, rx * 0.6 + 6, gFloor + 10.5, cavAnchorX, cavAnchorZ, 115);
+            const outP = [gcx + Math.sin(outYaw) * rx * 0.54, gFloor, gcz + Math.cos(outYaw) * rz * 0.54];
             this.rooms.push(room);
             grottosList.push(room);
             addGrottoFeatures(room, cp, outP);
             const spKind = grottos % 2 === 1 ? 'lair' : 'loot';
-            this.caveSpots.push({ kind: spKind, x: gcx, y: cp[1], z: gcz, r: Math.min(rx, rz), deep: true });
+            this.caveSpots.push({ kind: spKind, x: gcx, y: gFloor, z: gcz, r: Math.min(rx, rz), deep: true });
             // Fork branching cavern arms off grottos
             if (queue.length < 4 && cavSegs < targetCavernSegs - 4) {
               const sgn = (grottos % 2 === 0 ? 1 : -1);
-              queue.push({ p: [gcx, cp[1], gcz], yaw: cyw + sgn * (0.95 + R() * 0.75), r: 2.3, segsLeft: 5 + Math.floor(R() * 4), depth: branch.depth + 1, mainSpine: false });
+              queue.push({ p: [gcx, gFloor, gcz], yaw: cyw + sgn * (0.95 + R() * 0.75), r: 2.3, segsLeft: 5 + Math.floor(R() * 4), depth: branch.depth + 1, mainSpine: false });
               if (grottos <= 2 && R() < 0.6 && queue.length < 4) {
-                queue.push({ p: [gcx, cp[1], gcz], yaw: cyw - sgn * (1.0 + R() * 0.65), r: 2.2, segsLeft: 4 + Math.floor(R() * 4), depth: branch.depth + 1, mainSpine: false });
+                queue.push({ p: [gcx, gFloor, gcz], yaw: cyw - sgn * (1.0 + R() * 0.65), r: 2.2, segsLeft: 4 + Math.floor(R() * 4), depth: branch.depth + 1, mainSpine: false });
               }
             }
-            cp = outP;
+            cp = outP; cyw = outYaw;
           }
         } else if (!branched && sinceGrotto >= 2 && queue.length < 4 && cavSegs < targetCavernSegs - 5 && R() < 0.35) {
           branched = true;
@@ -359,15 +442,18 @@ export class MineDungeon {
       const e = ends[i];
       if (grottosList.some((m) => Math.hypot(e.p[0] - m.x, e.p[2] - m.z) < 16)) continue;
       const rx = 8.0 + R() * 3.5, rz = 8.0 + R() * 3.5;
-      const gcx = e.p[0] + Math.sin(e.yaw) * rx * 0.55, gcz = e.p[2] + Math.cos(e.yaw) * rz * 0.55;
-      const grc = this.heightAt(gcx, gcz);
-      const ry = clamp(Math.min(5.2 + R() * 2.2, (grc - e.p[1] - 3.5) / 1.35), 4.6, 7.6);
-      const room = { x: gcx, y: e.p[1] + ry * 0.55, z: gcz, rx, ry, rz, floor: e.p[1], stage: 3, worked: false };
+      const gPick = pickRoomCenter(e.p[0], e.p[2], e.yaw, rx * 0.55, rx, rz, null);
+      if (!gPick || gPick.minG - MIN_FLOOR_Y < 12.0) continue;
+      const gcx = gPick.x, gcz = gPick.z;
+      const gFloor = Math.max(MIN_FLOOR_Y, e.p[1] + clamp((gPick.minG - 12.2) - e.p[1], -0.95, 0.0));
+      const ry = clamp((gPick.minG - gFloor - 5.2) / 1.55, 4.2, 7.2);
+      this.addCap([e.p[0], e.p[1] + 1.4, e.p[2]], [gcx, gFloor + 1.6, gcz], 2.4, e.p[1], gFloor, 3, false);
+      const room = { x: gcx, y: gFloor + ry * 0.55, z: gcz, rx, ry, rz, floor: gFloor, stage: 3, worked: false };
       this.rooms.push(room);
       grottosList.push(room);
       grottos++;
       addGrottoFeatures(room, e.p, null);
-      this.caveSpots.push({ kind: grottos % 2 === 1 ? 'lair' : 'loot', x: gcx, y: e.p[1], z: gcz, r: Math.min(rx, rz), deep: true });
+      this.caveSpots.push({ kind: grottos % 2 === 1 ? 'lair' : 'loot', x: gcx, y: gFloor, z: gcz, r: Math.min(rx, rz), deep: true });
     }
 
     // Populate deep cavern creatures across grottos:
@@ -406,11 +492,14 @@ export class MineDungeon {
     // ---- Stage 4: The Ossuary Sanctum (Progression Boss #2 Arena) ----
     const ep = ends[0] || { p: cavernStart.slice(), yaw: exitYaw };
     const brx = 14.5 + R() * 2.0, brz = 14.5 + R() * 2.0; // 14.5..16.5 m
-    let byw = steerCover(ep.p[0], ep.p[2], ep.yaw, brx * 0.9, ep.p[1] + 15.0, cavAnchorX, cavAnchorZ, 150);
-    const bcx = ep.p[0] + Math.sin(byw) * (brx * 0.82), bcz = ep.p[2] + Math.cos(byw) * (brz * 0.82);
-    const bFloor = Math.max(MIN_FLOOR_Y, ep.p[1] - 0.5);
-    const brc = this.heightAt(bcx, bcz);
-    const bry = clamp(Math.min(9.5 + R() * 2.0, (brc - bFloor - 3.2) / 1.2), 8.8, 11.5);
+    const bPick = pickRoomCenter(ep.p[0], ep.p[2], ep.yaw, brx * 0.85, brx, brz, null) || {
+      x: ep.p[0] + Math.sin(ep.yaw) * brx * 0.82, z: ep.p[2] + Math.cos(ep.yaw) * brz * 0.82,
+      yaw: ep.yaw, minG: roomMinGround(ep.p[0], ep.p[2], brx, brz),
+    };
+    const byw = bPick.yaw;
+    const bcx = bPick.x, bcz = bPick.z;
+    const bFloor = Math.max(MIN_FLOOR_Y, ep.p[1] + clamp((bPick.minG - 17.5) - ep.p[1], -1.2, -0.35));
+    const bry = clamp((bPick.minG - bFloor - 5.4) / 1.52, 6.4, 11.2);
     // Grand cathedral entry gallery connecting final cavern corridor cleanly into the Sanctum
     this.addCap([ep.p[0], ep.p[1] + 1.8, ep.p[2]], [bcx, bFloor + 2.2, bcz], 3.2, ep.p[1], bFloor, 4, false);
     const bossRoom = { x: bcx, y: bFloor + bry * 0.52, z: bcz, rx: brx, ry: bry, rz: brz, floor: bFloor, stage: 4, worked: false, isBoss: true, isEnd: true };
@@ -419,11 +508,198 @@ export class MineDungeon {
     this.bossYaw = byw;
     this.bossSpot = { x: bcx, y: bFloor, z: bcz, r: Math.min(brx, brz) };
 
+    // Connected max-slope elevation relaxation:
+    // Guarantees ZERO vertical ledges/steps anywhere in the dungeon (every joint shares one exact elevation, every ramp <= 11.5 deg)
+    // while keeping all tunnels & rooms buried safely beneath the mountain surface!
+    const nodes = [];
+    const getNode = (nx, nz, initY, pin = false) => {
+      for (let i = 0; i < nodes.length; i++) {
+        if (Math.hypot(nodes[i].x - nx, nodes[i].z - nz) < 0.85) {
+          if (pin) { nodes[i].y = initY; nodes[i].pin = true; }
+          return i;
+        }
+      }
+      nodes.push({ x: nx, z: nz, y: initY, maxY: 1e9, pin });
+      return nodes.length - 1;
+    };
+    const edges = [];
+    const capNodes = [];
+    const capOffA = [], capOffB = [];
+    const reqCovAt = (px, pz) => clamp((Math.hypot(px - x, pz - z) - 5.0) * 0.30, 0.35, 3.8);
+    for (let ci = 0; ci < this.caps.length; ci++) {
+      const c = this.caps[ci];
+      const u = getNode(c.a[0], c.a[2], c.fa, ci === 0);
+      const v = getNode(c.b[0], c.b[2], c.fb, false);
+      capNodes.push([u, v]);
+      capOffA.push(c.a[1] - c.fa);
+      capOffB.push(c.b[1] - c.fb);
+      const segLen = Math.hypot(c.b[0] - c.a[0], c.b[2] - c.a[2]);
+      const maxD = clamp(segLen * 0.20, 0.45, 1.30);
+      edges.push({ u, v, maxD });
+      if (ci >= 1) {
+        const div = c.worked ? 1.04 : 1.14;
+        const minG = Math.min(
+          segMinGround(c.a[0], c.a[2], c.b[0], c.b[2], c.r + 0.5),
+          this.surfaceAt(c.a[0], c.a[2]), this.surfaceAt(c.b[0], c.b[2]),
+          this.surfaceAt((c.a[0] + c.b[0]) * 0.5, (c.a[2] + c.b[2]) * 0.5)
+        );
+        const covA = reqCovAt(c.a[0], c.a[2]), covB = reqCovAt(c.b[0], c.b[2]);
+        nodes[u].maxY = Math.min(nodes[u].maxY, minG - (capOffA[ci] + c.r / div + 0.5 + covA));
+        nodes[v].maxY = Math.min(nodes[v].maxY, minG - (capOffB[ci] + c.r / div + 0.5 + covB));
+      }
+    }
+    const roomNodes = [];
+    for (const rm of this.rooms) {
+      const rn = getNode(rm.x, rm.z, rm.floor, false);
+      roomNodes.push(rn);
+      let minG = roomMinGround(rm.x, rm.z, rm.rx, rm.rz);
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        minG = Math.min(minG, this.surfaceAt(rm.x + Math.cos(a) * rm.rx * 0.85, rm.z + Math.sin(a) * rm.rz * 0.85));
+      }
+      rm._minG = minG;
+      const minHeadroom = rm.isBoss ? 7.4 : rm.isForeman ? 6.4 : rm.stage === 1 ? 4.8 : 6.0;
+      nodes[rn].maxY = Math.min(nodes[rn].maxY, minG - (minHeadroom + 3.8));
+      // Link every tunnel endpoint inside or touching this room seamlessly to the room floor
+      for (let ni = 0; ni < nodes.length; ni++) {
+        if (ni === rn) continue;
+        const qd = Math.hypot((nodes[ni].x - rm.x) / (rm.rx + 1.8), (nodes[ni].z - rm.z) / (rm.rz + 1.8));
+        if (qd <= 1.0) {
+          const dist = Math.hypot(nodes[ni].x - rm.x, nodes[ni].z - rm.z);
+          edges.push({ u: rn, v: ni, maxD: clamp(dist * 0.14, 0.0, 0.75) });
+        }
+      }
+    }
+    // Link any intersecting/crossing tunnels (within r1+r2+0.5 in XZ and 6m vertically) so crossings meet smoothly without carving a vertical pit
+    for (let i = 0; i < this.caps.length; i++) {
+      const a = this.caps[i], maX = (a.a[0] + a.b[0]) * 0.5, maZ = (a.a[2] + a.b[2]) * 0.5;
+      for (let j = i + 1; j < this.caps.length; j++) {
+        const b = this.caps[j];
+        const [ui, vi] = capNodes[i], [uj, vj] = capNodes[j];
+        if (ui === uj || ui === vj || vi === uj || vi === vj) continue;
+        const mbX = (b.a[0] + b.b[0]) * 0.5, mbZ = (b.a[2] + b.b[2]) * 0.5;
+        const reach = (Math.hypot(a.b[0] - a.a[0], a.b[2] - a.a[2]) + Math.hypot(b.b[0] - b.a[0], b.b[2] - b.a[2])) * 0.5 + a.r + b.r + 1.0;
+        if (Math.hypot(maX - mbX, maZ - mbZ) > reach) continue;
+        if (Math.abs(Math.min(a.fa, a.fb) - Math.min(b.fa, b.fb)) > 6.5) continue;
+        // Check closest endpoint pair
+        for (const nu of [ui, vi]) for (const nv of [uj, vj]) {
+          const d = Math.hypot(nodes[nu].x - nodes[nv].x, nodes[nu].z - nodes[nv].z);
+          if (d < a.r + b.r + 0.8) edges.push({ u: nu, v: nv, maxD: clamp(d * 0.18, 0.25, 0.85) });
+        }
+      }
+    }
+    // Compute exact reachable lower bound from pinned mouth node so no deep terrain dip can ever create a cliff at the mouth!
+    const minFromMouth = new Float64Array(nodes.length).fill(-1e9);
+    const maxFromMouth = new Float64Array(nodes.length).fill(1e9);
+    for (let i = 0; i < nodes.length; i++) if (nodes[i].pin) { minFromMouth[i] = nodes[i].y; maxFromMouth[i] = nodes[i].y; }
+    for (let iter = 0; iter < nodes.length; iter++) {
+      let ch = false;
+      for (const e of edges) {
+        if (minFromMouth[e.u] - e.maxD > minFromMouth[e.v] + 1e-4) { minFromMouth[e.v] = minFromMouth[e.u] - e.maxD; ch = true; }
+        if (minFromMouth[e.v] - e.maxD > minFromMouth[e.u] + 1e-4) { minFromMouth[e.u] = minFromMouth[e.v] - e.maxD; ch = true; }
+        if (maxFromMouth[e.u] + e.maxD < maxFromMouth[e.v] - 1e-4) { maxFromMouth[e.v] = maxFromMouth[e.u] + e.maxD; ch = true; }
+        if (maxFromMouth[e.v] + e.maxD < maxFromMouth[e.u] - 1e-4) { maxFromMouth[e.u] = maxFromMouth[e.v] + e.maxD; ch = true; }
+      }
+      if (!ch) break;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n.pin) n.y = clamp(Math.min(n.y, n.maxY), Math.max(WATER + 1.8, minFromMouth[i]), maxFromMouth[i]);
+    }
+    for (let iter = 0; iter < 56; iter++) {
+      let moved = false;
+      for (const e of edges) {
+        const a = nodes[e.u], b = nodes[e.v];
+        if (a.y - b.y > e.maxD + 1e-4) {
+          const lo = Math.max(WATER + 1.8, minFromMouth[e.u]);
+          if (!a.pin && b.y + e.maxD >= lo - 1e-4) { a.y = b.y + e.maxD; moved = true; }
+          else { b.y = a.y - e.maxD; moved = true; }
+        } else if (b.y - a.y > e.maxD + 1e-4) {
+          const lo = Math.max(WATER + 1.8, minFromMouth[e.v]);
+          if (!b.pin && a.y + e.maxD >= lo - 1e-4) { b.y = a.y + e.maxD; moved = true; }
+          else { a.y = b.y - e.maxD; moved = true; }
+        }
+      }
+      if (!moved) break;
+    }
+    // Write relaxed elevations back to every cap, drift, room, pool, pillar, spike, and spot
+    for (let ci = 0; ci < this.caps.length; ci++) {
+      const c = this.caps[ci], [u, v] = capNodes[ci];
+      c.fa = nodes[u].y; c.fb = nodes[v].y;
+      c.a[1] = c.fa + capOffA[ci]; c.b[1] = c.fb + capOffB[ci];
+    }
+    for (const dr of this.mineDrifts) {
+      const c = this.caps[dr.capIdx];
+      if (!c) continue;
+      dr.fa = c.fa; dr.fb = c.fb; dr.a[1] = c.fa; dr.b[1] = c.fb;
+    }
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const rm = this.rooms[ri], oldFloor = rm.floor;
+      rm.floor = nodes[roomNodes[ri]].y;
+      const avail = (rm._minG ?? (rm.floor + 20)) - 3.8 - rm.floor;
+      const maxRy = Math.max(3.0, (avail - 0.5) / 1.52);
+      if (rm.ry > maxRy) rm.ry = maxRy;
+      rm.y = rm.floor + rm.ry * (rm.worked || rm.isBoss ? 0.52 : 0.55);
+      const df = rm.floor - oldFloor;
+      if (Math.abs(df) > 1e-3) {
+        for (const po of this.pools) if (Math.hypot(po.x - rm.x, po.z - rm.z) < Math.max(rm.rx, rm.rz)) { po.floor = rm.floor; po.y = rm.floor - 0.06; }
+        for (const pl of this.pillars) if (Math.hypot(pl.x - rm.x, pl.z - rm.z) < Math.max(rm.rx, rm.rz)) { pl.y0 = rm.floor - 0.45; pl.y1 = rm.y + rm.ry * 0.96; }
+        for (const sp of this.spikes) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz)) { sp.y += df; }
+      }
+      if (rm.isForeman && this.foremanSpot) this.foremanSpot.y = rm.floor;
+      if (rm.isBoss && this.bossSpot) this.bossSpot.y = rm.floor;
+    }
+    // Keep pre-validation spot ref heights aligned to relaxed floors
+    for (const sp of [...this.mineSpots, ...this.caveSpots, ...this.creatureSpots]) {
+      let bestD = 1e9, bestY = sp.y;
+      for (const n of nodes) { const d = Math.hypot(n.x - sp.x, n.z - sp.z); if (d < bestD) { bestD = d; bestY = n.y; } }
+      sp.y = bestY;
+    }
+
+    // Compute exact shortest graph path from Foreman's Hoist Hall -> Ossuary Sanctum for atmospheric violet wayfinding
+    this.sanctumPath = [];
+    const foreRi = this.rooms.indexOf(foremanRoom), bossRi = this.rooms.indexOf(bossRoom);
+    if (foreRi >= 0 && bossRi >= 0) {
+      const startN = roomNodes[foreRi], goalN = roomNodes[bossRi];
+      const adj = Array.from({ length: nodes.length }, () => []);
+      for (const e of edges) { adj[e.u].push(e.v); adj[e.v].push(e.u); }
+      const prev = new Int32Array(nodes.length).fill(-1);
+      const vis = new Uint8Array(nodes.length);
+      const q = [startN]; vis[startN] = 1;
+      for (let h = 0; h < q.length; h++) {
+        const cur = q[h];
+        if (cur === goalN) break;
+        for (const nxt of adj[cur]) if (!vis[nxt]) { vis[nxt] = 1; prev[nxt] = cur; q.push(nxt); }
+      }
+      if (vis[goalN]) {
+        const rev = [];
+        for (let cur = goalN; cur !== -1; cur = prev[cur]) rev.push(nodes[cur]);
+        rev.reverse();
+        this.sanctumPath = rev.map((n) => ({ x: n.x, y: n.y, z: n.z }));
+      }
+    }
+    const lastCap = this.caps[this.caps.length - 1];
+    this.bossEntry = lastCap ? {
+      a: [lastCap.a[0], lastCap.fa, lastCap.a[2]],
+      b: [lastCap.b[0], lastCap.fb, lastCap.b[2]],
+      r: lastCap.r,
+    } : null;
+
     // 4 dramatic ring-spaced rock pillars around the outer perimeter (keeping central 10 m radius completely open!)
     // Also prune any Stage 3 pillars/spikes/pools that accidentally intrude into the Sanctum or Foreman arenas
-    this.pillars = this.pillars.filter((pl) => Math.hypot(pl.x - bcx, pl.z - bcz) > 10.8 && Math.hypot(pl.x - fcx, pl.z - fcz) > 8.5);
-    this.spikes = this.spikes.filter((sp) => Math.hypot(sp.x - bcx, sp.z - bcz) > 10.5 && Math.hypot(sp.x - fcx, sp.z - fcz) > 8.0);
-    this.pools = this.pools.filter((po) => Math.hypot(po.x - bcx, po.z - bcz) > po.r + 10.2 && Math.hypot(po.x - fcx, po.z - fcz) > po.r + 8.0);
+    // Prune any floor stalagmites or pillars that obstruct ANY tunnel corridor centerline (keep walkways & doorways 100% open!)
+    const capClear = (px, pz, rad) => {
+      for (const c of this.caps) {
+        const vx = c.b[0] - c.a[0], vz = c.b[2] - c.a[2], l2 = vx * vx + vz * vz || 1e-6;
+        const t = clamp(((px - c.a[0]) * vx + (pz - c.a[2]) * vz) / l2, 0, 1);
+        const dx = px - (c.a[0] + vx * t), dz = pz - (c.a[2] + vz * t);
+        if (dx * dx + dz * dz < (rad + 1.65) * (rad + 1.65)) return false;
+      }
+      return true;
+    };
+    this.pillars = this.pillars.filter((pl) => Math.hypot(pl.x - bcx, pl.z - bcz) > 10.8 && Math.hypot(pl.x - fcx, pl.z - fcz) > 8.5 && capClear(pl.x, pl.z, Math.max(pl.r0, pl.r1)));
+    this.spikes = this.spikes.filter((sp) => Math.hypot(sp.x - bcx, sp.z - bcz) > 10.5 && Math.hypot(sp.x - fcx, sp.z - fcz) > 8.0 && (sp.down || capClear(sp.x, sp.z, sp.r)));
+    this.pools = this.pools.filter((po) => Math.hypot(po.x - bcx, po.z - bcz) > po.r + 10.2 && Math.hypot(po.x - fcx, po.z - fcz) > po.r + 8.0 && capClear(po.x, po.z, po.r * 0.5));
     const entryAng = Math.atan2(ep.p[2] - bcz, ep.p[0] - bcx);
     for (let k = 0; k < 4; k++) {
       const pa = entryAng + Math.PI * 0.25 + k * (Math.PI * 0.5);
@@ -437,6 +713,15 @@ export class MineDungeon {
       const a2 = (i / 14) * Math.PI * 2 + (R() - 0.5) * 0.25, d = 0.70 + R() * 0.18;
       const sx = bcx + Math.cos(a2) * brx * d, sz = bcz + Math.sin(a2) * brz * d;
       this.spikes.push({ x: sx, z: sz, y: bossRoom.y + bry * 0.88 * Math.sqrt(Math.max(0.08, 1 - d * d)), h: 1.8 + R() * 2.8, r: 0.45 + R() * 0.55, down: true });
+    }
+
+    // Keep every hanging stalactite high enough overhead (>= 2.3 m above floor) so it never snags movement or camera
+    for (const sp of this.spikes) {
+      if (!sp.down) continue;
+      let refF = sp.y - sp.h - 4;
+      for (const rm of this.rooms) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz) + 2) { refF = Math.max(refF, rm.floor); }
+      const maxH = sp.y - (refF + 2.35);
+      if (sp.h > maxH) sp.h = Math.max(0.4, maxH);
     }
 
     // Mirror key spots for generic cave inspectors
@@ -577,9 +862,9 @@ export class MineDungeon {
       d = Math.max(d, -pd);
     }
 
-    // Rock roughness: worked mineshafts and boss floors stay cleaner/flatter, wild caverns are jagged
+    // Rock roughness: walls & ceilings of wild caverns stay jagged, while all walkable floors stay smooth and ledge-free
     let roughAmp = worked ? 0.42 : 1.0;
-    if (flatFloor && Math.abs(y - refFloor) < 0.55) roughAmp *= 0.25;
+    if (Math.abs(y - refFloor) < 0.75) roughAmp = flatFloor ? 0.10 : 0.14;
     d += ((vn3(x * 0.32, y * 0.45, z * 0.32) - 0.5) * 1.05 + (vn3(x * 1.05 + 7, y * 1.05, z * 1.05) - 0.5) * 0.32) * roughAmp;
 
     // Stalactites & stalagmites
@@ -625,13 +910,13 @@ export class MineDungeon {
 
   floorAt(x, z, y) {
     const b = this.bounds;
-    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 1 || y > b.y1 + 2) return null;
-    let yy = y + 0.9;
-    if (this.sdf(x, yy, z) > 0) {
-      yy = y + 0.3;
-      if (this.sdf(x, yy, z) > 0) return null;
+    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2 || y > b.y1 + 3) return null;
+    let yy = null;
+    for (const oy of [0.9, 0.35, 1.45, 0.08]) {
+      if (this.sdf(x, y + oy, z) <= 0) { yy = y + oy; break; }
     }
-    for (let i = 0; i < 32; i++) {
+    if (yy === null) return null;
+    for (let i = 0; i < 48; i++) {
       const n = yy - 0.25;
       if (this.sdf(x, n, z) > 0) {
         let lo = n, hi = yy;
@@ -648,18 +933,29 @@ export class MineDungeon {
   }
 
   push(p, y, r) {
-    const yc = y + 0.9, d = this.sdf(p.x, yc, p.z);
-    if (d >= 0 || d <= -r) return false;
-    const e = 0.2;
+    // Probe at torso height (y + 1.05) so gentle floor ramps/ripples never falsely trigger horizontal wall pushback
+    const yc = y + 1.05, d = this.sdf(p.x, yc, p.z);
+    if (d <= -r) return false;
+    const surfHere = this.surfaceAt(p.x, p.z);
+    // If embedded in solid rock (d >= 0), only rescue bodies genuinely underground inside the mine
+    if (d >= 0) {
+      if (d > 1.8 || surfHere < y + 1.2) return false;
+    }
+    const e = 0.22;
     const gx = this.sdf(p.x + e, yc, p.z) - this.sdf(p.x - e, yc, p.z);
+    const gy = this.sdf(p.x, yc + e, p.z) - this.sdf(p.x, yc - e, p.z);
     const gz = this.sdf(p.x, yc, p.z + e) - this.sdf(p.x, yc, p.z - e);
-    const l = Math.hypot(gx, gz);
-    if (l < 1e-4) return false;
-    const wx = p.x + gx / l * r, wz = p.z + gz / l * r;
-    if (this.surfaceAt(wx, wz) < y + 0.65) return false;
-    const k = Math.min(0.6, d + r);
-    p.x -= gx / l * k;
-    p.z -= gz / l * k;
+    const l2 = Math.hypot(gx, gz), l3 = Math.hypot(l2, gy);
+    if (l3 < 1e-4 || l2 < l3 * 0.18) return false;
+    // Never push horizontally off a walkable floor or ramp (outward normal ny = -gy/l3 pointing upward > 0.48)
+    if (-gy / l3 > 0.48) return false;
+    const wx = p.x + gx / l2 * r, wz = p.z + gz / l2 * r;
+    const m = this.mouth;
+    const nearMouthAir = m && Math.hypot(p.x - m.a[0], p.z - m.a[2]) < m.r + 3.2;
+    if (nearMouthAir && this.surfaceAt(wx, wz) < y + 0.65) return false;
+    const k = Math.min(0.85, d + r + (d >= 0 ? 0.04 : 0));
+    p.x -= gx / l2 * k;
+    p.z -= gz / l2 * k;
     return true;
   }
 
@@ -761,9 +1057,16 @@ export class MineDungeon {
       }
     }
 
-    // Exact surface clipping against mountain terrain (tucked 5 cm below grass)
-    const CLIP = 0.05, keep = [], nv0 = P.length / 3, h = new Float32Array(nv0);
-    for (let v = 0; v < nv0; v++) h[v] = P[v * 3 + 1] - (this.surfaceAt(P[v * 3], P[v * 3 + 2]) - CLIP);
+    // Exact surface clipping ONLY within the entrance mouth collar so deep tunnels/chambers can NEVER have deleted walls/roofs,
+    // and let the mouth rock lip tuck +0.06 m into the terrain/boulder rim to prevent any see-through slivers.
+    const m0 = this.mouth, mPad = m0.r + 5.5;
+    const mx0 = Math.min(m0.a[0], m0.b[0]) - mPad, mx1 = Math.max(m0.a[0], m0.b[0]) + mPad;
+    const mz0 = Math.min(m0.a[2], m0.b[2]) - mPad, mz1 = Math.max(m0.a[2], m0.b[2]) + mPad;
+    const CLIP = -0.06, keep = [], nv0 = P.length / 3, h = new Float32Array(nv0);
+    for (let v = 0; v < nv0; v++) {
+      const vx = P[v * 3], vy = P[v * 3 + 1], vz = P[v * 3 + 2];
+      h[v] = (vx >= mx0 && vx <= mx1 && vz >= mz0 && vz <= mz1) ? (vy - (this.surfaceAt(vx, vz) - CLIP)) : -1;
+    }
     const cutCache = new Map();
     const cutEdge = (a, b) => {
       const k = a < b ? a * 4194304 + b : b * 4194304 + a;
@@ -874,27 +1177,38 @@ export class MineDungeon {
       }
     };
 
-    // 1. Glowing ore veins (amber-gold & copper-iron glints) embedded in mineshaft walls
+    // 1. Metallic ore veins (gold-pyrite & copper-iron seams) embedded flush inside solid mineshaft rock walls
     for (let di = 0; di < this.mineDrifts.length; di++) {
       const dr = this.mineDrifts[di];
       const vx = dr.b[0] - dr.a[0], vz = dr.b[2] - dr.a[2], vl = Math.hypot(vx, vz) || 1;
-      const px = -vz / vl, pz = vx / vl;
+      const tx = vx / vl, tz = vz / vl, px = -tz, pz = tx;
       const nVeins = dr.main ? (R() < 0.7 ? 2 : 1) : 2;
       for (let k = 0; k < nVeins; k++) {
         const t = 0.2 + R() * 0.6, side = R() < 0.5 ? -1 : 1;
         const cx = lerp(dr.a[0], dr.b[0], t), cz = lerp(dr.a[2], dr.b[2], t);
-        const fy = lerp(dr.fa, dr.fb, t), wy = fy + 0.9 + R() * 1.6;
-        // Walk laterally out to rock face
-        let dist = dr.r * 0.65;
-        for (let step = 0; step < 10; step++) {
-          if (this.sdf(cx + px * side * dist, wy, cz + pz * side * dist) > -0.15) break;
-          dist += 0.22;
+        const fy = lerp(dr.fa, dr.fb, t), wy = fy + 0.9 + R() * 1.4;
+        // Walk laterally out until genuinely hitting solid rock (skip open junctions/side-drifts completely!)
+        let dist = dr.r * 0.55, hit = false;
+        for (let step = 0; step < 26; step++) {
+          const sx = cx + px * side * dist, sz = cz + pz * side * dist;
+          if (this.sdf(sx, wy, sz) >= 0.06) { hit = true; break; }
+          dist += 0.12;
         }
+        if (!hit) continue;
         const ox = cx + px * side * dist, oz = cz + pz * side * dist;
         const col = ORE_PALS[(di + k) % ORE_PALS.length];
         for (let g2 = 0; g2 < 3; g2++) {
-          b.box('white', ox + (R() - 0.5) * 0.45, wy + (R() - 0.5) * 0.35, oz + (R() - 0.5) * 0.45,
-            0.16 + R() * 0.18, 0.12 + R() * 0.15, 0.14 + R() * 0.16, R() * 3, { col });
+          // Spread along the tunnel wall face (tangent + vertical), verifying every nugget is embedded in rock!
+          const along = (R() - 0.5) * 0.55, dy = (R() - 0.5) * 0.36;
+          let nx = ox + tx * along, ny = wy + dy, nz = oz + tz * along;
+          let sd = this.sdf(nx, ny, nz);
+          if (sd < 0.02) {
+            // Nudge slightly deeper into the rock wall until flush
+            nx += px * side * 0.14; nz += pz * side * 0.14;
+            sd = this.sdf(nx, ny, nz);
+          }
+          if (sd < 0.0 || sd > 0.38) continue;
+          b.box('rock', nx, ny, nz, 0.20 + R() * 0.16, 0.14 + R() * 0.14, 0.18 + R() * 0.16, R() * 3, { col });
         }
       }
     }
@@ -1022,6 +1336,46 @@ export class MineDungeon {
         }
       }
       if (this.lights.length < 6) this.lights.push({ x: po.x, y: po.y + 1.6, z: po.z, color: 0x3ec4d8, range: 14, int: 0.55 });
+    }
+
+    // 5. Atmospheric soul-violet wayfinding markers along the route from Foreman's Hoist Hall -> Ossuary Sanctum
+    // Tucked flush beside tunnel walls so the route deeper toward the Ossuary Sovereign is always legible without cluttering walkways
+    if (this.sanctumPath && this.sanctumPath.length >= 2) {
+      let accum = 0, lastLightD = -18;
+      for (let i = 1; i < this.sanctumPath.length - 1; i++) {
+        const prev = this.sanctumPath[i - 1], cur = this.sanctumPath[i], next = this.sanctumPath[i + 1];
+        const segD = Math.hypot(cur.x - prev.x, cur.z - prev.z);
+        accum += segD;
+        const isFirst = i === 1;
+        const isFinalApproach = i >= this.sanctumPath.length - 3;
+        if (!isFirst && !isFinalApproach && accum < 18) continue;
+        accum = 0;
+        const vx = next.x - prev.x, vz = next.z - prev.z, vl = Math.hypot(vx, vz) || 1;
+        const px = -vz / vl, pz = vx / vl;
+        // Tuck violet soul-crystal cluster + bone cairn neatly beside one or both tunnel walls
+        const sides = (isFirst || isFinalApproach) ? [-1, 1] : [i % 2 === 0 ? 1 : -1];
+        for (const side of sides) {
+          let wx = cur.x, wz = cur.z, placed = false;
+          for (let d = 1.4; d <= 3.6; d += 0.3) {
+            const tx = cur.x + px * side * d, tz = cur.z + pz * side * d;
+            if (this.sdf(tx, cur.y + 0.9, tz) > -0.35) {
+              wx = cur.x + px * side * Math.max(1.2, d - 0.35);
+              wz = cur.z + pz * side * Math.max(1.2, d - 0.35);
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) { wx = cur.x + px * side * 2.1; wz = cur.z + pz * side * 2.1; }
+          const wy = this.floorAt(wx, wz, cur.y + 0.8);
+          if (wy === null) continue;
+          addCrystalCluster(wx, wy, wz, SOUL_CRY, isFinalApproach ? 1.05 : 0.72, isFinalApproach ? 4 : 3);
+          if (isFinalApproach || (i % 2 === 0)) addBonePile(wx - px * side * 0.35, wy, wz - pz * side * 0.35, 0.65);
+        }
+        if (isFirst || isFinalApproach || i * 8 - lastLightD >= 26) {
+          lastLightD = i * 8;
+          this.lights.push({ x: cur.x, y: cur.y + 2.4, z: cur.z, color: 0x9955ff, range: isFinalApproach ? 16 : 12, int: isFinalApproach ? 0.72 : 0.45 });
+        }
+      }
     }
 
     // Ensure at least 8 mushroom spots even on sparse rolls
