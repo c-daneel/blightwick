@@ -1112,7 +1112,28 @@ const MODELS = {
   dagger: (b) => { rod(b, -0.05, 0.09, 0.015, 0.017, DWOOD); ball(b, 0, 0, -0.065, 0.02, IRON); bx(b, 0, 0, 0.1, 0.11, 0.02, 0.02, IRON); blade(b, 0.11, 0.39, 0.038, RUST, 0.012, 0.52); },
   knife: (b) => { rod(b, -0.05, 0.08, 0.015, 0.017, WOOD); bx(b, 0, 0, 0.085, 0.04, 0.02, 0.016, IRON); blade(b, 0.09, 0.33, 0.034, STEEL, 0.01, 0.55); },
   club: (b) => { cylZ(b, 0, 0, 0.32, 0.023, 0.8, WOOD, 6, 0.06); ball(b, 0, 0, 0.7, 0.065, DWOOD); },
-  hatchet: (b) => { cylZ(b, 0, 0, 0.25, 0.018, 0.62, WOOD); bx(b, 0.06, 0, 0.5, 0.15, 0.025, 0.08, IRON); bx(b, 0.13, 0, 0.5, 0.03, 0.02, 0.13, STEEL); },
+  hatchet: (b) => {
+    const HONE = [0.84, 0.86, 0.90, 1], DSTEEL = [0.36, 0.38, 0.42, 1], FORGE = [0.22, 0.23, 0.26, 1];
+    // smooth tapered woodman's hatchet haft with flared pommel swell & leather grip wrap
+    rod(b, -0.07, -0.02, 0.023, 0.019, WOOD, 8);
+    rod(b, -0.02, 0.54, 0.019, 0.017, WOOD, 8);
+    rod(b, -0.025, 0.12, 0.021, 0.020, LEATH, 8);
+    // forged dark-iron eye socket, compact beveled hammering poll (-X) & top steel wedge
+    bx(b, 0, 0, 0.485, 0.044, 0.036, 0.084, FORGE);
+    bx(b, -0.030, 0, 0.485, 0.026, 0.032, 0.064, FORGE);
+    bx(b, 0, 0, 0.544, 0.018, 0.010, 0.012, STEEL);
+    // graceful sweeping curved hatchet blade (+X) with slight beard & honed steel edge
+    plate(b, [
+      [0.018, 0.448], [0.065, 0.442], [0.105, 0.422], [0.138, 0.408],
+      [0.160, 0.445], [0.168, 0.490], [0.160, 0.535], [0.142, 0.562],
+      [0.100, 0.545], [0.058, 0.528], [0.018, 0.522],
+    ], 0.014, DSTEEL);
+    plate(b, [
+      [0.122, 0.415], [0.138, 0.408], [0.160, 0.445], [0.168, 0.490],
+      [0.160, 0.535], [0.142, 0.562], [0.128, 0.554], [0.142, 0.525],
+      [0.148, 0.490], [0.141, 0.450],
+    ], 0.0155, HONE);
+  },
   smithhammer: (b) => {
     const HICK = [0.54, 0.38, 0.23, 1], GRIP = [0.22, 0.15, 0.11, 1], FORGE = [0.22, 0.22, 0.25, 1], FACE = [0.76, 0.78, 0.82, 1];
     // stout hickory forging handle with soot-dark leather wrap & iron collar
@@ -1130,7 +1151,29 @@ const MODELS = {
     // iron eye-wedge protruding cleanly from top of handle
     bx(b, 0, 0, 0.438, 0.022, 0.012, 0.016, FACE);
   },
-  woodaxe: (b) => { cylZ(b, 0, 0, 0.38, 0.022, 0.92, WOOD); bx(b, 0.07, 0, 0.79, 0.18, 0.035, 0.1, IRON); bx(b, 0.16, 0, 0.79, 0.04, 0.025, 0.19, STEEL); },
+  woodaxe: (b) => {
+    const HONE = [0.84, 0.86, 0.90, 1], DSTEEL = [0.36, 0.38, 0.42, 1], FORGE = [0.22, 0.23, 0.26, 1];
+    // smooth tapered felling haft with widened knob swell, leather grip & iron neck collar
+    rod(b, -0.09, -0.02, 0.028, 0.023, WOOD, 8);
+    rod(b, -0.02, 0.85, 0.023, 0.021, WOOD, 8);
+    rod(b, -0.04, 0.16, 0.025, 0.024, LEATH, 8);
+    rod(b, 0.68, 0.72, 0.025, 0.026, FORGE, 8);
+    // heavy forged eye socket, stout beveled felling poll (-X) & top iron wedge
+    bx(b, 0, 0, 0.775, 0.054, 0.042, 0.108, FORGE);
+    bx(b, -0.038, 0, 0.775, 0.036, 0.036, 0.078, FORGE);
+    bx(b, 0, 0, 0.855, 0.022, 0.012, 0.014, STEEL);
+    // broad sweeping curved felling axe blade (+X) with convex honed steel bit
+    plate(b, [
+      [0.022, 0.726], [0.080, 0.716], [0.135, 0.684], [0.185, 0.654],
+      [0.214, 0.706], [0.226, 0.772], [0.214, 0.838], [0.186, 0.884],
+      [0.132, 0.854], [0.078, 0.830], [0.022, 0.822],
+    ], 0.017, DSTEEL);
+    plate(b, [
+      [0.166, 0.664], [0.185, 0.654], [0.214, 0.706], [0.226, 0.772],
+      [0.214, 0.838], [0.186, 0.884], [0.168, 0.874], [0.192, 0.830],
+      [0.202, 0.772], [0.192, 0.712],
+    ], 0.0185, HONE);
+  },
   pitchfork: (b) => { rod(b, -0.52, 1.24, 0.02, 0.019, WOOD); for (const z of [0.0, 0.44]) rod(b, z - 0.06, z + 0.06, 0.023, 0.023, ROPE_C); bx(b, 0, 0, 1.25, 0.03, 0.24, 0.03, IRON); for (const y of [-0.1, 0, 0.1]) bx(b, 0, y, 1.42, 0.015, 0.015, 0.34, IRON); },
   spear: (b) => { rod(b, -0.48, 1.32, 0.021, 0.019, WOOD); rod(b, -0.06, 0.06, 0.024, 0.024, LEATH); bx(b, 0, 0, 1.34, 0.03, 0.03, 0.08, IRON); blade(b, 1.37, 1.66, 0.06, STEEL, 0.02); },
   sword: (b) => {
@@ -1906,14 +1949,20 @@ const MODELS = {
     // faceted scent-stopper pommel
     rod(b, -0.165, -0.10, 0.015, 0.034, DSTEEL, 8);
     rod(b, -0.19, -0.165, 0.012, 0.022, BLUED, 8);
-    // elegant S-curved steel quillons + side guard ring
+    // graceful forward-sweeping steel quillons + side guard ring (exact trig join, zero gaps)
     bx(b, 0, 0, 0.242, 0.16, 0.026, 0.026, DSTEEL);
+    const qLen = 0.096, qAng = 0.28, qBase = 0.072;
     for (const s of [-1, 1]) {
-      const m1 = new THREE.Matrix4().makeRotationY(s * 0.35); m1.setPosition(s * 0.125, 0, 0.242 + s * 0.022);
-      jMetal(b, new THREE.BoxGeometry(0.11, 0.022, 0.02), m1, BLUED);
-      ball(b, s * 0.175, 0, 0.242 + s * 0.042, 0.016, BLUED);
+      // makeRotationY(-s * qAng) tilts the outer (s*X) end forward toward +Z (the blade)
+      const cx = s * (qBase + qLen * 0.5 * Math.cos(qAng));
+      const cz = 0.242 + qLen * 0.5 * Math.sin(qAng);
+      const m1 = new THREE.Matrix4().makeRotationY(-s * qAng); m1.setPosition(cx, 0, cz);
+      jMetal(b, new THREE.BoxGeometry(qLen, 0.022, 0.02), m1, BLUED);
+      const tx = s * (qBase + qLen * Math.cos(qAng));
+      const tz = 0.242 + qLen * Math.sin(qAng);
+      ball(b, tx, 0, tz, 0.016, BLUED);
     }
-    jMetal(b, new THREE.TorusGeometry(0.036, 0.006, 6, 12), new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(0, 0.03, 0.265), DSTEEL);
+    jMetal(b, new THREE.TorusGeometry(0.034, 0.006, 6, 12), new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(0, 0.024, 0.262), DSTEEL);
     // darkened unsharpened ricasso + long blued-steel diamond blade + fuller
     bx(b, 0, 0, 0.315, 0.048, 0.019, 0.13, DSTEEL);
     blade(b, 0.25, 1.28, 0.056, BLUED, 0.019, 0.56);
@@ -2092,10 +2141,16 @@ const MODELS = {
     // long curving tapered pick-spike protruding +X with honed steel tip
     plate(b, [[0.026, 0.735], [0.14, 0.725], [0.25, 0.69], [0.34, 0.625], [0.26, 0.725], [0.15, 0.785], [0.026, 0.805]], 0.028, IRON);
     plate(b, [[0.18, 0.71], [0.25, 0.69], [0.34, 0.625], [0.26, 0.725], [0.18, 0.755]], 0.024, STEEL);
-    // angled rear chisel-adze protruding -X (broad mattock blade with bright cutting lip)
-    bx(b, -0.072, 0, 0.765, 0.095, 0.044, 0.04, IRON);
-    jMetal(b, new THREE.BoxGeometry(0.115, 0.068, 0.017), new THREE.Matrix4().makeRotationY(0.28).setPosition(-0.155, 0, 0.742), IRON);
-    jMetal(b, new THREE.BoxGeometry(0.032, 0.070, 0.012), new THREE.Matrix4().makeRotationY(0.28).setPosition(-0.206, 0, 0.726), STEEL);
+    // curving rear chisel-adze protruding -X (exact negative Y rotation curves smoothly downward like the front pick)
+    const shA = -0.10, shL = 0.088, shX0 = -0.022, shZ0 = 0.772;
+    const shCx = shX0 - shL * 0.5 * Math.cos(shA), shCz = shZ0 + shL * 0.5 * Math.sin(shA);
+    jMetal(b, new THREE.BoxGeometry(shL, 0.044, 0.036), new THREE.Matrix4().makeRotationY(shA).setPosition(shCx, 0, shCz), IRON);
+    const adA = -0.28, adL = 0.105, adX0 = shX0 - (shL - 0.012) * Math.cos(shA), adZ0 = shZ0 + (shL - 0.012) * Math.sin(shA);
+    const adCx = adX0 - adL * 0.5 * Math.cos(adA), adCz = adZ0 + adL * 0.5 * Math.sin(adA);
+    jMetal(b, new THREE.BoxGeometry(adL, 0.066, 0.018), new THREE.Matrix4().makeRotationY(adA).setPosition(adCx, 0, adCz), IRON);
+    const lipL = 0.030, lipX0 = adX0 - (adL - 0.006) * Math.cos(adA), lipZ0 = adZ0 + (adL - 0.006) * Math.sin(adA);
+    const lipCx = lipX0 - lipL * 0.5 * Math.cos(adA), lipCz = lipZ0 + lipL * 0.5 * Math.sin(adA);
+    jMetal(b, new THREE.BoxGeometry(lipL, 0.068, 0.012), new THREE.Matrix4().makeRotationY(adA).setPosition(lipCx, 0, lipCz), STEEL);
   },
   shovel: (b) => {
     // long ash pole along +Z (hold: 0, grip: 0.42) with cross T-handle at -Z
@@ -2105,19 +2160,23 @@ const MODELS = {
     bx(b, 0, 0, -0.545, 0.042, 0.042, 0.042, IRON);
     b.geo('darkwood', new THREE.CylinderGeometry(0.018, 0.018, 0.18, 8).rotateZ(Math.PI / 2), new THREE.Matrix4().setPosition(0, 0, -0.555), tintFor('darkwood', ASH));
     for (const s of [-1, 1]) jMetal(b, new THREE.CylinderGeometry(0.019, 0.019, 0.018, 8).rotateZ(Math.PI / 2), new THREE.Matrix4().setPosition(s * 0.088, 0, -0.555), IRON);
-    // iron socket ferrule, rivets, stepped shoulders & broad curved/beveled spade blade at +Z
+    // iron socket ferrule, rivets, rolled boot-step shoulder & clean rounded-pointed iron spade blade
     rod(b, 0.96, 1.15, 0.026, 0.024, IRON);
     for (const z of [1.01, 1.09]) for (const s of [-1, 1]) ball(b, 0, s * 0.027, z, 0.006, STEEL);
-    bx(b, 0, 0.008, 1.21, 0.034, 0.018, 0.16, IRON);
-    for (const s of [-1, 1]) bx(b, s * 0.072, 0.018, 1.135, 0.082, 0.026, 0.018, IRON);
-    plate(b, [[-0.068, 1.13], [0.068, 1.13], [0.064, 1.38], [0, 1.52], [-0.064, 1.38]], 0.011, IRON);
-    for (const s of [-1, 1]) {
-      const wm = new THREE.Matrix4().makeRotationZ(s * 0.34).setPosition(s * 0.092, 0.014, 1.255);
-      jMetal(b, new THREE.BoxGeometry(0.062, 0.011, 0.25), wm, IRON);
-      const tm = new THREE.Matrix4().makeRotationZ(s * 0.34).multiply(new THREE.Matrix4().makeRotationY(s * 0.42)).setPosition(s * 0.068, 0.011, 1.425);
-      jMetal(b, new THREE.BoxGeometry(0.056, 0.01, 0.12), tm, STEEL);
-    }
-    plate(b, [[-0.064, 1.36], [0.064, 1.36], [0, 1.54]], 0.012, STEEL);
+    bx(b, 0, 0.008, 1.21, 0.032, 0.014, 0.15, IRON);
+    bx(b, 0, 0.010, 1.138, 0.216, 0.022, 0.018, IRON);
+    plate(b, [
+      [-0.108, 1.135], [0.108, 1.135],
+      [0.106, 1.28], [0.094, 1.36], [0.062, 1.425], [0.024, 1.468],
+      [0, 1.480],
+      [-0.024, 1.468], [-0.062, 1.425], [-0.094, 1.36], [-0.106, 1.28],
+    ], 0.011, IRON);
+    plate(b, [
+      [-0.100, 1.34], [-0.094, 1.36], [-0.062, 1.425], [-0.024, 1.468],
+      [0, 1.482],
+      [0.024, 1.468], [0.062, 1.425], [0.094, 1.36], [0.100, 1.34],
+      [0.076, 1.375], [0.044, 1.422], [0, 1.448], [-0.044, 1.422], [-0.076, 1.375],
+    ], 0.012, STEEL);
   },
   foremanpick: (b) => {
     const BRASS = [0.80, 0.60, 0.24, 1], DBRASS = [0.56, 0.40, 0.16, 1], OBSID = [0.29, 0.30, 0.34, 1], HSTEEL = [0.68, 0.70, 0.75, 1], EMBER = [1.0, 0.48, 0.14, 2];

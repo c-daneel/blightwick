@@ -651,8 +651,8 @@ export function makeTextures() {
   TEX.water = TEX.white; TEX.atlas = TEX.mat;
   MATS.A = psx(null, { atlas: true, contact: 1 });
   MATS.AO = psx(null, { atlas: true, polyOff: true });
-  MATS.AF = psx(null, { atlas: true, alphaTest: 0.45, side: THREE.DoubleSide, wave: 0.05, transl: 0.45, contact: 1 });
-  MATS.TS = psx(null, { atlas: true, wave: 0.05, transl: 0.25, contact: 1 });   // modelled trees: wood and leaf mass
+  MATS.AF = psx(null, { atlas: true, alphaTest: 0.45, side: THREE.DoubleSide, wave: 0.025, transl: 0.45, contact: 1 });
+  MATS.TS = psx(null, { atlas: true, wave: 0.025, transl: 0.25, contact: 1 });   // modelled trees: wood and leaf mass
   MATS.AC = psx(null, { atlas: true, alphaTest: 0.45, side: THREE.DoubleSide, contact: 1 });   // cloth: cut out, still
   MATS.white = MATS.A;
   MATS.flat2 = psx(null, { atlas: true, side: THREE.DoubleSide, contact: 1 });

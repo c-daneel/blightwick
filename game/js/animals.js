@@ -31,7 +31,7 @@ const SPEC = {
     variants: [{ w: 3, name: 'Bay', mane: [0.08, 0.07, 0.06] }, { w: 2, col: [0.55, 0.3, 0.15], mane: [0.42, 0.22, 0.11] }, { w: 1, col: [0.1, 0.09, 0.08], mane: [0.05, 0.05, 0.05] }, { w: 2, col: [0.72, 0.71, 0.68], mane: [0.86, 0.85, 0.82], dark: [0.3, 0.3, 0.3] }, { w: 1, col: [0.82, 0.65, 0.38], mane: [0.95, 0.92, 0.82] }] },
   bear: { name: 'Bear', h: 0.88, body: [0.76, 0.84, 1.7], leg: [0.7, 0.21], neck: [0.36, 1.1, 0.46], head: [0.36, 0.34, 0.44], tail: 0.08, col: [0.36, 0.24, 0.15], dark: [0.16, 0.11, 0.07], light: [0.5, 0.38, 0.26], ears: true, roundEars: true, jaw: true, paws: true, hump: true, hp: 210, walk: 1.2, run: 7.2, flee: 0, meat: 8, aggro: 10, dmg: 34, rear: true, demi: true, num: 2.2,
     variants: [{ w: 3, name: 'Brown Bear' }, { w: 2, col: [0.46, 0.35, 0.24], light: [0.66, 0.56, 0.42], name: 'Grizzly' }, { w: 2, scale: 1.3, col: [0.1, 0.09, 0.08], dark: [0.05, 0.05, 0.05], light: [0.5, 0.42, 0.32], name: 'Black Bear' }] },
-  lion: { name: 'Mountain Lion', h: 0.48, body: [0.32, 0.38, 1.12], leg: [0.46, 0.08], neck: [0.3, 0.95, 0.2], head: [0.2, 0.18, 0.24], tail: 0.78, col: [0.72, 0.55, 0.36], dark: [0.22, 0.16, 0.12], light: [0.93, 0.88, 0.8], ears: true, roundEars: true, jaw: true, paws: true, cat: true, hp: 95, walk: 1.2, run: 10.5, flee: 0, meat: 3, stalk: 38, dmg: 24, num: 1.2,
+  lion: { name: 'Mountain Lion', h: 0.61, body: [0.33, 0.34, 1.06], leg: [0.58, 0.08], neck: [0.19, 1.24, 0.19], head: [0.23, 0.2, 0.25], tail: 0.78, col: [0.72, 0.55, 0.36], dark: [0.22, 0.16, 0.12], light: [0.93, 0.88, 0.8], ears: true, roundEars: true, jaw: true, paws: true, cat: true, hp: 95, walk: 1.2, run: 10.5, flee: 0, meat: 3, stalk: 38, dmg: 24, num: 1.35,
     variants: [{ w: 3 }, { w: 1, col: [0.6, 0.5, 0.4] }] },
   elk: { name: 'Great Elk', h: 1.5, body: [0.62, 0.85, 1.95], leg: [1.24, 0.12], neck: [0.8, 0.6, 0.32], head: [0.24, 0.28, 0.62], tail: 0.12, col: [0.56, 0.42, 0.27], dark: [0.24, 0.16, 0.1], light: [0.86, 0.77, 0.58], ears: true, palmate: true, rump: true, neckDark: true, hp: 180, walk: 1.3, run: 8.5, flee: 0, meat: 9, terr: 15, charge: true, dmg: 30, demi: true, num: 3.2,
     variants: [{ w: 1 }] },
@@ -74,7 +74,7 @@ const NIGHT = { wolf: 0.85, badger: 0.8, fox: 0.5, lion: 0.35 };
 
 let AN = null;
 export async function loadAnimals() {
-  const [j, bin] = await Promise.all([fetch('chars/animals.json').then((r) => r.json()), fetchBin('chars/animals.bin')]);
+  const [j, bin] = await Promise.all([fetch('chars/animals.json?v=4').then((r) => r.json()), fetchBin('chars/animals.bin?v=4')]);
   const T = { float32: Float32Array, uint8: Uint8Array, uint16: Uint16Array, int16: Int16Array, uint32: Uint32Array, int32: Int32Array, int8: Int8Array };
   AN = { zones: j.zones, m: {} };
   for (const [k, e] of Object.entries(j.meshes)) {
@@ -107,7 +107,7 @@ function palette(kind, S, V) {
   if (kind === 'goat') { P.dark = mix(main, [0.25, 0.22, 0.2], 0.45); P.bone = [0.45, 0.4, 0.34]; P.inner = mix(main, [0.8, 0.6, 0.55], 0.4); }
   if (kind === 'wolf' || kind === 'fox' || kind === 'lion' || kind === 'badger') P.inner = mix(light, dark, 0.25);
   if (kind === 'bear') { P.bone = [0.3, 0.27, 0.24]; P.nose = [0.05, 0.05, 0.05]; P.light = V.light || mix(main, [0.62, 0.5, 0.38], 0.45); }
-  if (kind === 'lion') P.nose = [0.55, 0.35, 0.32];
+  if (kind === 'lion') P.nose = [0.38, 0.21, 0.20];
   if (kind === 'badger') { P.main = mix(main, [0.6, 0.58, 0.55], 0.1); }
   return P;
 }

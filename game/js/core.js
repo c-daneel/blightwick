@@ -97,7 +97,7 @@ export function msg(text, color) {
 
 // binary mesh blobs ship as base64 text (the artifact host serves no .bin files)
 export async function fetchBin(path) {
-  const r = await fetch(path.replace(/\.bin$/, '.b64.txt'));
+  const r = await fetch(path.replace(/\.bin(?=\?|$)/, '.b64.txt'));
   if (!r.ok) throw new Error('missing ' + path);
   const s = atob((await r.text()).trim()), n = s.length, u = new Uint8Array(n);
   for (let i = 0; i < n; i++) u[i] = s.charCodeAt(i);

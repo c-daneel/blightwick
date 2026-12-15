@@ -36,13 +36,13 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path: str) -> str:
         clean = path.split("?", 1)[0].split("#", 1)[0]
-        if clean in ("/catalog.html", "/catalog.js"):
+        if clean in ("/catalog.html", "/catalog.js", "/tree_styles.html"):
             return str(TOOLS_DIR / clean.lstrip("/"))
         return super().translate_path(path)
 
     def end_headers(self) -> None:
         p = self.path.split("?", 1)[0].lower()
-        if p.endswith((".b64.txt", ".bin", ".png", ".jpg", ".jpeg", "three.module.min.js")):
+        if p.endswith((".png", ".jpg", ".jpeg", "three.module.min.js")):
             self.send_header("Cache-Control", "public, max-age=86400")
         else:
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
