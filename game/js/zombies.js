@@ -110,7 +110,7 @@ export const TYPES = {
     arms: ['greatflail', 'greathammer'],
     trophy: { weapon: ['greatflail', 'greathammer', 'beardedaxe', 'knightblade'], jewel: ['ring_leech', 'ring_iron', 'ring_ward', 'neck_vamp', 'neck_oak'] },
     loot: [['herbs', 3], ['bandage', 3], ['poultice', 2], ['ale', 2], ['oillantern', 1.5], ['oil', 2]], drops: [1, 3], corpse: 'Remains of the Iron Jailer' },
-  cavetroll: { kind: 'ogre', name: 'Grotto Stone-Troll', hp: 440, poise: 95, dmg: 32, walk: 1.0, run: 4.15, armor: 0.20, bleed: 0.45, infect: 0, sc: [1.38, 1.46], rad: 0.72, reach: 3.1, ai: 'ogre', club: true, regen: 8, atk: ['bSweep', 'bSlam', 'zLunge'], elite: true,
+  cavetroll: { kind: 'ogre', name: 'Grotto Stone-Troll', hp: 660, poise: 95, dmg: 64, walk: 1.0, run: 4.15, armor: 0.20, bleed: 0.45, infect: 0, sc: [1.73, 1.83], rad: 0.90, reach: 3.85, ai: 'ogre', club: true, regen: 8, atk: ['bSweep', 'bSlam', 'zLunge'], elite: true,
     trophy: { weapon: ['trollclub', 'greathammer'], jewel: ['ring_vitality', 'ring_stamina', 'ring_pack', 'neck_oak', 'neck_fortune'] },
     loot: [['glowcap', 4], ['rawmeat', 3], ['oillantern', 2], ['oil', 2], ['herbs', 3], ['ale', 2]], drops: [1, 3], corpse: 'Slain stone-troll' },
   barrowlord: { kind: 'skeleton', name: 'The Barrow Sovereign', hp: 380, poise: 78, dmg: 29, walk: 1.05, run: 4.3, armor: 0.30, bleed: 0.4, infect: 0, bones: true, fire: 15, sc: [1.26, 1.34], rad: 0.48, reach: 2.75, ai: 'sovereign', elite: true,
@@ -388,6 +388,7 @@ export class Zombie {
       this.rig = new Rig(kind ? sc : sc * (T.sc[0] < 0.8 ? 1.1 : 1), kind ? { kind } : { sex: 'm', build: 'stout', hair: 'wild', beard: 'full' });
       this.limp = 0; this.flank = (r() < 0.5 ? -1 : 1) * (0.7 + r() * 0.9); this.dart = r() * 6;
       if (T.elite) { this.limp = 0; this.rad = T.rad; }
+      if (type === 'cavetroll') this.lockY = 2.0;
       if (T.regen) this.regenT = 0;
     } else {
       const D = zombieDress(type, r, spawn?.cls || null); this.cls = D.cls; this.dress = D;

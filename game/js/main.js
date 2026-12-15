@@ -102,7 +102,7 @@ G.menuOpen = () => INV.open || mapOpen || G.paused;
 // The pad is read on its own fast timer as well as each frame, and presses are kept until the next frame takes
 // them, so a quick tap is never lost between two frames.
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const PAD = { held: [], since: [], down: [], up: [], gp: null, flick: false, crouching: false, warned: false };
+const PAD = { held: [], since: [], down: [], up: [], gp: null, flick: false, crouching: false, warned: false, rx: 0, ry: 0 };
 function readPad() {
   let pads; try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return null; }
   // the pad in use is the one touched last (some setups list a second, phantom pad)
@@ -122,12 +122,13 @@ function readPad() {
 }
 setInterval(readPad, 8);
 function pollPad(dt) {
-  const gp = readPad(); if (!gp) { PAD.down.length = 0; PAD.up.length = 0; return null; }
+  const gp = readPad(); if (!gp) { PAD.down.length = 0; PAD.up.length = 0; PAD.rx = 0; PAD.ry = 0; return null; }
   if (gp.mapping !== 'standard' && !PAD.warned && G.mode === 'play') { PAD.warned = true; msg('This browser does not map the controller in the standard layout: some buttons may be swapped.', '#d9963f'); }
   const down = new Set(PAD.down), up = PAD.up.slice(); PAD.down.length = 0; PAD.up.length = 0;
   const h = (i) => !!PAD.held[i], e = (i) => down.has(i);
   const dz = (v) => (Math.abs(v) < 0.18 ? 0 : (v - Math.sign(v) * 0.18) / 0.82);
   const out = { mx: dz(gp.axes[0] || 0), my: -dz(gp.axes[1] || 0), lx: dz(gp.axes[2] || 0), ly: dz(gp.axes[3] || 0), sprint: false, block: false, fire: false };
+  PAD.rx = out.lx; PAD.ry = out.ly;
   // menus, panels, the inventory and the map: a focus ring the pad moves about (see padUI)
   if (padUI(dt, e, h, out)) return out;
   if (G.mode !== 'play') return out;
@@ -269,6 +270,10 @@ function padUI(dt, e, h, out) {
   if (e(BTN.B)) uiBack();
   if (e(BTN.START)) { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) pause(false, false); else if (G.mode === 'play') pause(true); }
   if (e(BTN.VIEW) && G.mode === 'play') { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) { pause(false, false); journal(lastTab); } }
+  if (layer.id === 'creator') {
+    if (e(BTN.LB)) { setCreatorTab('body'); sfx.ui(); }
+    if (e(BTN.RB)) { setCreatorTab('face'); sfx.ui(); }
+  }
   if ((INV.open || mapOpen) && !shown($('ctx'))) { if (e(BTN.LB)) journalStep(-1); if (e(BTN.RB)) journalStep(1); }
   return true;
 }
@@ -298,6 +303,7 @@ function hintTexts() {
   const mp = document.querySelector('#map > p'); if (mp) mp.textContent = pad ? 'Left stick: move cursor \u00b7 A: place/remove marker \u00b7 X: remove \u00b7 Y: clear all \u00b7 B: close' : tch ? 'Tap map to place or remove a marker \u00b7 Tap \u2715 to close' : 'Click map to place or remove a marker \u00b7 Right-click to clear \u00b7 M or Esc to close';
   for (const k of document.querySelectorAll('#jtabs .jk')) { k.textContent = pad ? k.dataset.pad : k.dataset.kb; k.classList.toggle('hide', tch && !pad); }
   const ih = $('invHint'); if (ih) ih.textContent = pad ? 'D-pad or stick to pick an item. A: its actions. X: take it or put it back. Y: use or equip. LB/RB: journal tabs. B closes.' : tch ? 'Tap an item for actions (Use, Equip, Take, Move, Drop). Drag to rearrange. Tap \u2715 above to close.' : ih.dataset.kb || ih.textContent;
+  const ch = document.querySelector('#creator .chint'); if (ch) ch.textContent = pad ? 'Right stick: turn character \u00b7 LB/RB: Body / Face \u00b7 D-pad / left stick: choose \u00b7 A: select \u00b7 B: back' : tch ? 'Drag or use turn buttons to rotate. The same seed always makes the same world.' : 'Drag to turn. The same seed always makes the same world.';
   if (pad || tch) $('clickHint').classList.add('hide');
 }
 onInputDevice(hintTexts);
@@ -552,8 +558,19 @@ $('bWorld').onclick = () => {
 };
 
 // ---------------- character creator ----------------
-const HAIR_NAMES = { short: 'Short', crop: 'Cropped', long: 'Long', braid: 'Braided', bun: 'Bound up', wild: 'Unkempt', tonsure: 'Tonsure', ponytail: 'Tied back', bob: 'Bobbed', flowing: 'Flowing', curly: 'Curled', bald: 'Shaven' };
-const BEARD_NAMES = { none: 'Clean-shaven', stubble: 'Stubble', moustache: 'Moustache', goatee: 'Goatee', short: 'Short beard', forked: 'Forked beard', full: 'Full beard' };
+const HAIR_NAMES = {
+  short: 'Short', crop: 'Cropped', pixie: 'Pixie', undercut: 'Undercut', slickback: 'Swept back',
+  pageboy: "Knight's page", shaggy: 'Shaggy', bob: 'Bobbed', curly: 'Curled', wild: 'Unkempt',
+  long: 'Long', flowing: 'Flowing', halfup: 'Half-up', ponytail: 'Tied back', highponytail: 'High ponytail',
+  topknot: 'Topknot', bun: 'Bound up', twinbuns: 'Twin buns', braid: 'Braided', twinbraids: 'Twin braids',
+  sidebraid: 'Side braid', crownedbraid: 'Crown braid', vikingbraid: 'Warrior braid', dreadlocks: 'Locs',
+  tonsure: 'Tonsure', bald: 'Shaven',
+};
+const BEARD_NAMES = {
+  none: 'Clean-shaven', stubble: 'Stubble', moustache: 'Moustache', vandyke: 'Van Dyke', goatee: 'Goatee',
+  muttonchops: 'Mutton chops', short: 'Short beard', full: 'Full beard', forked: 'Forked beard',
+  braided: 'Braided beard', long: 'Long beard',
+};
 const FACE_SPEC = [
   ['jawW', 'Jaw width'], ['chinL', 'Chin length'], ['chinZ', 'Chin depth'],
   ['noseL', 'Nose length'], ['noseW', 'Nose width'], ['browH', 'Brow height'],
@@ -617,8 +634,8 @@ function fillCreator() {
   const L = cr.look;
   for (const g of document.querySelectorAll('#creator .seg')) for (const b of g.children) b.classList.toggle('on', String(L[g.dataset.k] ?? (g.dataset.k === 'age' ? 'young' : '')) === b.dataset.v);
   for (const g of document.querySelectorAll('#creator .sw')) { const pal = g.dataset.k === 'skin' ? SKINS : HAIRC; if (g.children.length !== pal.length) { g.innerHTML = ''; pal.forEach((c, i) => { const b = document.createElement('button'); b.style.background = hex(c); b.dataset.v = i; b.setAttribute('aria-label', (g.dataset.k === 'skin' ? 'Skin tone ' : 'Hair colour ') + (i + 1)); g.append(b); }); } for (const b of g.children) b.classList.toggle('on', +b.dataset.v === L[g.dataset.k]); }
-  document.querySelector('#creator .cyc[data-k=hair] span').textContent = HAIR_NAMES[L.hair];
-  document.querySelector('#creator .cyc[data-k=beard] span').textContent = BEARD_NAMES[L.beard];
+  document.querySelector('#creator .cyc[data-k=hair] span').textContent = HAIR_NAMES[L.hair] || L.hair;
+  document.querySelector('#creator .cyc[data-k=beard] span').textContent = BEARD_NAMES[L.beard] || L.beard;
   $('cBeardRow').classList.toggle('hide', L.sex === 'f');
   $('cHeight').value = L.height; if (document.activeElement !== $('cName')) $('cName').value = L.name || '';
   for (const inp of $('cFaceList').querySelectorAll('input[data-fk]')) {
@@ -640,7 +657,8 @@ $('cName').addEventListener('input', () => { cr.look.name = $('cName').value.tri
 $('cRand').onclick = () => {
   const r = Math.random, f = r() < 0.5, pick = (a) => a[Math.floor(r() * a.length)];
   const face = {}; for (const [k] of FACE_SPEC) face[k] = +((r() - 0.5) * 0.9).toFixed(2);
-  Object.assign(cr.look, { sex: f ? 'f' : 'm', build: pick(['slim', 'average', 'average', 'stout']), height: +(0.93 + r() * 0.14).toFixed(2), skin: Math.floor(r() * SKINS.length), hairCol: Math.floor(r() * HAIRC.length), hair: f ? pick(['long', 'braid', 'bun', 'short', 'crop', 'wild', 'ponytail', 'bob', 'flowing', 'curly']) : pick(HAIRS), beard: f ? 'none' : pick(BEARDS), age: r() < 0.2 ? 'old' : 'young', face });
+  const fHairs = ['long', 'flowing', 'halfup', 'braid', 'twinbraids', 'sidebraid', 'crownedbraid', 'bun', 'twinbuns', 'ponytail', 'highponytail', 'bob', 'curly', 'shaggy', 'pixie', 'wild', 'dreadlocks', 'pageboy', 'short', 'crop', 'undercut', 'slickback'];
+  Object.assign(cr.look, { sex: f ? 'f' : 'm', build: pick(['slim', 'average', 'average', 'stout']), height: +(0.93 + r() * 0.14).toFixed(2), skin: Math.floor(r() * SKINS.length), hairCol: Math.floor(r() * HAIRC.length), hair: f ? pick(fHairs) : pick(HAIRS), beard: f ? 'none' : pick(BEARDS), age: r() < 0.2 ? 'old' : 'young', face });
   lookChanged(); sfx.ui();
 };
 $('cBack').onclick = closeCreator;
@@ -679,6 +697,10 @@ function frame(now) {
   } else if (G.mode === 'create' && cr) {
     G.t += dt; G.dayTime = 10.5; updateWorld(dt); updateLife(dt);
     if (cr.spin) cr.yaw += cr.spin * dt * 2.2;
+    else if (Math.abs(PAD.rx) > 0.01) {
+      cr.yaw += PAD.rx * dt * 2.6;
+      if (cr.autoRotate) { cr.autoRotate = false; syncAutoRot(); }
+    }
     else if (!cr.drag && cr.autoRotate) cr.yaw += dt * 0.22;
     cr.zoom = damp(cr.zoom || 0, cr.tab === 'face' ? 1 : 0, 8, dt);
     const s = cr.spot; previewTick(dt, s.x, s.y, s.z, cr.yaw);

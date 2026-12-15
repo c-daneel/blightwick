@@ -1,6 +1,7 @@
 import { THREE, G, clamp, lerp, smooth, damp, fetchBin } from './core.js';
 import { Builder, psx, TEX, scene, camera, U, charMaterial, NECK } from './gfx.js';
 import { hairPart, conformHairToBody, hairSetup } from './hair.js';
+import { beardPart, recomputePartNormals } from './beard.js';
 
 const D = Math.PI / 180;
 export const BONES = [
@@ -15,8 +16,14 @@ export const BI = {}; BONES.forEach((b, i) => (BI[b[0]] = i));
 
 // ---------------- bodies: proportions, hair and beards from a look ----------------
 // look: { sex: 'm'|'f', build: 'slim'|'average'|'stout', hair: style, beard: style }
-export const HAIRS = ['short', 'crop', 'long', 'braid', 'bun', 'wild', 'tonsure', 'ponytail', 'bob', 'flowing', 'curly', 'bald'];
-export const BEARDS = ['none', 'stubble', 'moustache', 'goatee', 'short', 'forked', 'full'];
+export const HAIRS = [
+  'short', 'crop', 'pixie', 'undercut', 'slickback', 'pageboy', 'shaggy', 'bob', 'curly', 'wild',
+  'long', 'flowing', 'halfup', 'ponytail', 'highponytail', 'topknot', 'bun', 'twinbuns',
+  'braid', 'twinbraids', 'sidebraid', 'crownedbraid', 'vikingbraid', 'dreadlocks', 'tonsure', 'bald',
+];
+export const BEARDS = [
+  'none', 'stubble', 'moustache', 'vandyke', 'goatee', 'muttonchops', 'short', 'full', 'forked', 'braided', 'long',
+];
 export function rigSpec(look = {}) {
   const f = look.sex === 'f', bk = look.build === 'slim' ? 0.92 : look.build === 'stout' ? 1.13 : 1;
   const sh = f ? 0.19 : 0.21, thx = f ? 0.105 : 0.1;
@@ -346,7 +353,7 @@ function warpBeard(part, F) {
     const [ox, oy, oz] = faceDelta(o[i], o[i + 1], o[i + 2], M, lowF);
     o[i] += ox; o[i + 1] += oy; o[i + 2] += oz;
   }
-  return { ...part, pos: o };
+  return recomputePartNormals({ ...part, pos: o });
 }
 export function bodyFor(look) {
   if (look.kind && FOES.m[look.kind]) {
@@ -717,7 +724,12 @@ export class Rig {
     hairSetup(this, hair !== 'bald' ? hair : null);
     if (HAT_PART[head]) { const h = fitClothHat(hatPart(HAT_PART[head]), this.body, fm ? CH.mHead : null, fh, fm, outfit?.eq); if (h) parts.push(h); }
     const bd = f ? 'none' : L.beard || 'none';
-    if (bd !== 'none' && bd !== 'stubble' && head !== 'wimple') { const b = fitHead(warpBeard(partFor('beard_' + bd), L.face)); if (b) parts.push(b); }
+    const HIDE_BEARD = { wimple: 1, greathelm: 1, bascinet: 1, marshalhelm: 1, deephelm: 1 };
+    if (bd !== 'none' && bd !== 'stubble' && !HIDE_BEARD[head]) {
+      const rawB = beardPart(bd, CH.m.body) || partFor('beard_' + bd);
+      const b = fitHead(warpBeard(rawB, L.face));
+      if (b) parts.push(b);
+    }
     if (outfit && outfitFn) {
       // clothes are cut on the male frame: show them her body in those heights, then carry them back onto her
       const real = this.body; if (fm) this.body = { ...real, pos: mapY(real.pos, fm.toM) };
@@ -824,7 +836,10 @@ export class Rig {
       skin, hair, body, arms: cols.arms || body, fore: cols.fore || skin, legs: cols.legs || body, legs2: cols.legs2 || cols.legs || body, feet,
       leather: cols.leather || [0.3, 0.2, 0.12], metal: cols.metal || [0.62, 0.63, 0.67], brass: cols.brass || [0.7, 0.56, 0.28],
       lips: cols.mouth || [skin[0] * 0.9 + 0.04, skin[1] * 0.74, skin[2] * 0.72],
-      stubble: f ? skin : (L.beard && L.beard !== 'none' ? (cols.beard && L.beard === 'stubble' ? cols.beard : mixc(skin, hair, 0.55)) : mixc(skin, hair, 0.12)),
+      stubble: f ? skin : (L.beard === 'stubble'
+        ? (cols.beard || mixc(skin, hair, 0.42))
+        : (L.beard && L.beard !== 'none' && L.beard !== 'moustache' && L.beard !== 'goatee' && L.beard !== 'vandyke' && L.beard !== 'muttonchops'
+          ? mixc(skin, hair, 0.24) : mixc(skin, hair, 0.06))),
       brow: cols.brow || mul(hair, 0.85), iris: cols.eye || [0.16, 0.11, 0.07], eyewhite: cols.eyewhite || [0.86, 0.83, 0.78],
       hood: cols.hood || body, cuff: cols.cuff || mixc(feet, [0.8, 0.64, 0.44], 0.62), trim: cols.trim || mul(body, 0.8), rope: cols.rope || [0.62, 0.55, 0.4],
     };

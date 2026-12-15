@@ -1,6 +1,6 @@
 import { THREE, G, CITY_H, WATER, clamp, lerp, smooth, wrapA, dampA, damp, emitNoise, msg } from './core.js';
 import { camera, addLight, MATS, TEX, psx } from './gfx.js';
-import { W, groundH, terrainH, moveCircle, rayCast, isIndoor, supportAt, ceilingAt, riverFlow, inCaveAt, caveRay } from './world.js';
+import { W, groundH, terrainH, surfaceH, floorAt, moveCircle, rayCast, isIndoor, supportAt, ceilingAt, riverFlow, inCaveAt, caveRay, caveFloorAt, caveSdfAt } from './world.js';
 import { Rig, HAT_PART, stepRate, locomotion, CLIPS, kf, layer, deg, strafe, rollPose, backstepPose, hitPose, deathPose, guardBreakPose, landPose, READY, REST_ROLL, clipRoll, plantFeet } from './rig.js';
 import { launch, aimPoint, solveDir, bowMesh } from './ranged.js';
 import { outfitParts, cloakStandoff, garmentPad } from './outfit.js';
@@ -694,6 +694,7 @@ export function updatePlayer(dt) {
   }
   syncLight();
   if (P.torchLit && flame.parent) {
+    if (rig && !rig.root.visible) rig.root.updateMatrixWorld(true);
     flame.getWorldPosition(v3); torchLight.pos.copy(v3);
     const d = isLight(P.eq.off) ? ITEMS[P.eq.off.t] : null;
     const baseS = d?.flameS ?? 1, steady = !!(d?.hang || d?.flicker === false);
@@ -949,8 +950,18 @@ export function updateCamera(dt) {
   CAM.yaw -= I.lookX * 0.0024 * sens; CAM.pitch += I.lookY * 0.0021 * sens * (G.settings.inv ? -1 : 1);
   if (CAM.yawTarget !== undefined) { CAM.yaw = dampA(CAM.yaw, CAM.yawTarget, 10, dt); if (Math.abs(wrapA(CAM.yaw - CAM.yawTarget)) < 0.02 || Math.abs(I.lookX) > 2) CAM.yawTarget = undefined; }
   const head = P.dead ? 0.5 : P.crouchK > 0.5 ? 1.15 : 1.55;
-  const ak = P.aimK || 0, sx = Math.cos(CAM.yaw) * 0.8 * ak, sz = -Math.sin(CAM.yaw) * 0.8 * ak;
-  CAM.pivot.x = damp(CAM.pivot.x, P.pos.x + sx, 14, dt); CAM.pivot.z = damp(CAM.pivot.z, P.pos.z + sz, 14, dt); CAM.pivot.y = damp(CAM.pivot.y, P.y + head + 0.22 * ak, 10, dt);
+  const ak = P.aimK || 0;
+  let sx = Math.cos(CAM.yaw) * 0.8 * ak, sz = -Math.sin(CAM.yaw) * 0.8 * ak;
+  const pivotY = P.y + head + 0.22 * ak;
+  // Keep over-the-shoulder aim pivot from entering solid walls or cave rock
+  if (ak > 0.01) {
+    const sf = Math.min(
+      rayCast(P.pos.x, pivotY, P.pos.z, P.pos.x + sx, pivotY, P.pos.z + sz, true),
+      P.inCave ? caveRay(P.pos.x, pivotY, P.pos.z, P.pos.x + sx, pivotY, P.pos.z + sz, 0.24) : 1
+    );
+    if (sf < 1) { const k = Math.max(0, sf * 0.85); sx *= k; sz *= k; }
+  }
+  CAM.pivot.x = damp(CAM.pivot.x, P.pos.x + sx, 14, dt); CAM.pivot.z = damp(CAM.pivot.z, P.pos.z + sz, 14, dt); CAM.pivot.y = damp(CAM.pivot.y, pivotY, 10, dt);
   if (camera.fov !== 60 - 12 * ak) { camera.fov = 60 - 12 * ak; camera.updateProjectionMatrix(); }
   if (P.lock && !P.dead && !P.aiming) {
     const T = P.lock; const dx = P.pos.x - T.pos.x, dz = P.pos.z - T.pos.z;
@@ -959,17 +970,95 @@ export function updateCamera(dt) {
     CAM.pitch = damp(CAM.pitch, clamp(0.22 + (P.y + 1.5 - (T.y + th)) / Math.max(d, 2) * 0.6, -0.1, 0.7), 5, dt);
   }
   CAM.pitch = clamp(CAM.pitch, -0.45, 1.2);
-  const cp = Math.cos(CAM.pitch), sp = Math.sin(CAM.pitch);
   const want = G.camDist ?? lerp(4.4 + (P.lock && P.lock.type === 'boss' ? 1.2 : 0), 2.25, ak);
-  const ex = CAM.pivot.x + Math.sin(CAM.yaw) * cp * want, ey = CAM.pivot.y + sp * want, ez = CAM.pivot.z + Math.cos(CAM.yaw) * cp * want;
-  const t = Math.min(rayCast(CAM.pivot.x, CAM.pivot.y, CAM.pivot.z, ex, ey, ez), P.inCave ? caveRay(CAM.pivot.x, CAM.pivot.y, CAM.pivot.z, ex, ey, ez) : 1);
-  const allowed = Math.max(0.5, t * want - 0.25);
-  CAM.cd = allowed < CAM.cd ? allowed : damp(CAM.cd, allowed, 3, dt);
+  const camInCave = P.inCave || inCaveAt(CAM.pivot.x, CAM.pivot.z, CAM.pivot.y - 0.9);
+  const probeCam = (pitch, dist) => {
+    const c = Math.cos(pitch), s = Math.sin(pitch);
+    const ex = CAM.pivot.x + Math.sin(CAM.yaw) * c * dist;
+    const ey = CAM.pivot.y + s * dist;
+    const ez = CAM.pivot.z + Math.cos(CAM.yaw) * c * dist;
+    const tb = rayCast(CAM.pivot.x, CAM.pivot.y, CAM.pivot.z, ex, ey, ez, true);
+    let d = tb < 1 ? Math.max(0.18, tb * dist - 0.22) : dist;
+    if (camInCave) {
+      const tc = caveRay(CAM.pivot.x, CAM.pivot.y, CAM.pivot.z, ex, ey, ez, 0.30);
+      if (tc < 1) d = Math.min(d, Math.max(0.04, tc * dist));
+    }
+    return d;
+  };
+  // Inside caves, gently duck camera elevation under low tunnel roofs / stalactites instead of slamming into the player's head
+  let wantOff = 0;
+  if (camInCave && CAM.pitch > 0.04) {
+    const baseD = probeCam(CAM.pitch, want);
+    if (baseD < want * 0.72) {
+      let bestD = baseD, bestP = CAM.pitch;
+      for (const drop of [0.16, 0.32, 0.48]) {
+        const candP = Math.max(-0.08, CAM.pitch - drop);
+        const candD = probeCam(candP, want);
+        if (candD > bestD + 0.42) { bestD = candD; bestP = candP; if (candD >= want * 0.88) break; }
+      }
+      wantOff = bestP - CAM.pitch;
+    }
+  }
+  CAM.cavePitchOff = damp(CAM.cavePitchOff || 0, wantOff, 7, dt);
+  const effPitch = clamp(CAM.pitch + CAM.cavePitchOff, -0.45, 1.2);
+  const cp = Math.cos(effPitch), sp = Math.sin(effPitch);
+  const allowed = probeCam(effPitch, want);
+  CAM.cd = allowed < CAM.cd ? allowed : damp(CAM.cd, allowed, 6, dt);
   camera.position.set(CAM.pivot.x + Math.sin(CAM.yaw) * cp * CAM.cd, CAM.pivot.y + sp * CAM.cd, CAM.pivot.z + Math.cos(CAM.yaw) * cp * CAM.cd);
-  const gmin = groundH(camera.position.x, camera.position.z, P.inCave ? camera.position.y - 1 : P.y) + 0.35; if (camera.position.y < gmin) camera.position.y = gmin;
+  // Keep camera above floor — underground, NEVER fall back to overhead mountain terrainH!
+  let gmin;
+  if (camInCave) {
+    const cf = caveFloorAt(camera.position.x, camera.position.z, Math.min(camera.position.y - 0.2, P.y + 0.5))
+      ?? caveFloorAt(camera.position.x, camera.position.z, P.y + 0.2);
+    const fl = floorAt(camera.position.x, camera.position.z, P.y);
+    if (cf !== null) gmin = Math.max(cf, fl) + 0.30;
+    else if (!inCaveAt(camera.position.x, camera.position.z, camera.position.y - 0.6) && terrainH(camera.position.x, camera.position.z) < P.y + 1.8) {
+      gmin = Math.max(terrainH(camera.position.x, camera.position.z), fl) + 0.35;
+    } else {
+      gmin = Math.max(P.y - 0.15, fl) + 0.30;
+    }
+  } else {
+    gmin = groundH(camera.position.x, camera.position.z, P.y) + 0.35;
+  }
+  if (camera.position.y < gmin) {
+    if (!camInCave || caveSdfAt(camera.position.x, gmin, camera.position.z) < -0.18) {
+      camera.position.y = gmin;
+    } else {
+      // Wedged under a very low overhang: nudge gently toward pivot instead of lifting into rock ceiling
+      camera.position.lerp(CAM.pivot, 0.35);
+    }
+  }
   if (P.lock && !P.dead) { camTmp.set(P.lock.pos.x, P.lock.y + (P.lock.type === 'boss' ? 1.8 : 1.1), P.lock.pos.z); CAM.look.lerpVectors(CAM.pivot, camTmp, 0.35); }
   else CAM.look.copy(CAM.pivot);
-  if (CAM.shake > 0) { CAM.shake = Math.max(0, CAM.shake - dt * 1.2); const s = CAM.shake * 0.25; camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s; }
+  if (CAM.shake > 0) {
+    CAM.shake = Math.max(0, CAM.shake - dt * 1.2);
+    const s = CAM.shake * 0.25 * Math.min(1, CAM.cd / 1.5);
+    const nx = camera.position.x + (Math.random() - 0.5) * s, ny = camera.position.y + (Math.random() - 0.5) * s;
+    if (!camInCave || caveSdfAt(nx, ny, camera.position.z) < -0.18) { camera.position.x = nx; camera.position.y = ny; }
+  }
+  // Final underground safety guard: never allow camera lens inside cave rock after floor lift / damping / shake
+  if (camInCave && surfaceH(camera.position.x, camera.position.z) > camera.position.y + 0.05 && caveSdfAt(camera.position.x, camera.position.y, camera.position.z) > -0.16) {
+    const px0 = P.pos.x, py0 = P.y + head, pz0 = P.pos.z;
+    const vx = camera.position.x - px0, vy = camera.position.y - py0, vz = camera.position.z - pz0;
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 6; k++) {
+      const m = (lo + hi) * 0.5;
+      if (caveSdfAt(px0 + vx * m, py0 + vy * m, pz0 + vz * m) > -0.16) hi = m; else lo = m;
+    }
+    camera.position.set(px0 + vx * lo, py0 + vy * lo, pz0 + vz * lo);
+  }
+  // When forced close against a tight wall/corner, hide player mesh so backpack frame & hair never blind the lens
+  if (rig) {
+    const bodyD = Math.hypot(camera.position.x - P.pos.x, (camera.position.y - (P.y + head)) * 0.7, camera.position.z - P.pos.z);
+    const hideR = P.eq.back ? 1.32 : 1.05;
+    if (P.dead) rig.root.visible = true;
+    else if (rig.root.visible && bodyD < hideR) rig.root.visible = false;
+    else if (!rig.root.visible && bodyD > hideR + 0.14) rig.root.visible = true;
+  }
+  // Guard against degenerate lookAt when camera is pulled right onto CAM.pivot in a tight corner
+  if (camera.position.distanceToSquared(CAM.look) < 0.0225) {
+    CAM.look.set(camera.position.x - Math.sin(CAM.yaw) * cp, camera.position.y - sp, camera.position.z - Math.cos(CAM.yaw) * cp);
+  }
   camera.lookAt(CAM.look);
 }
 

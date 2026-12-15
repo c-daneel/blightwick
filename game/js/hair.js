@@ -11,17 +11,31 @@ const PI = Math.PI, TAU = PI * 2;
 
 // Style-specific spring tuning (stiffness, damping, max sway m, wind flutter, turn whip, vertical bounce)
 export const HAIR_PHYS = {
-  crop:     { k: 110, c: 15, amp: 0.012, wind: 0.14, turn: 0.12, bounce: 0.15 },
-  short:    { k: 96,  c: 13, amp: 0.024, wind: 0.28, turn: 0.22, bounce: 0.25 },
-  tonsure:  { k: 98,  c: 13, amp: 0.022, wind: 0.25, turn: 0.20, bounce: 0.22 },
-  bun:      { k: 78,  c: 10, amp: 0.055, wind: 0.55, turn: 0.42, bounce: 0.45 },
-  bob:      { k: 68,  c: 9.2, amp: 0.075, wind: 0.62, turn: 0.72, bounce: 0.68 },
-  curly:    { k: 60,  c: 7.4, amp: 0.095, wind: 0.75, turn: 0.78, bounce: 0.92 },
-  wild:     { k: 56,  c: 7.8, amp: 0.115, wind: 0.95, turn: 0.85, bounce: 0.82 },
-  braid:    { k: 46,  c: 6.4, amp: 0.145, wind: 0.42, turn: 1.15, bounce: 0.88 },
-  ponytail: { k: 44,  c: 5.8, amp: 0.165, wind: 0.88, turn: 1.25, bounce: 1.15 },
-  long:     { k: 42,  c: 6.8, amp: 0.145, wind: 1.05, turn: 0.95, bounce: 0.85 },
-  flowing:  { k: 38,  c: 6.2, amp: 0.175, wind: 1.25, turn: 1.08, bounce: 0.92 },
+  crop:         { k: 110, c: 15,  amp: 0.012, wind: 0.14, turn: 0.12, bounce: 0.15 },
+  pixie:        { k: 102, c: 14,  amp: 0.020, wind: 0.24, turn: 0.20, bounce: 0.22 },
+  short:        { k: 96,  c: 13,  amp: 0.024, wind: 0.28, turn: 0.22, bounce: 0.25 },
+  undercut:     { k: 90,  c: 12,  amp: 0.032, wind: 0.36, turn: 0.30, bounce: 0.32 },
+  tonsure:      { k: 98,  c: 13,  amp: 0.022, wind: 0.25, turn: 0.20, bounce: 0.22 },
+  slickback:    { k: 84,  c: 11,  amp: 0.044, wind: 0.42, turn: 0.38, bounce: 0.38 },
+  pageboy:      { k: 74,  c: 10,  amp: 0.062, wind: 0.52, turn: 0.62, bounce: 0.58 },
+  shaggy:       { k: 66,  c: 8.8, amp: 0.082, wind: 0.68, turn: 0.72, bounce: 0.70 },
+  topknot:      { k: 74,  c: 9.8, amp: 0.058, wind: 0.52, turn: 0.48, bounce: 0.52 },
+  bun:          { k: 78,  c: 10,  amp: 0.055, wind: 0.55, turn: 0.42, bounce: 0.45 },
+  twinbuns:     { k: 76,  c: 9.8, amp: 0.056, wind: 0.54, turn: 0.45, bounce: 0.48 },
+  crownedbraid: { k: 82,  c: 10.5, amp: 0.048, wind: 0.46, turn: 0.38, bounce: 0.42 },
+  bob:          { k: 68,  c: 9.2, amp: 0.075, wind: 0.62, turn: 0.72, bounce: 0.68 },
+  curly:        { k: 60,  c: 7.4, amp: 0.095, wind: 0.75, turn: 0.78, bounce: 0.92 },
+  wild:         { k: 56,  c: 7.8, amp: 0.115, wind: 0.95, turn: 0.85, bounce: 0.82 },
+  dreadlocks:   { k: 52,  c: 7.2, amp: 0.118, wind: 0.58, turn: 0.98, bounce: 0.86 },
+  vikingbraid:  { k: 50,  c: 6.8, amp: 0.130, wind: 0.44, turn: 1.06, bounce: 0.84 },
+  braid:        { k: 46,  c: 6.4, amp: 0.145, wind: 0.42, turn: 1.15, bounce: 0.88 },
+  twinbraids:   { k: 48,  c: 6.6, amp: 0.132, wind: 0.44, turn: 1.02, bounce: 0.86 },
+  sidebraid:    { k: 48,  c: 6.6, amp: 0.135, wind: 0.46, turn: 1.04, bounce: 0.86 },
+  ponytail:     { k: 44,  c: 5.8, amp: 0.165, wind: 0.88, turn: 1.25, bounce: 1.15 },
+  highponytail: { k: 42,  c: 5.5, amp: 0.175, wind: 0.95, turn: 1.32, bounce: 1.22 },
+  halfup:       { k: 43,  c: 6.4, amp: 0.150, wind: 1.05, turn: 1.02, bounce: 0.90 },
+  long:         { k: 42,  c: 6.8, amp: 0.145, wind: 1.05, turn: 0.95, bounce: 0.85 },
+  flowing:      { k: 38,  c: 6.2, amp: 0.175, wind: 1.25, turn: 1.08, bounce: 0.92 },
 };
 
 // Build an accurate spherical radius table of the canonical male cranium from CH.m.body.pos
@@ -100,8 +114,8 @@ function skullFrom(bodyPos, bodySi, bodySw) {
   return SKULL;
 }
 
-const h1 = (x) => { const s = Math.sin(x * 127.1 + 31.7) * 43758.5453; return s - Math.floor(s); };
-const sm01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export const h1 = (x) => { const s = Math.sin(x * 127.1 + 31.7) * 43758.5453; return s - Math.floor(s); };
+export const sm01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // Hairline elevation (radians from skull center) as a function of azimuth (0 = forehead, PI = nape)
 function hairlineEl(az, style = 'normal') {
@@ -130,7 +144,7 @@ function biasAt(p, sk) {
   return clamp(dz / r, -1, 1);
 }
 
-class HairBuilder {
+export class HairBuilder {
   constructor(sk) {
     this.sk = sk;
     this.p = []; this.u = []; this.ao = []; this.reg = []; this.det = [];
@@ -443,7 +457,7 @@ class HairBuilder {
   }
 }
 
-function computeNormals(pos, idx) {
+export function computeNormals(pos, idx) {
   const n = pos.length / 3, nrm = new Float32Array(n * 3);
   for (let t = 0; t < idx.length; t += 3) {
     const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
@@ -608,10 +622,10 @@ function buildStyle(style, sk, hat = null) {
         const sweep = az > part ? 0.24 : -0.18;
         scalpLock(hb, sk, az, 0.88 + h1(i + 41) * 0.18, az + sweep, 0.30 + h1(i + 53) * 0.09, { segs: 4, off: 0.0135, lift: 0.0085, w0: 0.017, cam: 0.0068, flex1: 0.22, solid: true });
       }
-      // Tapered nape locks
+      // Clean tapered nape locks (neat tailored back neckline)
       for (let i = 0; i < 9; i++) {
-        const az = PI - 0.92 + (i / 8) * 1.84;
-        drapeLock(hb, sk, az, 0.14, 1.64 - h1(i + 71) * 0.02, { segs: 4, off0: 0.010, w0: 0.019, flare: 0.006, cam: 0.0068, flex1: 0.2 });
+        const az = PI - 0.88 + (i / 8) * 1.76;
+        drapeLock(hb, sk, az, 0.16, 1.662 - h1(i + 71) * 0.012, { segs: 4, off0: 0.0095, w0: 0.018, flare: 0.004, cam: 0.0062, flex1: 0.16 });
       }
       break;
     }
@@ -923,7 +937,11 @@ function buildStyle(style, sk, hat = null) {
           chest: true, flex0: 0, flex1: 1.0, flexPow: 1.35, ph: 0.3 + i * 0.35, bias: -1,
         });
       }
-      // Soft face-framing temple wisps
+      // Soft face-framing temple wisps + smooth swept forehead hairline blend
+      for (let i = 0; i < 7; i++) {
+        const az = -0.58 + (i / 6) * 1.16;
+        scalpLock(hb, sk, az, hairlineEl(az) + 0.04, az * 1.12, 1.10, { segs: 4, off: 0.0105, lift: 0.0045, w0: 0.017, cam: 0.0055, flex1: 0.04, solid: true });
+      }
       for (const side of [-1, 1]) {
         drapeLock(hb, sk, side * 0.9, 0.42, 1.66, {
           segs: 5, off0: 0.01, w0: 0.011, wave: 0.005, wFreq: 2.2, wPh: side,
@@ -1024,6 +1042,722 @@ function buildStyle(style, sk, hat = null) {
           segs: 4, off0: 0.01, w0: 0.010, wave: 0.004, wFreq: 2.0, wPh: side,
           flare: 0.007, cam: 0.0045, flex1: 0.42,
         });
+      }
+      break;
+    }
+
+    // 12) HALF-UP — long medieval waves with upper temple & crown hair swept cleanly back into a leather-bound half-ponytail
+    case 'halfup': {
+      hb.scalp({ na: 22, nr: 6, off: 0.008, vol: 0.008 });
+      crownLocks(hb, sk, { count: 16, off: 0.0135, lift: 0.0045, w0: 0.022, elEnd: 0.82, whirl: 0.08, cam: 0.007 });
+      hb.shell({
+        az0: 0.50, az1: TAU - 0.50, elTop: 0.72, off0: 0.009, flare: 0.017,
+        yEnd: (a) => 1.56 - 0.16 * sm01(0.75, PI, a), flexMax: 0.86, chest: true,
+      });
+      // Lower loose flowing locks cascading over the back & shoulders
+      for (let i = 0; i < 20; i++) {
+        const az = 0.48 + (i / 19) * (TAU - 0.96);
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const backK = sm01(0.72, PI, a);
+        const yEnd = 1.555 - 0.165 * backK + (h1(i + 11) - 0.5) * 0.024;
+        const side = az < PI ? 1 : -1;
+        drapeLock(hb, sk, az, 0.68, yEnd, {
+          segs: 8, off0: 0.012, w0: 0.023, sweepAz: side * (a < 1.3 ? 0.16 : 0.04),
+          flare: 0.020, wave: 0.009, wFreq: 2.6, wPh: i * 1.15, cam: 0.009, chest: true, flex1: 0.88,
+        });
+      }
+      // Pulled-back upper temple sweeps gathering into a leather tie at the back crown
+      const kEl = hat ? -0.06 : 0.22;
+      const knot = sk.pt(PI, kEl, 0.016);
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 5; k++) {
+          const f = k / 4;
+          const az0 = side * (0.48 + f * 0.68);
+          const el0 = hairlineEl(az0) + 0.10 + f * 0.18;
+          const pts = [], ws = [];
+          for (let s = 0; s <= 6; s++) {
+            const t = s / 6;
+            const az = az0 + (side * PI - az0) * Math.pow(t, 1.05);
+            const el = el0 + (kEl - el0) * t + 0.16 * Math.sin(t * PI);
+            const sp = sk.pt(az, el, 0.0145 + 0.004 * Math.sin(t * PI));
+            const b = sm01(0.72, 1.0, t) * 0.72;
+            pts.push([sp[0] + (knot[0] - sp[0]) * b, sp[1] + (knot[1] - sp[1]) * b, sp[2] + (knot[2] - sp[2]) * b]);
+            ws.push(0.018 * (1 - 0.35 * t));
+          }
+          hb.lock(pts, ws, { cam: 0.007, back: 0.45, ao0: 0.66, ao1: 0.96, flex0: 0, flex1: 0 });
+        }
+      }
+      const tDir = [0, Math.sin(kEl) - 0.18, -Math.cos(kEl)];
+      const tL = Math.hypot(...tDir); tDir[0] /= tL; tDir[1] /= tL; tDir[2] /= tL;
+      const tieP = [knot[0] + tDir[0] * 0.008, knot[1] + tDir[1] * 0.008, knot[2] + tDir[2] * 0.008];
+      hb.ellipsoid(knot, 0.024, 0.022, 0.020, { nu: 10, nv: 6, ao0: 0.54, ao1: 0.78, bias: -1 });
+      hb.tieBand(tieP, tDir, 0.022, 0.020, 0.008, { bias: -1 });
+      // Upper arching half-tail flowing smoothly right over the loose back waves (zero air gap!)
+      for (let i = 0; i < 9; i++) {
+        const ang = (i / 9) * TAU;
+        const rx0 = Math.cos(ang) * 0.015, rz0 = Math.sin(ang) * 0.010;
+        const pts = [], ws = [];
+        const len = 0.27 + h1(i + 29) * 0.05;
+        for (let s = 0; s <= 8; s++) {
+          const t = s / 8;
+          const arch = Math.sin(Math.min(1, t * 2.0) * PI * 0.5);
+          const spread = 0.55 + 1.35 * Math.sin(t * PI * 0.75);
+          pts.push([
+            tieP[0] + rx0 * spread + Math.sin(t * PI * 2.4 + i) * 0.007 * t,
+            tieP[1] + 0.008 * Math.sin(t * PI) * (1 - t) - len * Math.pow(t, 1.12),
+            tieP[2] - 0.018 * arch - 0.044 * t + rz0 * spread * 0.6,
+          ]);
+          ws.push(s === 8 ? 0.001 : 0.0175 * (0.7 + 0.4 * Math.sin(t * PI)) * (1 - 0.45 * t * t));
+        }
+        hb.lock(pts, ws, { out: [Math.cos(ang) * 0.5, 0.1, -0.85], cam: 0.008, back: 0.5, ao0: 0.64, ao1: 0.98, chest: true, flex0: 0, flex1: 0.96, flexPow: 1.4, ph: 0.4 + i * 0.4, bias: -1 });
+      }
+      // Soft face-framing temple wisps
+      for (const side of [-1, 1]) {
+        drapeLock(hb, sk, side * 0.78, 0.46, 1.63, { segs: 6, off0: 0.011, w0: 0.012, wave: 0.007, wFreq: 2.2, wPh: side * 1.3, flare: 0.009, cam: 0.0055, flex1: 0.62 });
+      }
+      break;
+    }
+
+    // 13) TWIN BRAIDS — center-parted crown with TWO lush 3-strand Lissajous braids draping cleanly over both shoulders!
+    case 'twinbraids': {
+      hb.scalp({ na: 22, nr: 6, off: 0.0075, vol: 0.007, part: 0 });
+      crownLocks(hb, sk, { count: 16, off: 0.013, lift: 0.0045, w0: 0.022, elEnd: 0.82, part: 0, cam: 0.007 });
+      for (const side of [-1, 1]) {
+        const kAz = side * 2.15, kEl = -0.14;
+        const knot = sk.pt(kAz, kEl, 0.010);
+        // Sweeping crown & back locks feeding cleanly into each side nape gather
+        for (let i = 0; i < 9; i++) {
+          const f = i / 8;
+          const az0 = side * (0.28 + f * (PI - 0.30));
+          const el0 = hairlineEl(az0) + 0.06;
+          const pts = [], ws = [];
+          for (let s = 0; s <= 6; s++) {
+            const t = s / 6;
+            const az = az0 + (kAz - az0) * Math.pow(t, 1.1);
+            const el = el0 + (kEl - el0) * t + 0.28 * Math.sin(t * PI);
+            const sp = sk.pt(az, Math.min(1.50, el), 0.012 + 0.004 * Math.sin(t * PI));
+            const b = sm01(0.74, 1.0, t) * 0.68;
+            pts.push([sp[0] + (knot[0] - sp[0]) * b, sp[1] + (knot[1] - sp[1]) * b, sp[2] + (knot[2] - sp[2]) * b]);
+            ws.push(0.021 * (1 - 0.34 * t));
+          }
+          hb.lock(pts, ws, { cam: 0.007, back: 0.45, ao0: 0.64, ao1: 0.94, flex0: 0, flex1: 0 });
+        }
+        const rootP = [knot[0] + side * 0.006, knot[1] - 0.010, knot[2] + 0.004];
+        hb.ellipsoid(rootP, 0.025, 0.024, 0.022, { nu: 10, nv: 6, ao0: 0.52, ao1: 0.78, bias: 0.5 });
+        hb.tieBand([rootP[0] + side * 0.004, rootP[1] - 0.010, rootP[2] + 0.006], [side * 0.22, -0.94, 0.24], 0.021, 0.019, 0.006, { bias: 0.5 });
+        // Spine gliding smoothly over the trapezius & resting neatly inward across the front collarbone (zero floating gap!)
+        const pLen = 0.33;
+        const bSpine = (t) => [
+          rootP[0] + side * (0.032 * Math.sin(Math.min(1, t * 1.9) * PI * 0.5) - 0.028 * Math.pow(t, 1.3)),
+          rootP[1] - 0.010 - pLen * t,
+          rootP[2] + 0.008 + 0.096 * Math.pow(Math.sin(Math.min(1, t * 1.35) * PI * 0.5), 1.35) + 0.012 * t,
+        ];
+        // Inner core + 3 interlocking 3D strands
+        const cPts = [], cRx = [], cRz = [];
+        for (let s = 0; s <= 10; s++) {
+          const t = s / 10; cPts.push(bSpine(t));
+          const r = 0.0115 * (1 - 0.45 * t); cRx.push(r * 1.1); cRz.push(r * 0.9);
+        }
+        hb.tube(cPts, cRx, cRz, { sides: 5, uScale: 1.4, vScale: 2.2, ao0: 0.44, ao1: 0.64, flex0: 0, flex1: 0.72, flexPow: 1.4, ph: side * 1.2, bias: 0.85, chest: true });
+        const weaves = 4.2, steps = 30;
+        for (let strand = 0; strand < 3; strand++) {
+          const phS = (strand / 3) * TAU + (side > 0 ? 0 : 1.1);
+          const pts = [], rxs = [], rzs = [];
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps, sp = bSpine(t);
+            const env = sm01(0, 0.09, t) * (1 - 0.44 * t);
+            const ang = t * weaves * TAU + phS;
+            pts.push([sp[0] + Math.sin(ang) * 0.0155 * env, sp[1], sp[2] + Math.cos(ang * 2) * 0.010 * env]);
+            const rad = (0.0115 - 0.0042 * t) * (0.86 + 0.14 * sm01(0, 0.08, t));
+            rxs.push(rad * 1.06); rzs.push(rad * 0.92);
+          }
+          hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.3, vScale: 4.0, ao0: 0.64, ao1: 0.98, flex0: 0, flex1: 0.76, flexPow: 1.4, ph: side * 1.2, bias: 0.85, chest: true, capEnd: true });
+        }
+        const endP = bSpine(1.0);
+        hb.tieBand(endP, [0, -1, 0.06], 0.0115, 0.0105, 0.006, { flex: 0.76, ph: side * 1.2, bias: 0.85, chest: true });
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * TAU, pts = [], ws = [];
+          const tLen = 0.056 + h1(i * 13 + side * 7) * 0.018;
+          for (let s = 0; s <= 4; s++) {
+            const t = s / 4, fl = 0.004 + 0.011 * Math.sin(t * PI * 0.72);
+            pts.push([endP[0] + Math.cos(a) * fl, endP[1] - 0.002 - tLen * t, endP[2] + Math.sin(a) * fl * 0.85]);
+            ws.push(s === 4 ? 0.001 : 0.0095 * (0.72 + 0.34 * Math.sin(t * PI)) * (1 - 0.52 * t * t));
+          }
+          hb.lock(pts, ws, { out: [Math.cos(a) * 0.6, 0, Math.max(0.3, Math.sin(a) * 0.6)], cam: 0.0048, back: 0.5, ao0: 0.66, ao1: 0.98, chest: true, flex0: 0.76, flex1: 0.86, ph: side * 1.2 + i * 0.3, bias: 0.85 });
+        }
+        // Soft face-framing wisps
+        drapeLock(hb, sk, side * 0.74, 0.44, 1.66, { segs: 5, off0: 0.010, w0: 0.011, wave: 0.005, wFreq: 2.2, wPh: side, flare: 0.008, cam: 0.0048, flex1: 0.52 });
+      }
+      break;
+    }
+
+    // 14) HIGH PONYTAIL — sleek swept-up crown into a tall arching dynamic ponytail at the upper back crown
+    case 'highponytail': {
+      hb.scalp({ na: 22, nr: 6, off: 0.007, vol: 0.006 });
+      const pEl = hat ? 0.02 : 0.62;
+      const knot = sk.pt(PI, pEl, 0.009);
+      gatheredCrown(hb, sk, pEl, knot, 20);
+      const tDir = [0, Math.sin(pEl) + 0.22, -Math.cos(pEl)];
+      const tL = Math.hypot(...tDir); tDir[0] /= tL; tDir[1] /= tL; tDir[2] /= tL;
+      const tiePos = [knot[0] + tDir[0] * 0.013, knot[1] + tDir[1] * 0.013, knot[2] + tDir[2] * 0.013];
+      hb.ellipsoid([knot[0] + tDir[0] * 0.007, knot[1] + tDir[1] * 0.007, knot[2] + tDir[2] * 0.007], 0.029, 0.029, 0.025, { nu: 10, nv: 6, ao0: 0.52, ao1: 0.76, bias: -1 });
+      hb.tieBand(tiePos, tDir, 0.026, 0.026, 0.009, { bias: -1 });
+      const tailLen = 0.40;
+      const spinePt = (t) => {
+        const upArc = Math.sin(Math.min(1, t * 2.8) * PI * 0.75) * 0.056 * (1 - t);
+        const outArc = Math.sin(Math.min(1, t * 1.9) * PI * 0.5) * 0.072;
+        return [tiePos[0], tiePos[1] + upArc - tailLen * Math.pow(t, 1.24), tiePos[2] - outArc - 0.036 * t];
+      };
+      const corePts = [], coreRx = [], coreRz = [];
+      for (let s = 0; s <= 11; s++) {
+        const t = s / 11; corePts.push(spinePt(t));
+        const r = 0.022 * (0.85 + 0.56 * Math.sin(t * PI * 0.7)) * (1 - 0.74 * t * t);
+        coreRx.push(s === 11 ? 0.004 : r); coreRz.push(s === 11 ? 0.004 : r * 0.9);
+      }
+      hb.tube(corePts, coreRx, coreRz, { sides: 6, uScale: 2.0, vScale: 2.2, ao0: 0.50, ao1: 0.78, flex0: 0, flex1: 0.95, flexPow: 1.3, ph: 0.6, bias: -1, chest: true, capEnd: true });
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * TAU, layer = i % 2;
+        const rx0 = Math.cos(ang) * (0.015 + layer * 0.009);
+        const rz0 = Math.sin(ang) * (0.012 + layer * 0.008);
+        const lenScale = 0.90 + h1(i + 37) * 0.20;
+        const pts = [], ws = [];
+        for (let s = 0; s <= 10; s++) {
+          const t = s / 10, sp = spinePt(Math.min(1, t * lenScale));
+          const spread = 0.55 + 1.38 * Math.sin(t * PI * 0.72) * (1 - 0.30 * t);
+          const wave = Math.sin(t * PI * 2.8 + i * 0.95) * 0.0085 * t;
+          pts.push([sp[0] + rx0 * spread + wave, sp[1] + (s === 0 ? 0.003 : 0), sp[2] + rz0 * spread]);
+          ws.push(s === 10 ? 0.001 : (0.019 + layer * 0.003) * (0.70 + 0.45 * Math.sin(t * PI)) * (1 - 0.48 * t * t));
+        }
+        hb.lock(pts, ws, { out: [Math.cos(ang) * 0.55, 0.14, -0.82 + Math.sin(ang) * 0.22], cam: 0.009, back: 0.5, ao0: 0.60 + layer * 0.12, ao1: 0.98, chest: true, flex0: 0, flex1: 1.0, flexPow: 1.3, ph: 0.6 + i * 0.35, bias: -1 });
+      }
+      for (const side of [-1, 1]) {
+        drapeLock(hb, sk, side * 0.84, 0.46, 1.655, { segs: 5, off0: 0.010, w0: 0.011, wave: 0.006, wFreq: 2.2, wPh: side * 1.4, flare: 0.008, cam: 0.0048, flex1: 0.58 });
+      }
+      break;
+    }
+
+    // 15) TOPKNOT — cropped warrior sides & nape with crown swept high into a coiled leather-bound topknot!
+    case 'topknot': {
+      // Tightly buzzed lower skull sides & nape
+      hb.scalp({ na: 22, nr: 5, off: 0.0048, vol: 0.0035 });
+      const kEl = hat ? 0.16 : 1.08;
+      const knot = sk.pt(PI, kEl, 0.010);
+      // Upper crown locks pulled briskly up into the warrior topknot
+      for (let i = 0; i < 16; i++) {
+        const az = (i / 16) * TAU;
+        const el0 = Math.max(0.36, hairlineEl(az) + 0.24);
+        const pts = [], ws = [];
+        for (let s = 0; s <= 5; s++) {
+          const t = s / 5;
+          const a = az + (PI - az) * Math.pow(t, 1.25);
+          const el = el0 + (kEl - el0) * t + 0.24 * Math.sin(t * PI);
+          const sp = sk.pt(a, Math.min(1.54, el), 0.0105 + 0.004 * Math.sin(t * PI));
+          const b = sm01(0.70, 1.0, t) * 0.72;
+          pts.push([sp[0] + (knot[0] - sp[0]) * b, sp[1] + (knot[1] - sp[1]) * b, sp[2] + (knot[2] - sp[2]) * b]);
+          ws.push(0.019 * (1 - 0.38 * t));
+        }
+        hb.lock(pts, ws, { cam: 0.0068, back: 0.45, ao0: 0.64, ao1: 0.94, flex0: 0, flex1: 0 });
+      }
+      const kDir = [0, Math.sin(kEl), -Math.cos(kEl)];
+      hb.ellipsoid([knot[0] + kDir[0] * 0.006, knot[1] + kDir[1] * 0.006, knot[2] + kDir[2] * 0.006], 0.028, 0.026, 0.026, { nu: 10, nv: 6, ao0: 0.54, ao1: 0.78, bias: -1 });
+      const tieP = [knot[0] + kDir[0] * 0.014, knot[1] + kDir[1] * 0.014, knot[2] + kDir[2] * 0.014];
+      hb.tieBand(tieP, kDir, 0.024, 0.024, 0.011, { bias: -1 });
+      // Sculpted coiled warrior knot loop + short dynamic tail plume
+      const knotC = [tieP[0] + kDir[0] * 0.022, tieP[1] + kDir[1] * 0.022, tieP[2] + kDir[2] * 0.022];
+      hb.ellipsoid(knotC, 0.032, 0.028, 0.030, { nu: 12, nv: 7, ao0: 0.58, ao1: 0.86, bias: -1 });
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * TAU;
+        const pts = [], ws = [];
+        const len = 0.135 + h1(i + 41) * 0.035;
+        for (let s = 0; s <= 6; s++) {
+          const t = s / 6;
+          const arch = Math.sin(Math.min(1, t * 2.2) * PI * 0.65);
+          const spr = 0.010 + 0.018 * Math.sin(t * PI * 0.75);
+          pts.push([
+            tieP[0] + Math.cos(ang) * spr,
+            tieP[1] + 0.038 * arch - len * t * t,
+            tieP[2] - 0.048 * Math.sin(t * PI * 0.6) - 0.055 * t + Math.sin(ang) * spr * 0.65,
+          ]);
+          ws.push(s === 6 ? 0.001 : 0.0155 * (0.7 + 0.4 * Math.sin(t * PI)) * (1 - 0.48 * t * t));
+        }
+        hb.lock(pts, ws, { out: [Math.cos(ang) * 0.5, 0.35, -0.78], cam: 0.0075, back: 0.5, ao0: 0.64, ao1: 0.98, flex0: 0, flex1: 0.72, flexPow: 1.4, ph: i * 0.5, bias: -1 });
+      }
+      break;
+    }
+
+    // 16) WARRIOR BRAID (VIKING) — closely-cropped sides with a bold central mohawk-ridge 3-strand braid + twin temple accent plaits!
+    case 'vikingbraid': {
+      // Short buzzed undercap on temples & lower sides
+      hb.scalp({ na: 22, nr: 5, off: 0.0046, vol: 0.003 });
+      // Central raised braided spine running from front hairline over the crown apex all the way down the back!
+      const spinePt = (t) => {
+        if (t <= 0.52) {
+          const u = t / 0.52;
+          // Sweep from front brow (az=0, el=0.62) over top (el=PI/2) to nape (az=PI, el=-0.12)
+          const th = 0.62 + u * (PI - 0.62 + 0.12);
+          const az = th <= PI * 0.5 ? 0 : PI;
+          const el = th <= PI * 0.5 ? th : PI - th;
+          return sk.pt(az, el, 0.017 + 0.005 * Math.sin(u * PI));
+        }
+        const v = (t - 0.52) / 0.48;
+        const nape = sk.pt(PI, -0.12, 0.017);
+        return [nape[0], nape[1] - 0.30 * v, nape[2] - 0.042 * Math.sin(Math.min(1, v * 1.6) * PI * 0.5) - 0.026 * v];
+      };
+      // Dark inner core along the mohawk-braid ridge
+      const cPts = [], cRx = [], cRz = [];
+      for (let s = 0; s <= 18; s++) {
+        const t = s / 18; cPts.push(spinePt(t));
+        const r = 0.016 * (0.72 + 0.34 * Math.sin(t * PI * 0.7)) * (1 - 0.42 * Math.max(0, t - 0.5));
+        cRx.push(r * 1.25); cRz.push(r * 0.85);
+      }
+      hb.tube(cPts, cRx, cRz, { sides: 6, uScale: 1.5, vScale: 3.5, ao0: 0.44, ao1: 0.66, flexFn: (t) => (t > 0.52 ? Math.pow((t - 0.52) / 0.48, 1.4) * 0.84 : 0), ph: 0.4, bias: -1, chest: true });
+      // 3 thick interwoven Lissajous tubes forming the full head-to-back warrior plait
+      const weaves = 7.4, steps = 54;
+      for (let strand = 0; strand < 3; strand++) {
+        const phS = (strand / 3) * TAU;
+        const pts = [], rxs = [], rzs = [];
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps, sp = spinePt(t);
+          const env = sm01(0, 0.08, t) * (1 - 0.42 * Math.max(0, t - 0.52) / 0.48);
+          const ang = t * weaves * TAU + phS;
+          // Outward vector flips smoothly from +Y on top of crown to -Z down the back
+          const backF = sm01(0.32, 0.58, t);
+          const ny = 1 - backF, nz = -backF;
+          const nl = Math.hypot(ny, nz) || 1;
+          const bAmp = 0.0115 * env * Math.cos(ang * 2);
+          pts.push([sp[0] + Math.sin(ang) * 0.022 * env, sp[1] + (ny / nl) * bAmp, sp[2] + (nz / nl) * bAmp]);
+          const rad = (0.0145 - 0.0048 * Math.max(0, t - 0.52) / 0.48) * (0.8 + 0.2 * sm01(0, 0.08, t));
+          rxs.push(rad * 1.12); rzs.push(rad * 0.88);
+        }
+        hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.4, vScale: 6.0, ao0: 0.66, ao1: 0.98, flexFn: (t) => (t > 0.52 ? Math.pow((t - 0.52) / 0.48, 1.4) * 0.88 : 0), ph: 0.4, bias: -1, chest: true, capStart: true, capEnd: true });
+      }
+      // Brass & leather cuffs along the hanging tail + tassel
+      const napeP = spinePt(0.54), midP = spinePt(0.76), endP = spinePt(1.0);
+      hb.tieBand(napeP, [0, -0.88, -0.45], 0.024, 0.021, 0.006, { reg: REG.leather, det: 4, bias: -1 });
+      hb.tieBand(midP, [0, -0.98, -0.18], 0.018, 0.016, 0.005, { reg: REG.brass, det: 2, flex: 0.42, ph: 0.4, bias: -1, chest: true });
+      hb.tieBand(endP, [0, -1, -0.06], 0.013, 0.012, 0.006, { reg: REG.brass, det: 2, flex: 0.88, ph: 0.4, bias: -1, chest: true });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU, pts = [], ws = [];
+        const tLen = 0.064 + h1(i + 51) * 0.02;
+        for (let s = 0; s <= 4; s++) {
+          const t = s / 4, fl = 0.004 + 0.012 * Math.sin(t * PI * 0.72);
+          pts.push([endP[0] + Math.cos(a) * fl, endP[1] - 0.002 - tLen * t, endP[2] + Math.sin(a) * fl * 0.85]);
+          ws.push(s === 4 ? 0.001 : 0.0105 * (0.75 + 0.3 * Math.sin(t * PI)) * (1 - 0.5 * t * t));
+        }
+        hb.lock(pts, ws, { out: [Math.cos(a) * 0.6, 0, -0.8 + Math.sin(a) * 0.3], cam: 0.005, back: 0.5, ao0: 0.66, ao1: 0.98, chest: true, flex0: 0.88, flex1: 0.98, ph: 0.4 + i * 0.3, bias: -1 });
+      }
+      // Twin slender braided side-temple accent cornrows feeding back into the nape tie
+      for (const side of [-1, 1]) {
+        const tPts = [], tR = [];
+        for (let s = 0; s <= 12; s++) {
+          const t = s / 12;
+          const az = side * (0.62 + t * (PI - 0.78));
+          const el = 0.54 - 0.64 * t + 0.14 * Math.sin(t * PI);
+          const sp = sk.pt(az, el, 0.011 + 0.003 * Math.sin(t * PI * 8));
+          tPts.push(sp);
+          tR.push(0.0075 * (0.82 + 0.24 * Math.sin(t * PI * 10)));
+        }
+        hb.tube(tPts, tR, tR, { sides: 5, uScale: 1.2, vScale: 3.0, ao0: 0.62, ao1: 0.92, capStart: true, capEnd: true });
+      }
+      break;
+    }
+
+    // 17) CROWN BRAID — regal woven medieval 3-strand halo braid perched gracefully high on the crown with soft bangs & temple curls!
+    case 'crownedbraid': {
+      hb.scalp({ na: 22, nr: 6, off: 0.008, vol: 0.0085, part: 0 });
+      crownLocks(hb, sk, { count: 16, off: 0.0135, lift: 0.0045, w0: 0.022, elEnd: 0.72, part: 0, cam: 0.0068 });
+      // Smooth gathered hair sweeping gracefully up from nape & temples into the elevated halo crown
+      for (let i = 0; i < 20; i++) {
+        const az = 0.42 + (i / 19) * (TAU - 0.84);
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const elHalo = 0.74 - 0.46 * sm01(0.25, PI, a);
+        scalpLock(hb, sk, az, hairlineEl(az) + 0.02, az + (az < PI ? 0.12 : -0.12), elHalo + 0.03, { segs: 4, off: 0.0105, lift: 0.0045, w0: 0.020, cam: 0.006, flex1: 0.05, solid: true });
+      }
+      // Soft parted forehead waves peeking cleanly below the elevated diadem braid
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 5; i++) {
+          const az0 = side * (0.04 + i * 0.14);
+          scalpLock(hb, sk, az0, 0.74, az0 + side * 0.20, 0.30 + i * 0.025, { segs: 4, off: 0.0115, lift: 0.0045, w0: 0.018, cam: 0.0055, flex1: 0.12, solid: true });
+        }
+      }
+      // Snug, sculpted 3-strand woven halo diadem resting high across the crown (el ~ 0.74 front -> 0.28 nape)
+      const haloPt = (t) => {
+        const az = t * TAU;
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const el = 0.74 - 0.46 * sm01(0.25, PI, a);
+        return sk.pt(az, el, 0.013);
+      };
+      const weaves = 9.0, steps = 60;
+      for (let strand = 0; strand < 3; strand++) {
+        const phS = (strand / 3) * TAU;
+        const pts = [], rxs = [], rzs = [];
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps, az = t * TAU, sp = haloPt(t);
+          const ang = t * weaves * TAU + phS;
+          const outAmp = 0.0060 * Math.cos(ang * 2);
+          const upAmp = 0.0105 * Math.sin(ang);
+          pts.push([sp[0] + Math.sin(az) * outAmp, sp[1] + upAmp, sp[2] + Math.cos(az) * outAmp]);
+          rxs.push(0.0095); rzs.push(0.0080);
+        }
+        hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.3, vScale: 7.5, ao0: 0.66, ao1: 0.98 });
+      }
+      // Delicate temple wisps tucked closely beside the ears (never floating away from cheeks)
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 2; k++) {
+          const az0 = side * (1.04 + k * 0.18);
+          const p0 = sk.pt(az0, 0.42, 0.010), p1 = sk.pt(az0 + side * 0.06, 0.06, 0.008);
+          const p2 = [p1[0] + side * 0.002, p1[1] - 0.032 - k * 0.012, p1[2] + 0.008];
+          const p3 = [p2[0] - side * 0.003, p2[1] - 0.026 - k * 0.010, p2[2] + 0.005];
+          hb.lock([p0, p1, p2, p3], [0.009, 0.011, 0.008, 0.001], {
+            cam: 0.0042, back: 0.45, ao0: 0.64, ao1: 0.96, flex0: 0.05, flex1: 0.36, flexPow: 1.6,
+          });
+        }
+      }
+      break;
+    }
+
+    // 18) SIDE BRAID — deep side-parted lush locks swept asymmetrically into a single thick front-shoulder plait!
+    case 'sidebraid': {
+      const part = -0.44;
+      hb.scalp({ na: 22, nr: 6, off: 0.0085, vol: 0.0085, part });
+      crownLocks(hb, sk, { count: 16, off: 0.014, lift: 0.005, w0: 0.023, elEnd: 0.82, part, cam: 0.0075 });
+      const kAz = 1.95, kEl = -0.14; // gathers cleanly behind left ear
+      const knot = sk.pt(kAz, kEl, 0.011);
+      // Sweeping asymmetric crown & back locks pulling over to the left shoulder gather
+      for (let i = 0; i < 18; i++) {
+        const az0 = -0.42 + (i / 17) * (TAU - 0.55);
+        const el0 = hairlineEl(az0) + 0.05;
+        // Shortest angular sweep around the back of the head toward kAz = 1.95
+        let dAz = kAz - az0;
+        if (az0 < part) dAz = kAz - (az0 + TAU);
+        const pts = [], ws = [];
+        for (let s = 0; s <= 6; s++) {
+          const t = s / 6;
+          const az = az0 + dAz * Math.pow(t, 1.08);
+          const el = el0 + (kEl - el0) * t + 0.24 * Math.sin(t * PI);
+          const sp = sk.pt(az, Math.min(1.52, el), 0.0125 + 0.004 * Math.sin(t * PI));
+          const b = sm01(0.75, 1.0, t) * 0.72;
+          pts.push([sp[0] + (knot[0] - sp[0]) * b, sp[1] + (knot[1] - sp[1]) * b, sp[2] + (knot[2] - sp[2]) * b]);
+          ws.push(0.022 * (1 - 0.34 * t));
+        }
+        hb.lock(pts, ws, { cam: 0.0072, back: 0.45, ao0: 0.64, ao1: 0.94, flex0: 0, flex1: 0 });
+      }
+      // Graceful side-swept forehead bang sweeping across from the deep part
+      for (let i = 0; i < 6; i++) {
+        const az = part + 0.06 + i * 0.14;
+        scalpLock(hb, sk, part + 0.04, 1.04, az + 0.24, 0.25 + i * 0.02, { segs: 4, off: 0.0145, lift: 0.009, w0: 0.017, cam: 0.007, flex1: 0.28, solid: true });
+      }
+      const rootP = [knot[0] + 0.006, knot[1] - 0.010, knot[2] + 0.006];
+      hb.ellipsoid(rootP, 0.029, 0.027, 0.025, { nu: 10, nv: 6, ao0: 0.54, ao1: 0.80, bias: 0.85 });
+      hb.tieBand([rootP[0] + 0.004, rootP[1] - 0.010, rootP[2] + 0.008], [0.18, -0.94, 0.28], 0.024, 0.021, 0.007, { bias: 0.85 });
+      // Thick plush 3-strand Lissajous braid gliding smoothly inward across the left collarbone!
+      const pLen = 0.35;
+      const bSpine = (t) => [
+        rootP[0] + 0.022 * Math.sin(Math.min(1, t * 1.9) * PI * 0.5) - 0.044 * Math.pow(t, 1.25),
+        rootP[1] - 0.010 - pLen * t,
+        rootP[2] + 0.010 + 0.100 * Math.pow(Math.sin(Math.min(1, t * 1.35) * PI * 0.5), 1.35) + 0.014 * t,
+      ];
+      const cPts = [], cRx = [], cRz = [];
+      for (let s = 0; s <= 12; s++) {
+        const t = s / 12; cPts.push(bSpine(t));
+        const r = 0.014 * (1 - 0.46 * t); cRx.push(r * 1.12); cRz.push(r * 0.88);
+      }
+      hb.tube(cPts, cRx, cRz, { sides: 6, uScale: 1.5, vScale: 2.4, ao0: 0.44, ao1: 0.64, flex0: 0, flex1: 0.78, flexPow: 1.4, ph: 0.7, bias: 0.88, chest: true });
+      const weaves = 4.5, steps = 34;
+      for (let strand = 0; strand < 3; strand++) {
+        const phS = (strand / 3) * TAU;
+        const pts = [], rxs = [], rzs = [];
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps, sp = bSpine(t);
+          const env = sm01(0, 0.08, t) * (1 - 0.44 * t);
+          const ang = t * weaves * TAU + phS;
+          pts.push([sp[0] + Math.sin(ang) * 0.0185 * env, sp[1], sp[2] + Math.cos(ang * 2) * 0.0115 * env]);
+          const rad = (0.0135 - 0.005 * t) * (0.86 + 0.14 * sm01(0, 0.08, t));
+          rxs.push(rad * 1.08); rzs.push(rad * 0.90);
+        }
+        hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.4, vScale: 4.4, ao0: 0.64, ao1: 0.98, flex0: 0, flex1: 0.82, flexPow: 1.4, ph: 0.7, bias: 0.88, chest: true, capEnd: true });
+      }
+      const endP = bSpine(1.0);
+      hb.tieBand(endP, [0, -1, 0.06], 0.013, 0.012, 0.007, { flex: 0.82, ph: 0.7, bias: 0.88, chest: true });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU, pts = [], ws = [];
+        const tLen = 0.068 + h1(i + 67) * 0.02;
+        for (let s = 0; s <= 5; s++) {
+          const t = s / 5, fl = 0.004 + 0.013 * Math.sin(t * PI * 0.72);
+          pts.push([endP[0] + Math.cos(a) * fl, endP[1] - 0.002 - tLen * t, endP[2] + Math.sin(a) * fl * 0.85]);
+          ws.push(s === 5 ? 0.001 : 0.011 * (0.72 + 0.35 * Math.sin(t * PI)) * (1 - 0.54 * t * t));
+        }
+        hb.lock(pts, ws, { out: [Math.cos(a) * 0.6, 0, Math.max(0.3, Math.sin(a) * 0.6)], cam: 0.0052, back: 0.5, ao0: 0.66, ao1: 0.98, chest: true, flex0: 0.82, flex1: 0.92, ph: 0.7 + i * 0.3, bias: 0.88 });
+      }
+      break;
+    }
+
+    // 19) SWEPT BACK (SLICKBACK) — noble knightly / aristocratic medium-length waves combed cleanly off the forehead
+    case 'slickback': {
+      hb.scalp({ na: 22, nr: 6, off: 0.009, vol: 0.010 });
+      // Sculpted heroic front-to-back pompadour sweep off the forehead right over the crown to the nape!
+      for (let i = 0; i < 14; i++) {
+        const f = i / 13 - 0.5; // -0.5 .. +0.5 across forehead
+        const az0 = f * 1.48;
+        const az1 = Math.sign(az0 || 1) * (PI - Math.abs(f) * 0.95);
+        const pts = [], ws = [];
+        for (let s = 0; s <= 8; s++) {
+          const t = s / 8;
+          // Arc over the top of the head cleanly from front hairline back to upper nape
+          const th = 0.44 + t * (PI - 0.44 + 0.16);
+          const lat = f * 0.78 * (1 + 0.18 * Math.sin(t * PI));
+          const elBase = th <= PI * 0.5 ? th : PI - th;
+          const azBase = th <= PI * 0.5 ? 0 : PI;
+          const az = Math.atan2(Math.sin(lat), Math.cos(lat) * (azBase === 0 ? 1 : -1) * Math.cos(elBase));
+          const el = Math.asin(clamp(Math.sin(elBase) * Math.cos(lat), -0.95, 0.99));
+          const lift = 0.0135 + 0.0115 * Math.sin(Math.min(1, t * 1.45) * PI) * (1 - Math.abs(f) * 0.5);
+          pts.push(sk.pt(az, el, lift));
+          ws.push(s === 8 ? 0.002 : 0.022 * (0.78 + 0.32 * Math.sin(t * PI)) * (1 - 0.35 * t * t));
+        }
+        hb.lock(pts, ws, { cam: 0.008, back: 0.45, ao0: 0.66, ao1: 0.98, flex0: 0, flex1: 0.24, flexPow: 2.0 });
+      }
+      // Swept-back side temple waves tucking neatly around ears and flowing into layered collar-length nape
+      hb.shell({ az0: 1.15, az1: TAU - 1.15, elTop: 0.62, off0: 0.009, flare: 0.014, yEnd: (a) => 1.62 - 0.025 * sm01(1.3, PI, a), flexMax: 0.42 });
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 6; i++) {
+          const f = i / 5;
+          const az0 = side * (0.72 + f * 0.52);
+          const el0 = hairlineEl(az0) + 0.06 + f * 0.12;
+          scalpLock(hb, sk, az0, el0, side * (2.25 + f * 0.45), -0.14 - f * 0.14, { segs: 5, off: 0.0125, lift: 0.007, w0: 0.020, cam: 0.0075, flex1: 0.26, solid: true });
+        }
+      }
+      for (let i = 0; i < 14; i++) {
+        const az = 1.45 + (i / 13) * (TAU - 2.90);
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const yEnd = 1.61 - 0.032 * sm01(1.5, PI, a) + (h1(i + 31) - 0.5) * 0.016;
+        drapeLock(hb, sk, az, 0.32 + (i % 2) * 0.18, yEnd, { segs: 6, off0: 0.012, w0: 0.021, flare: 0.015, wave: 0.006, wFreq: 2.0, wPh: i, cam: 0.0085, flex1: 0.46 });
+      }
+      break;
+    }
+
+    // 20) SHAGGY — medieval rogue / wanderer layered medium shag with parted curtains & tousled collar-length tips
+    case 'shaggy': {
+      const part = 0.06;
+      hb.scalp({ na: 22, nr: 6, off: 0.0095, vol: 0.012, part });
+      crownLocks(hb, sk, { count: 18, off: 0.016, lift: 0.0065, w0: 0.023, elEnd: 0.80, part, cam: 0.0085 });
+      hb.shell({ az0: 0.42, az1: TAU - 0.42, elTop: 0.78, off0: 0.010, flare: 0.020, yEnd: (a) => 1.625 - 0.045 * sm01(0.8, PI, a), flexMax: 0.58 });
+      // Two staggered tousled layers for rugged feathered texture
+      for (let i = 0; i < 22; i++) {
+        const az = 0.38 + (i / 21) * (TAU - 0.76);
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const yEnd = 1.615 - 0.048 * sm01(0.8, PI, a) + (h1(i * 7 + 3) - 0.5) * 0.036;
+        drapeLock(hb, sk, az, 0.84 + (i % 2) * 0.24, yEnd, {
+          segs: 6, off0: 0.013 + (i % 2) * 0.004, w0: 0.021,
+          sweepAz: (h1(i + 11) - 0.5) * 0.20, flare: 0.022 + (i % 2) * 0.010,
+          wave: 0.009, wFreq: 2.4, wPh: i * 1.4, cam: 0.009, flex1: 0.62,
+        });
+      }
+      // Parted brow-skimming curtain bangs curving naturally outward on both sides
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 5; i++) {
+          const az0 = part + side * (0.04 + i * 0.12);
+          scalpLock(hb, sk, az0, 1.04, az0 + side * 0.24, 0.20 + i * 0.025, { segs: 4, off: 0.0155, lift: 0.010, w0: 0.017, cam: 0.008, flex1: 0.30, solid: true });
+        }
+      }
+      break;
+    }
+
+    // 21) UNDERCUT — tightly cropped sides & nape contrasted with thick, side-swept longer top locks!
+    case 'undercut': {
+      const part = -0.56;
+      hb.scalp({ na: 22, nr: 5, off: 0.0052, vol: 0.004 });
+      // Tight buzzed lower temple & nape taper
+      for (let i = 0; i < 16; i++) {
+        const az = (i / 16) * TAU;
+        scalpLock(hb, sk, az, 0.28, az, hairlineEl(az) - 0.02, { segs: 3, off: 0.006, lift: 0.0025, w0: 0.016, cam: 0.0035, flex1: 0.02 });
+      }
+      // Full, dramatic side-swept top mass cascading from the left part across the crown to the right temple!
+      crownLocks(hb, sk, { count: 14, off: 0.015, lift: 0.0085, w0: 0.023, elEnd: 0.68, part, cam: 0.0085 });
+      for (let i = 0; i < 16; i++) {
+        const f = i / 15;
+        const az0 = part + 0.04 + f * 0.18;
+        const el0 = 0.66 + (1 - Math.abs(f - 0.5) * 2) * 0.72;
+        // Sweep generously across the crown over to the opposite side (az ~ +0.35 .. +1.65)
+        const az1 = 0.22 + f * 1.62;
+        const el1 = 0.24 + (1 - Math.sin(f * PI)) * 0.18;
+        const pts = [], ws = [];
+        for (let s = 0; s <= 6; s++) {
+          const t = s / 6;
+          const az = az0 + (az1 - az0) * t;
+          const el = el0 + (el1 - el0) * t + 0.22 * Math.sin(t * PI);
+          const lift = 0.015 + 0.014 * Math.sin(t * PI);
+          pts.push(sk.pt(az, Math.min(1.54, el), lift));
+          ws.push(s === 6 ? 0.001 : 0.022 * (0.76 + 0.36 * Math.sin(t * PI)) * (1 - 0.45 * t * t));
+        }
+        hb.lock(pts, ws, { cam: 0.009, back: 0.5, ao0: 0.64 + (i % 2) * 0.08, ao1: 0.98, flex0: 0, flex1: 0.34, flexPow: 1.7 });
+      }
+      break;
+    }
+
+    // 22) PIXIE — refined feathered short crop with soft side-swept brow fringe & sculpted tucked nape
+    case 'pixie': {
+      const part = -0.38;
+      hb.scalp({ na: 22, nr: 6, off: 0.0075, vol: 0.007, part });
+      crownLocks(hb, sk, { count: 16, off: 0.0125, lift: 0.0045, w0: 0.021, elEnd: 0.84, part, cam: 0.0068 });
+      for (let i = 0; i < 22; i++) {
+        const az = (i / 22) * TAU + (h1(i * 5) - 0.5) * 0.08;
+        const side = Math.sin(az - part) >= 0 ? 1 : -1;
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const el0 = 0.84 + h1(i + 13) * 0.36;
+        const el1 = hairlineEl(az) - (a > 1.8 ? 0.06 : 0.14);
+        scalpLock(hb, sk, az, el0, az + side * 0.18, el1, { segs: 4, off: 0.011, lift: 0.0065, w0: 0.0185, cam: 0.0065, flex1: 0.16, solid: true });
+      }
+      // Delicate feathered side-swept pixie bangs across forehead
+      for (let i = 0; i < 8; i++) {
+        const az = part + 0.05 + i * 0.135;
+        scalpLock(hb, sk, part + 0.02, 1.02, az + 0.22, 0.26 + i * 0.016, { segs: 4, off: 0.0135, lift: 0.008, w0: 0.016, cam: 0.0065, flex1: 0.22, solid: true });
+      }
+      // Soft dainty temple wisps tucked lightly in front of ears
+      for (const side of [-1, 1]) {
+        scalpLock(hb, sk, side * 1.08, 0.34, side * 0.96, -0.18, { segs: 4, off: 0.010, lift: 0.004, w0: 0.012, cam: 0.0045, flex1: 0.22, solid: true });
+      }
+      break;
+    }
+
+    // 23) TWIN BUNS — center-parted sleek crown gathered into two symmetrical coiled braided chignons!
+    case 'twinbuns': {
+      hb.scalp({ na: 22, nr: 6, off: 0.007, vol: 0.0055, part: 0 });
+      const bEl = hat ? -0.06 : 0.42;
+      for (const side of [-1, 1]) {
+        const bAz = side * (PI - 0.64);
+        const knot = sk.pt(bAz, bEl, 0.008);
+        // Sweeping crown hair into each bun
+        for (let i = 0; i < 10; i++) {
+          const f = i / 9;
+          const az0 = side * (0.14 + f * (PI - 0.18));
+          const el0 = hairlineEl(az0) + 0.04;
+          const pts = [], ws = [];
+          for (let s = 0; s <= 6; s++) {
+            const t = s / 6;
+            const az = az0 + (bAz - az0) * Math.pow(t, 1.1);
+            const el = el0 + (bEl - el0) * t + 0.26 * Math.sin(t * PI);
+            const sp = sk.pt(az, Math.min(1.52, el), 0.0115 + 0.004 * Math.sin(t * PI));
+            const b = sm01(0.75, 1.0, t) * 0.65;
+            pts.push([sp[0] + (knot[0] - sp[0]) * b, sp[1] + (knot[1] - sp[1]) * b, sp[2] + (knot[2] - sp[2]) * b]);
+            ws.push(0.020 * (1 - 0.34 * t));
+          }
+          hb.lock(pts, ws, { cam: 0.0068, back: 0.45, ao0: 0.64, ao1: 0.92, flex0: 0, flex1: 0 });
+        }
+        // Outward bun axis from skull center
+        const ce = Math.cos(bEl), se = Math.sin(bEl);
+        const bDir = [Math.sin(bAz) * ce, se, Math.cos(bAz) * ce];
+        // Orthonormal basis (U, V) perpendicular to bDir for circular coil wraps
+        const ux = Math.cos(bAz), uy = 0, uz = -Math.sin(bAz);
+        const vx = -Math.sin(bAz) * se, vy = ce, vz = -Math.cos(bAz) * se;
+        const ped = [knot[0] + bDir[0] * 0.004, knot[1] + bDir[1] * 0.004, knot[2] + bDir[2] * 0.004];
+        hb.ellipsoid(ped, 0.028, 0.028, 0.024, { nu: 10, nv: 6, ao0: 0.50, ao1: 0.72, bias: -1 });
+        const tieP = [knot[0] + bDir[0] * 0.010, knot[1] + bDir[1] * 0.010, knot[2] + bDir[2] * 0.010];
+        hb.tieBand(tieP, bDir, 0.027, 0.027, 0.006, { bias: -1 });
+        const bc = [knot[0] + bDir[0] * 0.024, knot[1] + bDir[1] * 0.024, knot[2] + bDir[2] * 0.024];
+        hb.ellipsoid(bc, 0.036, 0.035, 0.030, { nu: 12, nv: 7, ao0: 0.54, ao1: 0.80, bias: -1 });
+        for (let strand = 0; strand < 2; strand++) {
+          const pts = [], rxs = [], rzs = [];
+          const segs = 24, turns = 1.6, ph0 = strand * PI;
+          for (let s = 0; s <= segs; s++) {
+            const t = s / segs, th = t * turns * TAU + ph0;
+            const rad = 0.036 * (1 - 0.78 * Math.pow(t, 1.35)) + 0.004 * Math.sin(t * PI * 4);
+            const out = -0.003 + 0.024 * Math.pow(t, 0.82);
+            const lx = Math.cos(th) * rad, ly = Math.sin(th) * rad;
+            pts.push([
+              bc[0] + ux * lx + vx * ly + bDir[0] * out,
+              bc[1] + uy * lx + vy * ly + bDir[1] * out,
+              bc[2] + uz * lx + vz * ly + bDir[2] * out,
+            ]);
+            const r = (0.0135 - 0.003 * t) * (0.9 + 0.14 * Math.sin(t * PI * 8));
+            rxs.push(r); rzs.push(r * 0.88);
+          }
+          hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.5, vScale: 3.0, ao0: 0.64, ao1: 0.98, flex0: 0, flex1: 0.03, bias: -1, capStart: true, capEnd: true });
+        }
+        // Soft face-framing tendrils
+        drapeLock(hb, sk, side * 0.86, 0.42, 1.655, { segs: 5, off0: 0.010, w0: 0.011, wave: 0.006, wFreq: 2.2, wPh: side * 1.2, flare: 0.008, cam: 0.0048, flex1: 0.55 });
+      }
+      break;
+    }
+
+    // 24) LOCS (DREADLOCKS) — lush, full shoulder-length 3D twisted rope locs with brass & leather accent beads!
+    case 'dreadlocks': {
+      hb.scalp({ na: 22, nr: 6, off: 0.0095, vol: 0.012 });
+      crownLocks(hb, sk, { count: 16, off: 0.0155, lift: 0.006, w0: 0.019, elEnd: 0.86, whirl: 0.15, cam: 0.0085 });
+      // Subtle dark inner volume shell behind the locs so back view is lush and dense with zero bald gaps!
+      hb.shell({
+        az0: 0.55, az1: TAU - 0.55, elTop: 0.72, off0: 0.008, flare: 0.014,
+        yEnd: (a) => 1.56 - 0.08 * sm01(1.0, PI, a), flexMax: 0.74, chest: true,
+      });
+      // 30 volumetric 3D twisted locs densely layered around sides, temples & back
+      const rings = [
+        { n: 18, el0: 0.88, off: 0.013, yBase: 1.545, az0: 0.44 },
+        { n: 12, el0: 1.22, off: 0.0195, yBase: 1.515, az0: 0.52 },
+      ];
+      let locIdx = 0;
+      for (const rg of rings) {
+        for (let i = 0; i < rg.n; i++, locIdx++) {
+          const az = rg.az0 + (i / (rg.n - 1)) * (TAU - rg.az0 * 2) + (h1(locIdx * 7) - 0.5) * 0.06;
+          const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+          const backK = sm01(1.1, 2.3, a);
+          const yEnd = rg.yBase - 0.085 * backK + (h1(locIdx + 17) - 0.5) * 0.034;
+          const segs = 12, tEq = 0.34, yEq = sk.cy;
+          const pts = [], rxs = [], rzs = [];
+          const ph = locIdx * 1.93;
+          for (let s = 0; s <= segs; s++) {
+            const t = s / segs;
+            let p;
+            if (t <= tEq) {
+              p = sk.pt(az, rg.el0 * (1 - t / tEq), rg.off + 0.004 * (t / tEq));
+            } else {
+              const v = (t - tEq) / (1 - tEq);
+              const y = yEq + (yEnd - yEq) * Math.pow(v, 1.03);
+              const r = sk.radAt(az, 0) + rg.off + 0.005 + (0.016 + 0.012 * backK) * v * v;
+              const bp = y < 1.62 ? (1.62 - y) * (0.28 * backK + 0.06 * (1 - backK)) : 0;
+              const bend = 0.0075 * Math.sin(v * PI * 2.2 + ph) * v;
+              const sx = Math.sin(az), cz = Math.cos(az);
+              p = [sk.cx + sx * r + cz * bend, y, sk.cz + cz * r - sx * bend - bp];
+              if (p[2] > sk.cz + 0.066 && Math.abs(p[0]) < 0.072 && p[1] > 1.64) p[0] += Math.sign(p[0] || sx || 1) * 0.016;
+            }
+            pts.push(p);
+            const rBase = 0.0112 * (0.86 + 0.16 * Math.sin(t * PI * 9 + ph)) * (1 - 0.24 * t * t);
+            rxs.push(s === segs ? 0.0058 : rBase);
+            rzs.push(s === segs ? 0.0058 : rBase * 0.94);
+          }
+          hb.tube(pts, rxs, rzs, {
+            sides: 5, uScale: 1.6, vScale: 4.0, ao0: 0.56 + (locIdx % 2) * 0.10, ao1: 0.96,
+            flex0: 0, flex1: 0.80, flexPow: 1.5, ph, chest: true, capEnd: true,
+          });
+          // Decorative brass/leather loc cuffs on 4 front-framing locs
+          if (rg === rings[1] && (i === 0 || i === 1 || i === rg.n - 2 || i === rg.n - 1)) {
+            const bi = 9;
+            const bp = pts[bi], bPrev = pts[bi - 1], bNext = pts[bi + 1];
+            const ax = [bNext[0] - bPrev[0], bNext[1] - bPrev[1], bNext[2] - bPrev[2]];
+            hb.tieBand(bp, ax, 0.0132, 0.0128, 0.0055, { reg: i % 2 === 0 ? REG.brass : REG.leather, det: i % 2 === 0 ? 2 : 4, flex: Math.pow(bi / segs, 1.5) * 0.80, ph, chest: true });
+          }
+        }
+      }
+      break;
+    }
+
+    // 25) KNIGHT'S PAGE (PAGEBOY) — classic historical medieval thick straight bangs & rounded curved-under collar cut
+    case 'pageboy': {
+      hb.scalp({ na: 22, nr: 6, off: 0.009, vol: 0.010 });
+      crownLocks(hb, sk, { count: 16, off: 0.0145, lift: 0.0055, w0: 0.023, elEnd: 0.82, whirl: 0.06, cam: 0.0078 });
+      hb.shell({ az0: 0.52, az1: TAU - 0.52, elTop: 0.80, off0: 0.010, flare: 0.018, tuck: 0.022, yEnd: (a) => 1.645 - 0.018 * (a / PI), flexMax: 0.42 });
+      // Thick straight rounded medieval pageboy perimeter locks
+      for (let i = 0; i < 22; i++) {
+        const az = 0.50 + (i / 21) * (TAU - 1.00);
+        const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+        const yEnd = 1.640 - 0.020 * (a / PI) + (h1(i + 19) - 0.5) * 0.008;
+        drapeLock(hb, sk, az, 0.94 + (i % 2) * 0.16, yEnd, {
+          segs: 6, off0: 0.0125 + (i % 2) * 0.0035, w0: 0.024, flare: 0.021, tuck: 0.024,
+          wave: 0.002, wFreq: 1.2, wPh: i, cam: 0.009, flex1: 0.44,
+        });
+      }
+      // Classic straight thick brow-skimming medieval fringe across the forehead
+      for (let i = 0; i < 11; i++) {
+        const az = -0.62 + (i / 10) * 1.24;
+        scalpLock(hb, sk, az * 0.82, 1.08, az, 0.28 + Math.abs(az) * 0.04, { segs: 4, off: 0.0155, lift: 0.0095, w0: 0.018, cam: 0.0078, flex1: 0.18, solid: true });
       }
       break;
     }

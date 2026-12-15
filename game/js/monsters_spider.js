@@ -2,7 +2,7 @@
 // Eight legs, each a two-bone IK chain planted on the terrain with an alternating-tetrapod gait (L1 R2 L3 R4 / R1 L2 R3 L4).
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, addLight } from './gfx.js';
-import { W, groundH, rawH, surfaceH, losClear, forestAt, roadDist, treesNear, isWater, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt } from './world.js';
+import { W, groundH, rawH, surfaceH, losClear, forestAt, roadDist, treesNear, isWater, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
 import { Cave } from './caves.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
@@ -506,7 +506,7 @@ function addPatch(x, z, refY = null) {
 }
 
 // ---------------- nests, the lair, Silk Wood shacks/ruins & Spider Cave ----------------
-const S = { nests: [], spiders: [], deco: [], conts: [], giant: null, lair: null, cave: null, caveHole: null, lights: [], cols: [], floors: [], spawns: [], seed: -1 };
+const S = { nests: [], spiders: [], deco: [], conts: [], giant: null, lair: null, cave: null, caveHole: null, shortcut: null, lights: [], cols: [], floors: [], spawns: [], seed: -1 };
 export const spiderState = S;
 const KINDS = ['wolf', 'wolf', 'black', 'pale'];
 
@@ -603,6 +603,7 @@ function cleanupLairAssets() {
   S.floors.length = 0;
   for (const sp of S.spawns) { const i = W.spawns.indexOf(sp); if (i >= 0) W.spawns.splice(i, 1); }
   S.spawns.length = 0;
+  if (S.shortcut) { S.shortcut.dispose(); S.shortcut = null; }
 }
 
 // Physical 3D iron-bound loot chest placed in shacks, ruins & Spider Cave larder
@@ -890,6 +891,55 @@ export function dressSpiders() {
         const by = cave.floorAt(bx, bz, b.y + 1.0) ?? b.y;
         boneAt(dec, bx, by, bz, r);
       }
+      // Guaranteed Rope-Hoist Shortcut from The Brood-Mother's Hollow back to the Spider Cave Entrance
+      const spOpen = (px2, pz2, ry0, clr = 0.55) => {
+        const fy = cave.floorAt(px2, pz2, ry0 + 0.9);
+        return fy !== null && cave.sdf(px2, fy + 0.85, pz2) <= -clr ? fy : null;
+      };
+      let botSc = null;
+      const bYaw = b.yaw ?? 0;
+      for (const rr of [9.0, 7.6, 10.2, 6.2]) {
+        for (let k = 0; k < 12; k++) {
+          const a = bYaw + 0.45 + (k / 12) * Math.PI * 2;
+          const sx = b.x + Math.sin(a) * rr, sz = b.z + Math.cos(a) * rr;
+          const sy = spOpen(sx, sz, b.y, 0.55);
+          if (sy === null) continue;
+          const ry = Math.atan2(b.x - sx, b.z - sz);
+          const lx = sx + Math.sin(ry) * 1.55, lz = sz + Math.cos(ry) * 1.55;
+          const ly = spOpen(lx, lz, sy, 0.45);
+          if (ly !== null) {
+            botSc = { x: sx, y: sy, z: sz, ry, landX: lx, landY: ly, landZ: lz, landYaw: ry, destName: "The Brood-Mother's Hollow" };
+            break;
+          }
+        }
+        if (botSc) break;
+      }
+      if (!botSc) {
+        const sx = b.x + Math.sin(bYaw + 0.5) * 7.5, sz = b.z + Math.cos(bYaw + 0.5) * 7.5;
+        const sy = cave.floorAt(sx, sz, b.y + 0.9) ?? b.y;
+        const ry = Math.atan2(b.x - sx, b.z - sz);
+        botSc = { x: sx, y: sy, z: sz, ry, landX: sx + Math.sin(ry) * 1.5, landY: b.y, landZ: sz + Math.cos(ry) * 1.5, landYaw: ry, destName: "The Brood-Mother's Hollow" };
+      }
+      const cap1 = cave.caps[Math.min(1, cave.caps.length - 1)];
+      const tmx = (cap1.a[0] + cap1.b[0]) * 0.5, tmz = (cap1.a[2] + cap1.b[2]) * 0.5, tmy = (cap1.fa + cap1.fb) * 0.5;
+      const tvx = cap1.b[0] - cap1.a[0], tvz = cap1.b[2] - cap1.a[2], tvl = Math.hypot(tvx, tvz) || 1;
+      const tpx = -tvz / tvl, tpz = tvx / tvl, offS = Math.min(1.6, cap1.r * 0.48);
+      let topX = tmx + tpx * offS, topZ = tmz + tpz * offS, topY = spOpen(topX, topZ, tmy, 0.45);
+      if (topY === null) { topX = tmx - tpx * offS; topZ = tmz - tpz * offS; topY = spOpen(topX, topZ, tmy, 0.45); }
+      if (topY === null) { topX = tmx; topZ = tmz; topY = cave.floorAt(tmx, tmz, tmy + 0.9) ?? tmy; }
+      const topRy = Math.atan2(tmx - topX, tmz - topZ);
+      const landY = spOpen(tmx, tmz, tmy, 0.4) ?? topY;
+      S.shortcut = addShortcutPair({
+        id: 'spider_cave:' + W.seed + ':rope_shortcut',
+        style: 'rope',
+        name: 'Hollow Rope-Hoist',
+        lockedLabel: 'Rope-Hoist (drop rope from the Hollow)',
+        unlockLabel: 'Drop rope hoist — unlock shortcut to Spider Cave Entrance',
+        toBotLabel: "Descend Rope-Hoist to Brood-Mother's Hollow",
+        toTopLabel: 'Climb Rope-Hoist to Spider Cave Entrance',
+        top: { x: topX, y: topY, z: topZ, ry: topRy, landX: tmx, landY, landZ: tmz, landYaw: Math.atan2(-tvx, -tvz), destName: 'Spider Cave Entrance' },
+        bot: botSc,
+      });
     }
 
     // 2. Wide Spider-Woods Canopy & Ground Dressing across the entire 56m Silk Wood territory!

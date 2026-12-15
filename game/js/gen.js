@@ -530,18 +530,32 @@ function* caveSite(s) {
         lbox(F, 'timber', 2.4, ry2 + 1.0, -1.6, 0.22, 2.0, 1.7, { rot: -0.35, col: [0.52, 0.42, 0.32, 0.2] }, true);
         addContainer(F, 2.1, ry2 + 1.0, -1.6, 'rack', 'armory');
       }
-      // Remember a clean spot in the Deep Grotto for the unlockable cave rope-hoist shortcut
-      const [shx, shz] = F.P(-2.8, -1.8), shy = openSpot(shx, shz, ay, 0.55);
-      const [slx, slz] = F.P(-1.7, -0.9), sly = openSpot(slx, slz, ay, 0.55);
-      if (shy !== null) {
-        const shRy = Math.atan2(sp.x - shx, sp.z - shz);
-        deepShortcutBot = {
-          x: shx, y: shy, z: shz, ry: shRy,
-          landX: sly !== null ? slx : shx + Math.sin(shRy) * 1.4,
-          landY: sly ?? shy,
-          landZ: sly !== null ? slz : shz + Math.cos(shRy) * 1.4,
-          landYaw: shRy, destName: 'Deep Cave Grotto',
-        };
+      // Guaranteed clean spot in the Deep Grotto for the cave's return rope-hoist shortcut (searches ring around altar so pillars/pools never suppress it)
+      const tryBot = (lx, lz, clr = 0.55) => {
+        const [bx, bz] = F.P(lx, lz), by = openSpot(bx, bz, ay, clr);
+        if (by === null) return null;
+        const ry = Math.atan2(sp.x - bx, sp.z - bz);
+        const lnx = bx + Math.sin(ry) * 1.45, lnz = bz + Math.cos(ry) * 1.45;
+        const lny = openSpot(lnx, lnz, by, 0.4);
+        return { x: bx, y: by, z: bz, ry, landX: lny !== null ? lnx : sp.x, landY: lny ?? ay, landZ: lny !== null ? lnz : sp.z, landYaw: ry, destName: 'Deep Cave Grotto' };
+      };
+      deepShortcutBot = tryBot(-2.8, -1.8, 0.55);
+      if (!deepShortcutBot) {
+        outerSc: for (const rr of [3.5, 4.6, 5.6, 2.9]) {
+          for (let k = 0; k < 12; k++) {
+            const a = -2.1 + (k / 12) * Math.PI * 2;
+            const lx = Math.cos(a) * rr, lz = Math.sin(a) * rr;
+            // Stay clear of altar props (-2.3..2.4, -1.9..0.8)
+            if (Math.abs(lx) < 2.2 && lz > -2.1 && lz < 1.3) continue;
+            const cand = tryBot(lx, lz, 0.5);
+            if (cand) { deepShortcutBot = cand; break outerSc; }
+          }
+        }
+      }
+      if (!deepShortcutBot) {
+        const [bx, bz] = F.P(-2.8, -1.8), by = cave.floorAt(bx, bz, ay + 0.9) ?? ay;
+        const ry = Math.atan2(sp.x - bx, sp.z - bz);
+        deepShortcutBot = { x: bx, y: by, z: bz, ry, landX: bx + Math.sin(ry) * 1.35, landY: ay, landZ: bz + Math.cos(ry) * 1.35, landYaw: ry, destName: 'Deep Cave Grotto' };
       }
       groundLoot(sp.x, ay + 1.28, sp.z, 'armory', 1);
       // grand deep grotto demi-boss (Grotto Stone-Troll or Barrow Sovereign) + 1 deep cave escort
@@ -595,28 +609,29 @@ function* caveSite(s) {
       }
     }
   }
-  // Unlockable Rope-Hoist Shortcut for long caves (Cave Mouth <-> Grand Deep Grotto)
-  if (deepShortcutBot && Math.hypot(deepShortcutBot.x - c.x, deepShortcutBot.z - c.z) > 20) {
-    const cap1 = cave.caps[Math.min(2, cave.caps.length - 1)];
+  // Guaranteed Rope-Hoist Shortcut at the end of EVERY cave (Deep Cave Grotto <-> Cave Entrance)
+  if (deepShortcutBot) {
+    const cap1 = cave.caps[Math.min(1, cave.caps.length - 1)];
     const tmx = (cap1.a[0] + cap1.b[0]) * 0.5, tmz = (cap1.a[2] + cap1.b[2]) * 0.5, tmy = (cap1.fa + cap1.fb) * 0.5;
     const tvx = cap1.b[0] - cap1.a[0], tvz = cap1.b[2] - cap1.a[2], tvl = Math.hypot(tvx, tvz) || 1;
     const tpx = -tvz / tvl, tpz = tvx / tvl;
-    const offS = Math.min(1.5, cap1.r * 0.48);
-    let topX = tmx + tpx * offS, topZ = tmz + tpz * offS, topY = openSpot(topX, topZ, tmy, 0.5);
-    if (topY === null) { topX = tmx - tpx * offS; topZ = tmz - tpz * offS; topY = openSpot(topX, topZ, tmy, 0.5); }
-    if (topY === null) { topX = tmx; topZ = tmz; topY = openSpot(tmx, tmz, tmy, 0.4) ?? tmy; }
+    const offS = Math.min(1.45, cap1.r * 0.46);
+    let topX = tmx + tpx * offS, topZ = tmz + tpz * offS, topY = openSpot(topX, topZ, tmy, 0.45);
+    if (topY === null) { topX = tmx - tpx * offS; topZ = tmz - tpz * offS; topY = openSpot(topX, topZ, tmy, 0.45); }
+    if (topY === null) { topX = tmx; topZ = tmz; topY = openSpot(tmx, tmz, tmy, 0.3) ?? (cave.floorAt(tmx, tmz, tmy + 0.9) ?? tmy); }
     const topRy = Math.atan2(tmx - topX, tmz - topZ);
-    const landY = openSpot(tmx, tmz, tmy, 0.45) ?? topY;
+    const landY = openSpot(tmx, tmz, tmy, 0.4) ?? topY;
+    const outYaw = Math.atan2(-tvx, -tvz); // face outward toward cave mouth daylight on arrival
     const caveKey = (s.id ?? ('cave_' + Math.round(c.x) + '_' + Math.round(c.z))) + ':rope_shortcut';
     addShortcutPair({
       id: caveKey,
       style: 'rope',
       name: 'Cave Rope-Hoist',
       lockedLabel: 'Rope-Hoist (drop rope from deep grotto)',
-      unlockLabel: 'Drop rope hoist — unlock shortcut to Cave Mouth',
+      unlockLabel: 'Drop rope hoist — unlock shortcut to Cave Entrance',
       toBotLabel: 'Descend Rope-Hoist to Deep Grotto',
       toTopLabel: 'Climb Rope-Hoist to Cave Entrance',
-      top: { x: topX, y: topY, z: topZ, ry: topRy, landX: tmx, landY, landZ: tmz, landYaw: Math.atan2(tvx, tvz), destName: 'Cave Entrance' },
+      top: { x: topX, y: topY, z: topZ, ry: topRy, landX: tmx, landY, landZ: tmz, landYaw: outYaw, destName: 'Cave Entrance' },
       bot: deepShortcutBot,
     });
   }

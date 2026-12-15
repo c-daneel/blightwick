@@ -249,10 +249,13 @@ function buildHairBust(hair, beard, sex = 'm') {
   for (let i = 0; i < 10; i++) hairStep(rig, 0.03);
   const root = new THREE.Group();
   root.add(rig.root);
+  const isBeard = beard && beard !== 'none';
   return {
     root,
     showFloor: false,
-    focusBox: new THREE.Box3(new THREE.Vector3(-0.32, 1.32, -0.32), new THREE.Vector3(0.32, 1.98, 0.32)),
+    focusBox: isBeard
+      ? new THREE.Box3(new THREE.Vector3(-0.20, 1.42, -0.20), new THREE.Vector3(0.20, 1.91, 0.20))
+      : new THREE.Box3(new THREE.Vector3(-0.30, 1.34, -0.30), new THREE.Vector3(0.30, 1.96, 0.30)),
     cleanup: () => rig.dispose(),
   };
 }
@@ -837,21 +840,32 @@ function discoverAllEntries() {
   }
 
   // 6. HAIRSTYLES & BEARDS (auto-discovered from HAIRS & BEARDS)
+  const PRETTY_HAIR = {
+    slickback: 'Swept Back', pageboy: "Knight's Page", halfup: 'Half-Up', highponytail: 'High Ponytail',
+    topknot: 'Topknot', twinbuns: 'Twin Buns', twinbraids: 'Twin Braids', sidebraid: 'Side Braid',
+    crownedbraid: 'Crown Braid', vikingbraid: 'Warrior Braid', dreadlocks: 'Locs',
+  };
+  const PRETTY_BEARD = {
+    none: 'Clean-Shaven', vandyke: 'Van Dyke', muttonchops: 'Mutton Chops',
+    short: 'Short Beard', full: 'Full Beard', forked: 'Forked Beard', braided: 'Braided Beard', long: 'Long Beard',
+  };
   for (const h of HAIRS) {
+    const label = PRETTY_HAIR[h] || titleCase(h);
     all.push({
       uid: `hair:${h}`, cat: 'hair', sub: 'hairstyles', id: `hair/${h}`,
-      name: `Hair — ${titleCase(h)}`, badge: 'hair', stats: '4-angle bust preview',
+      name: `Hair — ${label}`, badge: 'hair', stats: '4-angle bust preview',
       desc: 'Character hairstyle with lightweight strand physics.',
-      kv: [['Style', titleCase(h)]], wearable: true,
+      kv: [['Style', label]], wearable: true,
       build: (opts = {}) => buildHairBust(h, 'none', opts.sex || (state.wear === 'mannequin-f' ? 'f' : 'm')),
     });
   }
   for (const b of BEARDS) {
+    const label = PRETTY_BEARD[b] || titleCase(b);
     all.push({
       uid: `beard:${b}`, cat: 'hair', sub: 'beards', id: `beard/${b}`,
-      name: `Beard — ${titleCase(b)}`, badge: 'beard', stats: '4-angle bust preview',
+      name: `Beard — ${label}`, badge: 'beard', stats: '4-angle bust preview',
       desc: 'Character facial hair style.',
-      kv: [['Beard', titleCase(b)]],
+      kv: [['Beard', label]],
       build: () => buildHairBust('short', b, 'm'),
     });
   }

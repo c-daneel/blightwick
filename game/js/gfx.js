@@ -526,6 +526,8 @@ export function charMaterial() {
         vec3 hDisp = uHairSway.xyz + uHairWind.xyz * (0.45 + 0.55 * hWave) + vec3(hWave * uHairSway.w * 0.017, 0.0, -abs(hWave) * uHairSway.w * 0.011);
         // keep back hair / braids / ponytails from ever swinging forward through the neck or torso
         if (hBias < -0.25) hDisp.z = min(hDisp.z, 0.006);
+        // keep front-hanging long beards & shoulder braids from ever swinging backward into the chest/neck
+        if (hBias > 0.65) hDisp.z = max(hDisp.z, -0.004);
         // keep side locks gliding outward & back around the shoulders instead of cutting inward
         float hSideIn = (1.0 - abs(hBias)) * max(0.0, -sign(position.x) * hDisp.x);
         hDisp.x += sign(position.x) * hSideIn * 0.72;

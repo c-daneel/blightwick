@@ -208,14 +208,37 @@ export function floorAt(x, z, y) {
 }
 // caves (caves.js) register here. Underground, a cave answers for the ground and the walls; on the surface nothing changes.
 export const CAVES = [];
-function caveFloor(x, z, y) {
-  for (const c of CAVES) { const b = c.bounds; if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue; const f = c.floorAt(x, z, y); if (f !== null) return f; }
+export function caveFloorAt(x, z, y) {
+  for (const c of CAVES) {
+    const b = c.bounds;
+    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
+    const f = c.floorAt(x, z, y);
+    if (f !== null) return f;
+  }
   return null;
+}
+export function caveSdfAt(x, y, z) {
+  let best = 4;
+  for (const c of CAVES) {
+    const b = c.bounds;
+    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2 || y > b.y1 + 2) continue;
+    const d = c.sdf(x, y, z);
+    if (d < best) best = d;
+  }
+  return best;
 }
 // is a body with feet at y inside a cave here? (under the land, or in a cave mouth's hole)
 export function inCaveAt(x, z, y) {
   if (!CAVES.length) return false;
-  for (const c of CAVES) { const b = c.bounds; if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue; if (c.sdf(x, y + 0.9, z) < 0 && (terrainH(x, z) > y + 1.2 || holeAt(x, z))) return true; }
+  const t = terrainH(x, z), hole = holeAt(x, z);
+  for (const c of CAVES) {
+    const b = c.bounds;
+    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2.5 || y > b.y1 + 2.5) continue;
+    if (t <= y + 1.2 && !hole) continue;
+    const d = c.sdf(x, y + 0.9, z);
+    // Deep under hillside rock, tolerate slight grazing against rough walls/props so jumping or wall-brushing never flickers inCave false
+    if (d < (t > y + 2.4 ? 0.35 : 0)) return true;
+  }
   return false;
 }
 // the ground under a point: pass the feet's height (y) where a body may be underground, so a cave's floor is found
@@ -223,17 +246,96 @@ export function groundH(x, z, y) {
   const t = terrainH(x, z);
   const fl = floorAt(x, z, y);
   if (y !== undefined && CAVES.length && (t > y + 1.2 || holeAt(x, z))) {
-    const f = caveFloor(x, z, y);
+    const f = caveFloorAt(x, z, y);
     if (f !== null) return Math.max(f, fl);
   }
   return Math.max(t, fl);
 }
-// how far along a segment (0..1) before it runs into cave rock, for a camera underground
-export function caveRay(ax, ay, az, bx, by, bz) {
+// how far along a segment (0..1) before it runs into cave rock or uncut hillside roof (pad = rock clearance buffer, 0.05 for projectiles, ~0.30 for camera)
+export function caveRay(ax, ay, az, bx, by, bz, pad = 0.05) {
   if (!CAVES.length) return 1;
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1e-4) return 1;
+  const steps = clamp(Math.ceil(dist / 0.16), 12, 56);
+  const thresh = -pad;
+  const roofPad = Math.max(0.08, pad * 0.72);
   let hit = 1;
-  for (const c of CAVES) { const B = c.bounds; if (ax < B.x0 || ax > B.x1 || az < B.z0 || az > B.z1) continue;
-    for (let i = 1; i <= 20; i++) { const t = i / 20; if (c.sdf(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t) > -0.35) { hit = Math.min(hit, (i - 1) / 20); break; } } }
+  // Prevent rays from piercing solid uncut hillside terrain (roof from below or slope from above) while allowing clean passage through cut cave mouths
+  const s0 = ay - surfaceH(ax, az);
+  let underRoof = s0 < 0, prevT = 0;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+    const sh = surfaceH(px, pz), s = py - sh, inH = !!holeAt(px, pz, sh);
+    if (underRoof) {
+      if (s > -roofPad) {
+        if (!inH) {
+          let lo = prevT, hi = t;
+          for (let k = 0; k < 5; k++) {
+            const m = (lo + hi) * 0.5;
+            const mx = ax + dx * m, my = ay + dy * m, mz = az + dz * m, msh = surfaceH(mx, mz);
+            if (my - msh > -roofPad && !holeAt(mx, mz, msh)) hi = m; else lo = m;
+          }
+          hit = Math.min(hit, lo);
+          break;
+        } else if (s > 0.08) {
+          underRoof = false;
+        }
+      }
+    } else {
+      if (s < roofPad && !inH) {
+        let lo = prevT, hi = t;
+        for (let k = 0; k < 5; k++) {
+          const m = (lo + hi) * 0.5;
+          const mx = ax + dx * m, my = ay + dy * m, mz = az + dz * m, msh = surfaceH(mx, mz);
+          if (my - msh < roofPad && !holeAt(mx, mz, msh)) hi = m; else lo = m;
+        }
+        hit = Math.min(hit, lo);
+        break;
+      } else if (s < -0.08 && inH) {
+        underRoof = true;
+      }
+    }
+    prevT = t;
+  }
+  for (const c of CAVES) {
+    const B = c.bounds;
+    if (Math.max(ax, bx) < B.x0 || Math.min(ax, bx) > B.x1 || Math.max(az, bz) < B.z0 || Math.min(az, bz) > B.z1) continue;
+    if (Math.max(ay, by) < B.y0 - 2 || Math.min(ay, by) > B.y1 + 2) continue;
+    let prevD = c.sdf(ax, ay, az);
+    if (prevD > 0.65 && surfaceH(ax, az) > ay - 0.08) continue;
+    let prevT = 0;
+    // If origin starts in the wall/ceiling padding zone (e.g. player leaning near a pillar or arch), let rays moving OUT into open air escape instead of slamming to t = 0
+    let escaping = prevD > thresh;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (t >= hit) break;
+      const px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+      const d = c.sdf(px, py, pz);
+      const underLand = surfaceH(px, pz) > py - 0.08;
+      if (escaping) {
+        if (d <= thresh) { escaping = false; prevD = d; prevT = t; continue; }
+        if (i <= 4 && d < -0.06 && d <= prevD + 0.005) { prevD = d; prevT = t; continue; }
+        if (!underLand) { prevD = d; prevT = t; continue; }
+        hit = Math.min(hit, prevT);
+        break;
+      }
+      if (d > thresh) {
+        // Ignore phantom positive SDF outside a cave mouth where rock mesh is clipped above the hillside surface
+        if (!underLand) { prevD = d; prevT = t; continue; }
+        // Binary-refine the crossing for millimeter-smooth camera motion with no stair-stepping
+        let lo = prevT, hi = t;
+        for (let k = 0; k < 5; k++) {
+          const m = (lo + hi) * 0.5;
+          if (c.sdf(ax + dx * m, ay + dy * m, az + dz * m) > thresh) hi = m; else lo = m;
+        }
+        hit = Math.min(hit, lo);
+        break;
+      }
+      prevD = d; prevT = t;
+    }
+  }
   return hit;
 }
 // what the feet can rest on: ground, floors, and the tops of props/stairs at or below the feet
@@ -320,12 +422,14 @@ export function moveCircle(p, r, y, h = 1.75, ref = null) {
   return hit;
 }
 // 3D segment vs colliders (camera, line of sight). returns hit fraction 0..1
-export function rayCast(ox, oy, oz, ex, ey, ez) {
+export function rayCast(ox, oy, oz, ex, ey, ez, skipThin = false) {
   const list = queryCols(Math.min(ox, ex) - 0.5, Math.min(oz, ez) - 0.5, Math.max(ox, ex) + 0.5, Math.max(oz, ez) + 0.5);
   let best = 1;
   const dx = ex - ox, dy = ey - oy, dz = ez - oz;
   for (const o of list) {
     if (o.tag === 'gate') continue;
+    // Camera rays skip slim non-wall posts (cave/mine timber arches, fences, signposts) so sweeping past a post doesn't slam the camera in
+    if (skipThin && o.tag !== 'wall' && o.hx < 0.28 && o.hz < 0.28) continue;
     const rx = ox - o.x, rz = oz - o.z;
     const lox = rx * o.c - rz * o.s, loz = rx * o.s + rz * o.c;
     const ldx = dx * o.c - dz * o.s, ldz = dx * o.s + dz * o.c;
@@ -460,12 +564,12 @@ export function addContainer(F, lx, y, lz, kind, table, extra = {}) {
 // Builds a paired lift / mine hoist / rope-hoist station at both `top` (near entrance) and `bot` (deep inside).
 // Locked from the entrance until released from deep within; once unlocked, persists in G.unlockedDoors and allows
 // two-way traversal between entrance and deep area.
-export function buildShortcutMesh(style, unlocked) {
+export function buildShortcutMesh(style, unlocked, lit = unlocked) {
   const grp = new THREE.Group();
   const frameB = new Builder(), lockB = new Builder(), openB = new Builder();
   const IRON = [0.28, 0.30, 0.34, 0.35], IRON2 = [0.38, 0.40, 0.44, 0.4], WOOD = [0.46, 0.34, 0.22, 0.4], ROPE = [0.64, 0.54, 0.36, 0.45], BRASS = [0.76, 0.60, 0.24, 0.5];
   if (style === 'lift') {
-    frameB.box('stone', 0, 0.14, 0, 2.2, 0.28, 1.5, 0, { col: [0.46, 0.44, 0.42, 0.3] });
+    frameB.box('stone', 0, -0.06, 0, 2.2, 0.68, 1.5, 0, { col: [0.46, 0.44, 0.42, 0.3] });
     for (const sx of [-0.95, 0.95]) {
       frameB.box('metal', sx, 1.65, -0.52, 0.14, 3.0, 0.14, 0, { col: IRON });
       frameB.box('metal', sx, 1.65, 0.52, 0.14, 3.0, 0.14, 0, { col: IRON });
@@ -481,7 +585,7 @@ export function buildShortcutMesh(style, unlocked) {
     for (const sx of [-0.42, 0.42]) openB.box('metal', sx, 1.68, -0.1, 0.07, 2.75, 0.07, 0, { col: IRON2 });
     openB.box('metal', 1.25, 1.15, 0.62, 0.06, 0.06, 0.62, 0, { col: BRASS });
   } else if (style === 'hoist') {
-    frameB.box('planks', 0, 0.10, 0, 2.1, 0.20, 1.4, 0, { col: WOOD });
+    frameB.box('planks', 0, -0.10, 0, 2.1, 0.60, 1.4, 0, { col: WOOD });
     for (const sx of [-0.92, 0.92]) frameB.box('timber', sx, 1.55, 0, 0.20, 3.0, 0.20, 0, { col: WOOD });
     frameB.box('timber', 0, 3.02, 0, 2.25, 0.22, 0.26, 0, { col: WOOD });
     frameB.cyl('timber', 0, 2.48, 0, 0.22, 1.7, 8, { top: true, col: [0.54, 0.40, 0.26, 0.4] });
@@ -492,7 +596,7 @@ export function buildShortcutMesh(style, unlocked) {
     openB.box('planks', 0, 0.45, 0, 1.25, 0.56, 0.92, 0, { col: WOOD });
     for (const sx of [-0.58, 0.58]) openB.box('metal', sx, 0.88, 0, 0.05, 0.42, 0.86, 0, { col: IRON2 });
   } else {
-    frameB.box('stone', 0, 0.10, 0, 1.7, 0.20, 1.2, 0, { col: [0.46, 0.44, 0.42, 0.3] });
+    frameB.box('stone', 0, -0.10, 0, 1.7, 0.60, 1.2, 0, { col: [0.46, 0.44, 0.42, 0.3] });
     for (const sx of [-0.72, 0.72]) frameB.box('timber', sx, 1.45, 0, 0.18, 2.8, 0.18, 0, { col: WOOD });
     frameB.box('timber', 0, 2.82, 0, 1.85, 0.20, 0.22, 0, { col: WOOD });
     frameB.box('metal', 0, 2.66, 0.14, 0.26, 0.18, 0.18, 0, { col: IRON2 });
@@ -512,7 +616,7 @@ export function buildShortcutMesh(style, unlocked) {
   const lockGrp = addBuilt(lockB);
   const openGrp = addBuilt(openB);
   const lampY = style === 'rope' ? 2.52 : 2.74;
-  const lampMat = new THREE.MeshBasicMaterial({ color: unlocked ? 0xffb44a : 0x2e2620 });
+  const lampMat = new THREE.MeshBasicMaterial({ color: lit ? 0xffb44a : 0x2e2620 });
   const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.22), lampMat);
   lamp.position.set(style === 'rope' ? -0.58 : -0.78, lampY, 0.32);
   grp.add(lamp);
@@ -524,17 +628,20 @@ export function buildShortcutMesh(style, unlocked) {
 export function addShortcutPair(opt) {
   const { id, style = 'lift', top, bot, name = 'Shortcut' } = opt;
   const unlocked0 = !!(G.unlockedDoors && G.unlockedDoors.has(id));
+  const cleanups = [];
   const mkNode = (pt, isUnlockSide, dstPt, label, lockedLabel, unlockLabel) => {
-    const built = buildShortcutMesh(style, unlocked0);
+    // Deep/unlock side keeps its warm lantern lit even before unlocking so players spot the escape hoist in dark caverns
+    const lit0 = unlocked0 || isUnlockSide;
+    const built = buildShortcutMesh(style, unlocked0, lit0);
     built.grp.position.set(pt.x, pt.y, pt.z);
     built.grp.rotation.y = pt.ry || 0;
     ownScene(built.grp);
     const lx = pt.x + Math.sin(pt.ry || 0) * 0.65, lz = pt.z + Math.cos(pt.ry || 0) * 0.65;
     const light = addLight(lx, pt.y + built.lampY - 0.1, lz, 0xffa842, 11, 1.05, true);
-    light.on = unlocked0;
+    light.on = lit0;
     W.braziers.push(light);
     const cx = pt.x - Math.sin(pt.ry || 0) * 0.35, cz = pt.z - Math.cos(pt.ry || 0) * 0.35;
-    addCol(cx, cz, 0.95, 0.35, pt.ry || 0, pt.y, pt.y + 2.8);
+    const col = addCol(cx, cz, 0.95, 0.35, pt.ry || 0, pt.y, pt.y + 2.8);
     const node = {
       x: pt.x + Math.sin(pt.ry || 0) * 0.55,
       y: pt.y + 1.1,
@@ -560,11 +667,21 @@ export function addShortcutPair(opt) {
         node.unlocked = on;
         built.lockGrp.visible = !on;
         built.openGrp.visible = on;
-        built.lampMat.color.setHex(on ? 0xffb44a : 0x2e2620);
-        light.on = on;
+        const lit = on || isUnlockSide;
+        built.lampMat.color.setHex(lit ? 0xffb44a : 0x2e2620);
+        light.on = lit;
       },
     };
     W.inter.push(node);
+    cleanups.push(() => {
+      scene.remove(built.grp);
+      built.grp.traverse((o) => { if (o.geometry) o.geometry.dispose?.(); });
+      built.lampMat.dispose?.();
+      removeCol(col);
+      const li = G.lights.indexOf(light); if (li >= 0) G.lights.splice(li, 1);
+      const bi = W.braziers.indexOf(light); if (bi >= 0) W.braziers.splice(bi, 1);
+      const ii = W.inter.indexOf(node); if (ii >= 0) W.inter.splice(ii, 1);
+    });
     return node;
   };
   const topNode = mkNode(
@@ -588,7 +705,7 @@ export function addShortcutPair(opt) {
   };
   topNode.unlock = doUnlock;
   botNode.unlock = doUnlock;
-  return { topNode, botNode };
+  return { topNode, botNode, dispose: () => { for (const fn of cleanups) fn(); } };
 }
 const CONT = {
   chest: { name: 'Chest', w: 6, h: 4 }, crate: { name: 'Crate', w: 5, h: 4 }, barrel: { name: 'Barrel', w: 4, h: 3 },
