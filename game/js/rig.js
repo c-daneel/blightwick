@@ -24,16 +24,25 @@ export const HAIRS = [
 export const BEARDS = [
   'none', 'stubble', 'moustache', 'vandyke', 'goatee', 'muttonchops', 'short', 'full', 'forked', 'braided', 'long',
 ];
+// Natural Realistic male body proportions (Style A): replaces the narrow-torso / wide coat-hanger shoulder base fit
+// with natural angled trapezius slopes, fuller ribcage closing the armpit gap, ±19.4cm shoulders, and balanced arms/legs.
+const MALE_SHAPE = {
+  sh: 0.194, shDrop: -0.022, trapLift: 0.018, neckW: 1.07,
+  chestW: 1.24, ribW: 1.15, waistW: 1.04, hipW: 1.00,
+  chestD: 1.09, waistD: 1.00, hipD: 1.00, pecFwd: 0.012, backPush: 0.008,
+  deltX: 0.96, deltZ: 0.90, armX: 1.06, armZ: 1.08, foreScale: 1.04,
+  thx: 0.100, thighScale: 1.08, calfScale: 1.08,
+};
 export function rigSpec(look = {}) {
   const f = look.sex === 'f', bk = look.build === 'slim' ? 0.92 : look.build === 'stout' ? 1.13 : 1;
-  const sh = f ? 0.19 : 0.21, thx = f ? 0.105 : 0.1;
+  const sh = f ? 0.19 : MALE_SHAPE.sh, shY = f ? 0.22 : 0.22 + MALE_SHAPE.shDrop, thx = f ? 0.105 : MALE_SHAPE.thx;
   const D = {
     chestW: (f ? 0.35 : 0.4) * bk, chestD: (f ? 0.2 : 0.22) * (bk > 1 ? 1.08 : bk), waistW: (f ? 0.27 : 0.32) * bk, waistD: 0.19 * (bk > 1 ? 1.15 : bk),
     hipW: (f ? 0.37 : 0.34) * (bk > 1 ? 1.06 : bk < 1 ? 0.95 : 1), arm: (f ? 0.095 : 0.11) * (bk > 1 ? 1.1 : bk < 1 ? 0.92 : 1), thigh: (f ? 0.16 : 0.155) * (bk > 1 ? 1.08 : bk < 1 ? 0.93 : 1), sh, thx,
   };
   const bones = BONES.map(([n, p, pos]) => [n, p, pos.slice()]);
   const setB = (n, pos) => { bones[BI[n]][2] = pos; };
-  setB('lUA', [sh, 0.22, 0]); setB('rUA', [-sh, 0.22, 0]); setB('lTh', [thx, -0.04, 0]); setB('rTh', [-thx, -0.04, 0]);
+  setB('lUA', [sh, shY, 0]); setB('rUA', [-sh, shY, 0]); setB('lTh', [thx, -0.04, 0]); setB('rTh', [-thx, -0.04, 0]);
   const a = D.arm, t = D.thigh, hw = f ? 0.18 : 0.19, hd = f ? 0.2 : 0.21;
   D.hw = hw; D.hd = hd;
   const parts = [
@@ -258,27 +267,30 @@ export function neckField(lift = 0) {
 function faceMarks(b) {
   if (CH.faceMarks) return CH.faceMarks;
   const P = b.pos, S = b.si, W = b.sw, w8 = W instanceof Uint8Array ? 1 / 255 : 1, n = b.count;
-  let noseY = 1.73, noseZ = 0.115, chinY = 1.645, chinZ = 0.095, headTop = 1.86;
-  let bestNose = -9, bestChin = 9;
+  let noseY = 1.709, noseZ = 0.147, chinY = 1.654, chinZ = 0.130, headTop = 1.86;
+  let bestNose = -9, bestChin = -9;
   for (let v = 0; v < n; v++) {
     let hw = 0; for (let k = 0; k < 4; k++) if (S[v * 4 + k] === BI.head) hw += W[v * 4 + k] * w8;
     if (hw < 0.5) continue;
     const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
     if (y > headTop) headTop = y;
     if (Math.abs(x) < 0.015 && y > 1.70 && y < 1.77 && z > bestNose) { bestNose = z; noseY = y; noseZ = z; }
-    if (Math.abs(x) < 0.02 && z > 0.065 && y > 1.615 && y < 1.675 && y < bestChin) { bestChin = y; chinY = y; chinZ = z; }
+    // Front-most point of the chin pad (below the lower lip, excluding the under-chin/throat)
+    if (Math.abs(x) < 0.018 && y > 1.636 && y < 1.658 && z > bestChin) { bestChin = z; chinY = y; chinZ = z; }
   }
-  return (CH.faceMarks = { noseY, noseZ, chinY, chinZ, headTop });
+  const mouthY = chinY + (noseY - chinY) * 0.45;
+  const mouthZ = noseZ - 0.013;
+  return (CH.faceMarks = { noseY, noseZ, chinY, chinZ, mouthY, mouthZ, headTop });
 }
 function faceDelta(x, y, z, M, F) {
   const G = (dx, dy, dz, rx, ry, rz) => Math.exp(-((dx / rx) ** 2 + (dy / ry) ** 2 + (dz / rz) ** 2));
   const ax = Math.abs(x), sx = Math.sign(x);
   let ox = 0, oy = 0, oz = 0;
   // jaw width
-  if (F.jawW) { const w = G(ax - 0.062, y - (M.chinY + 0.032), z - 0.035, 0.042, 0.036, 0.055); ox += sx * F.jawW * 0.014 * w; oz += F.jawW * 0.004 * w; }
+  if (F.jawW) { const w = G(ax - 0.062, y - (M.chinY + 0.012), z - 0.042, 0.042, 0.036, 0.055); ox += sx * F.jawW * 0.014 * w; oz += F.jawW * 0.004 * w; }
   // chin length & prominence
   if (F.chinL || F.chinZ) {
-    const w = G(x, y - M.chinY, z - M.chinZ, 0.04, 0.028, 0.042);
+    const w = G(x, y - M.chinY, z - M.chinZ, 0.038, 0.026, 0.04);
     oy -= (F.chinL || 0) * 0.014 * w;
     oz += (F.chinZ || 0) * 0.016 * w;
   }
@@ -309,12 +321,20 @@ function faceDelta(x, y, z, M, F) {
     ox += sx * F.cheek * 0.012 * w;
     oz += F.cheek * 0.009 * w;
   }
-  // mouth width & lip fullness
+  // mouth width & lip fullness (anchored to the actual lip parting seam M.mouthY / M.mouthZ)
   if (F.mouthW || F.lipF) {
-    const my = (M.chinY + M.noseY) * 0.48 + 0.004, mz = M.noseZ - 0.012;
-    const w = G(x, y - my, z - mz, 0.034, 0.018, 0.03);
-    if (F.mouthW) ox += sx * F.mouthW * 0.009 * w * Math.min(1, ax / 0.018);
-    if (F.lipF) { oz += F.lipF * 0.009 * w; oy += Math.sign(y - my) * F.lipF * 0.004 * w; }
+    const my = M.mouthY, mz = M.mouthZ;
+    if (F.mouthW) {
+      const wW = G(x, y - my, z - mz, 0.033, 0.013, 0.024);
+      const dx = x * F.mouthW * 0.38 * wW;
+      ox += dx;
+      oz -= Math.abs(dx) * (F.mouthW > 0 ? 0.18 : -0.05);
+    }
+    if (F.lipF) {
+      const wL = G(x, y - my, z - mz, 0.021, 0.0105, 0.018);
+      oz += F.lipF * 0.0055 * wL;
+      oy += (y - my) * F.lipF * 0.44 * wL;
+    }
   }
   return [ox, oy, oz];
 }
@@ -355,6 +375,86 @@ function warpBeard(part, F) {
   }
   return recomputePartNormals({ ...part, pos: o });
 }
+function applyMaleShape(b, pos, nrm) {
+  const cfg = MALE_SHAPE, n = b.count, S = b.si, W = b.sw, w8 = W instanceof Uint8Array ? 1 / 255 : 1;
+  const sn0 = smoothNormals(pos, b.index, b.src);
+  const G1 = (d, r) => Math.exp(-((d / r) ** 2));
+  for (let v = 0; v < n; v++) {
+    let x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+    const ax = Math.abs(x);
+    let wCore = 0, wHead = 0, wArmL = 0, wArmR = 0, wLegL = 0, wLegR = 0, wHand = 0;
+    for (let k = 0; k < 4; k++) {
+      const bi = S[v * 4 + k], w = W[v * 4 + k] * w8;
+      if (w <= 0) continue;
+      if (bi === BI.root || bi === BI.hips || bi === BI.spine || bi === BI.chest) wCore += w;
+      else if (bi === BI.head) wHead += w;
+      else if (bi === BI.lUA || bi === BI.lFA || bi === BI.lHand) { wArmL += w; if (bi === BI.lHand) wHand += w; }
+      else if (bi === BI.rUA || bi === BI.rFA || bi === BI.rHand) { wArmR += w; if (bi === BI.rHand) wHand += w; }
+      else if (bi === BI.lTh || bi === BI.lSh) wLegL += w;
+      else if (bi === BI.rTh || bi === BI.rSh) wLegR += w;
+    }
+    const wArm = wArmL + wArmR, wLeg = wLegL + wLegR;
+    const belowHead = 1 - smooth(1.59, 1.635, y);
+
+    // 1. Torso ribcage, chest/lats, waist & hips (smoothly closes armpit gap while keeping head untouched)
+    const torsoMask = (wCore + wLeg * 0.25) * belowHead * (1 - wArm * 0.55);
+    if (torsoMask > 1e-4 && y > 0.78 && y < 1.62) {
+      const gChest = G1(y - 1.38, 0.125), gRib = G1(y - 1.22, 0.105), gWaist = G1(y - 1.07, 0.095), gHip = G1(y - 0.91, 0.11);
+      const scaleX = 1 + (cfg.chestW - 1) * gChest + (cfg.ribW - 1) * gRib + (cfg.waistW - 1) * gWaist + (cfg.hipW - 1) * gHip;
+      const scaleZ = 1 + (cfg.chestD - 1) * gChest + (cfg.waistD - 1) * gWaist + (cfg.hipD - 1) * gHip;
+      x += x * (scaleX - 1) * torsoMask;
+      z += (z - 0.01) * (scaleZ - 1) * torsoMask;
+      if (cfg.pecFwd && z > 0.015) {
+        const pecW = G1(y - 1.37, 0.078) * smooth(0.015, 0.085, z) * (1 - smooth(0.115, 0.19, ax));
+        z += cfg.pecFwd * pecW * torsoMask;
+      }
+      if (cfg.backPush && z < -0.01) {
+        const bkW = G1(y - 1.39, 0.095) * smooth(-0.01, -0.075, z) * (1 - smooth(0.12, 0.20, ax));
+        z -= cfg.backPush * bkW * torsoMask;
+      }
+    }
+    // 2. Neck collar & natural diagonal trapezius slope (eliminates flat horizontal coat-hanger shoulder shelf)
+    if (y > 1.46 && y < 1.635) {
+      const nkW = G1(y - 1.585, 0.042) * (1 - smooth(0.055, 0.105, ax)) * (1 - wArm);
+      if (nkW > 1e-4) {
+        x += x * (cfg.neckW - 1) * nkW;
+        z += (z + 0.01) * (cfg.neckW - 1) * 0.75 * nkW;
+      }
+      const trapX = smooth(0.045, 0.085, ax) * (1 - smooth(0.115, 0.185, ax));
+      y += cfg.trapLift * trapX * G1(y - 1.545, 0.050) * (1 - wHead * 0.5);
+      y += cfg.shDrop * smooth(0.125, 0.195, ax) * G1(y - 1.525, 0.065) * (1 - wArm);
+    }
+    // 3. Arms: track ±cfg.sh / shDrop with lUA/rUA bones & natural deltoid/bicep/forearm girth (hands untouched)
+    if (wArm > 1e-4) {
+      const armSide = wArmL >= wArmR ? 1 : -1;
+      const dxArm = x - armSide * 0.21;
+      const notHand = smooth(0.985, 1.045, y) * (1 - wHand);
+      const gDelt = G1(y - 1.465, 0.070), gBicep = G1(y - 1.32, 0.100), gFore = G1(y - 1.12, 0.095);
+      const sAx = 1 + ((cfg.deltX - 1) * gDelt + (cfg.armX - 1) * gBicep + (cfg.foreScale - 1) * gFore) * notHand;
+      const sAz = 1 + ((cfg.deltZ - 1) * gDelt + (cfg.armZ - 1) * gBicep + (cfg.foreScale - 1) * gFore) * notHand;
+      x += (armSide * cfg.sh + dxArm * sAx - x) * wArm;
+      y += cfg.shDrop * wArm;
+      z += (z * sAz - z) * wArm;
+    }
+    // 4. Legs: balanced thighs & calves (ankles & feet untouched)
+    if (wLeg > 1e-4) {
+      const legSide = wLegL >= wLegR ? 1 : -1;
+      const dxL = x - legSide * 0.10;
+      const notFoot = smooth(0.085, 0.165, y);
+      const sLeg = 1 + ((cfg.thighScale - 1) * G1(y - 0.72, 0.19) + ((cfg.thighScale + cfg.calfScale) * 0.5 - 1) * 0.55 * G1(y - 0.49, 0.065) + (cfg.calfScale - 1) * G1(y - 0.34, 0.13)) * notFoot;
+      x += (legSide * cfg.thx + dxL * sLeg - x) * wLeg;
+      z += (z * sLeg - z) * wLeg;
+    }
+    pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z;
+  }
+  const sn1 = smoothNormals(pos, b.index, b.src);
+  for (let v = 0; v < n; v++) {
+    const i = v * 3;
+    let nx = nrm[i] + (sn1[i] - sn0[i]), ny = nrm[i + 1] + (sn1[i + 1] - sn0[i + 1]), nz = nrm[i + 2] + (sn1[i + 2] - sn0[i + 2]);
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nrm[i] = nx / l; nrm[i + 1] = ny / l; nrm[i + 2] = nz / l;
+  }
+}
 export function bodyFor(look) {
   if (look.kind && FOES.m[look.kind]) {
     const b = FOES.m[look.kind];
@@ -373,6 +473,7 @@ export function bodyFor(look) {
       const l = Math.hypot(x, y, z) || 1; nrm[i] = x / l; nrm[i + 1] = y / l; nrm[i + 2] = z / l;
     }
   } else nrm = smoothNormals(pos, b.index, b.src);
+  if (!f) applyMaleShape(b, pos, nrm);
   if (look.face) applyFace(b, pos, nrm, look.face);
   return { n, pos, nrm, uv: b.uv, ao: b.ao, si: b.si, sw: b.sw, index: b.index, neck: neckField(0), neckF: neckField, neckP: b.pos };
 }

@@ -923,6 +923,7 @@ function hoodCapelet(pc, body, eq) {
 
 export function outfitPieces(rig, eq, cols = {}) {
   const body = rig.body, sp = rig.spec.bones, sh = Math.abs(sp[BI.lUA][2][0]), thx = Math.abs(sp[BI.lTh][2][0]);
+  const shDy = (rig.look?.sex === 'f' || rig.look?.kind) ? 0 : ((rig.rest?.lUA?.[1] ?? 1.52) - 1.52);
   const pc = new Piece();
   const belt = (rope) => {
     const s = band(pc, body, 0.985, 1.04, 0.024, BI.hips, TORSO_W, rope ? REG.rope : REG.leather, rope ? DET.rope : DET.leather, 0.8);
@@ -947,14 +948,14 @@ export function outfitPieces(rig, eq, cols = {}) {
     case 'chainshirt': top(new Set([BI.hips, BI.spine, BI.chest, BI.lUA, BI.rUA, BI.lTh, BI.rTh]), 1.6, 0.0085, DET.mail); skirt(pc, body, 1.03, 0.74, { det: DET.mail, off: 0.022 }); collar(DET.mail, 0.03, 0.0085); belt(false); break;
     case 'brigandine':
       top(TORSO_W, 1.52, 0.016, DET.rivets); skirt(pc, body, 1.03, 0.66, { det: DET.rivets, off: 0.03 }); belt(false);
-      for (const s of [1, -1]) dome(pc, [s * (sh + 0.026), 1.49, -0.004], [0.082, 0.07, 0.088], s > 0 ? BI.lUA : BI.rUA, REG.metal, DET.plate, 1.45);
+      for (const s of [1, -1]) dome(pc, [s * (sh + 0.024), 1.49 + shDy, -0.004], [0.082, 0.07, 0.088], s > 0 ? BI.lUA : BI.rUA, REG.metal, DET.plate, 1.45);
       break;
     case 'lightplate':
       top(new Set([BI.hips, BI.spine, BI.chest, BI.lUA, BI.rUA, BI.lTh, BI.rTh]), 1.58, 0.014, DET.plate);
       skirt(pc, body, 1.03, 0.72, { det: DET.mail, off: 0.026 });
       collar(DET.plate, 0.028, 0.014);
       belt(false);
-      for (const s of [1, -1]) dome(pc, [s * (sh + 0.024), 1.49, -0.004], [0.08, 0.068, 0.084], s > 0 ? BI.lUA : BI.rUA, REG.body, DET.plate, 1.45);
+      for (const s of [1, -1]) dome(pc, [s * (sh + 0.022), 1.49 + shDy, -0.004], [0.08, 0.068, 0.084], s > 0 ? BI.lUA : BI.rUA, REG.body, DET.plate, 1.45);
       break;
     case 'heavyplate':
     case 'deepplate':
@@ -964,8 +965,8 @@ export function outfitPieces(rig, eq, cols = {}) {
       belt(false);
       for (const s of [1, -1]) {
         const bUA = s > 0 ? BI.lUA : BI.rUA;
-        dome(pc, [s * (sh + 0.032), 1.495, -0.004], [0.095, 0.082, 0.098], bUA, REG.body, DET.plate, 1.5);
-        dome(pc, [s * (sh + 0.044), 1.445, -0.004], [0.072, 0.056, 0.078], bUA, REG.metal, DET.plate, 1.4);
+        dome(pc, [s * (sh + 0.028), 1.495 + shDy, -0.004], [0.095, 0.082, 0.098], bUA, REG.body, DET.plate, 1.5);
+        dome(pc, [s * (sh + 0.040), 1.445 + shDy, -0.004], [0.072, 0.056, 0.078], bUA, REG.metal, DET.plate, 1.4);
       }
       break;
     case 'chitinplate':
@@ -973,7 +974,7 @@ export function outfitPieces(rig, eq, cols = {}) {
       skirt(pc, body, 1.03, 0.68, { det: DET.leather, off: 0.028, flare: 0.032 });
       collar(DET.rivets, 0.032, 0.015);
       belt(false);
-      for (const s of [1, -1]) dome(pc, [s * (sh + 0.026), 1.495, -0.004], [0.086, 0.074, 0.09], s > 0 ? BI.lUA : BI.rUA, REG.body, DET.rivets, 1.48);
+      for (const s of [1, -1]) dome(pc, [s * (sh + 0.024), 1.495 + shDy, -0.004], [0.086, 0.074, 0.09], s > 0 ? BI.lUA : BI.rUA, REG.body, DET.rivets, 1.48);
       break;
   }
   const lt = eq.legs?.t;

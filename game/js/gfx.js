@@ -40,6 +40,7 @@ export const U = {
   uViewPos: { value: new THREE.Vector3() },
   tMat: { value: null },
   tNoise: { value: null },
+  tHair: { value: null },
   // atmosphere (atmos.js drives these): x on, y daylight, z cloud-shadow strength, w lightning flash
   uAtm: { value: new THREE.Vector4(0, 1, 0, 0) },
   // height fog: x mist floor (world height), y density there, z falloff per metre, w mist whiteness
@@ -407,7 +408,7 @@ void main(){
 export const NECK = { y0: 1.6, zc: -0.01, ax: 0.095, az: 0.1, zb: 0.075, h: 0.1 };
 const glf = (x) => x.toFixed(4);
 const CHAR_FS_PARS = /* glsl */`
-uniform sampler2D tBody; uniform sampler2D tNoise; uniform vec3 uTint[23]; uniform float uSunMul; uniform float uBlood; uniform float uSeed; uniform vec3 uRim;
+uniform sampler2D tBody; uniform sampler2D tNoise; uniform sampler2D tHair; uniform vec3 uTint[23]; uniform float uSunMul; uniform float uBlood; uniform float uSeed; uniform vec3 uRim;
 varying vec2 vCUv; varying float vAO; flat varying float vReg; flat varying float vDet;
 // hose painted up past the top of a skirt or coat shows that garment's colour instead
 vec3 regTint(ivec2 p) { int id = int(texelFetch(tBody, clamp(p, ivec2(0), ivec2(1023)), 0).g * 15.9375); if ((id == 5 || id == 6) && vRestY > uHoseTop) id = 2; return uTint[id]; }
@@ -456,14 +457,13 @@ vec3 detailF(float d, vec2 uv) {
   if (d < 6.5) return vec3(0.56 + n2 * 0.08, 0.7, 0.0);
   if (d < 7.5) return vec3(0.44 + 0.14 * sin(uv.x * 120.0 + uv.y * 380.0) + n * 0.06, 0.05, 0.0);
   if (d > 9.5) {
-    // layered fibrous hair: multi-scale strands across U, subtle along-length variation, rich root-to-tip shading
-    float s1 = sin(uv.x * 46.0 + n * 3.8 + uv.y * 2.5) * 0.5 + 0.5;
-    float s2 = sin(uv.x * 124.0 + n2 * 5.2) * 0.5 + 0.5;
-    float fine = sin(uv.x * 230.0 + n * 9.0) * 0.5 + 0.5;
-    float edge = 1.0 - 0.18 * smoothstep(0.32, 0.5, abs(fract(uv.x) - 0.5));
-    float root = mix(0.74, 1.12, smoothstep(0.0, 0.72, uv.y));
-    float strand = 0.44 + 0.17 * s1 + 0.09 * s2 + 0.05 * fine + n * 0.06;
-    return vec3(strand * root * edge, 0.46, 0.0);
+    // Layered Medieval Shells: bold hand-painted matte oil-brush grooves & dry-brush streaks (tHair.r)
+    // and carved ragged medieval lock-tooth alpha cutout in tHair.b for outer shell layers (d > 10.5)
+    vec3 ht = texture2D(tHair, uv).rgb;
+    float texMul = clamp(0.32 + ht.r * 1.18, 0.22, 1.55);
+    float rootK = mix(0.48, 1.0, smoothstep(0.0, 0.34, uv.y));
+    float tipK = mix(1.0, 1.10, smoothstep(0.58, 1.0, uv.y));
+    return vec3(0.45 * texMul * rootK * tipK, 0.10, ht.b);
   }
   if (d > 8.5) return vec3(0.27 + n * 0.1 + n2 * 0.05, 0.2, 0.0);   // a shoe's sole: leather, darker
   vec2 q = fract(uv * vec2(14.0, 11.0)) - 0.5; float rv = 1.0 - smoothstep(0.1, 0.16, length(q));
@@ -495,9 +495,10 @@ vec3 legPush(vec3 P) { return P; }
 #endif
 `;
 export function charMaterial() {
+  if (!U.tHair.value) { TEX.hairMed = hairMedTex(); U.tHair.value = TEX.hairMed; }
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   m.uniforms = {
-    tBody: { value: TEX.body || TEX.white }, tNoise: U.tNoise, uTint: { value: Array.from({ length: 23 }, () => new THREE.Color(1, 0, 1)) },
+    tBody: { value: TEX.body || TEX.white }, tNoise: U.tNoise, tHair: U.tHair, uTint: { value: Array.from({ length: 23 }, () => new THREE.Color(1, 0, 1)) },
     uSunMul: { value: 1 }, uBlood: { value: 0 }, uSeed: { value: 0 }, uRim: U.uSky,
     // leg capsules (rest-pose hip, knee, ankle per side; radii thigh, knee, ankle, softness), set by the rig
     uHoseTop: { value: 99 },
@@ -554,23 +555,28 @@ export function charMaterial() {
       if (id == 0 || id == 2 || id == 3 || id == 12) { R = mix(0.498, mix(R, max(R, 0.47), smoothstep(-2.2, -1.6, vNeck)), nCov); gloss = mix(0.176, 0.04, nCov); }
     } else tint = tintAt(vCUv);
   }
-  else { vec3 dd = detailF(vDet, vCUv); R = dd.x; gloss = dd.y; tint = mix(uTint[int(vReg + 0.5)], uTint[10], dd.z); }
+  else {
+    vec3 dd = detailF(vDet, vCUv); R = dd.x; gloss = dd.y;
+    if (vDet > 10.5 && dd.z < 0.45) discard;
+    tint = vDet > 9.5 ? uTint[int(vReg + 0.5)] : mix(uTint[int(vReg + 0.5)], uTint[10], dd.z);
+  }
   vec3 albedo = tint * R * 2.0;
   if (uBlood > 0.0) {
     float bn = texture2D(tNoise, vCUv * 2.3 + uSeed).r * 0.7 + texture2D(tNoise, vCUv * 9.0 - uSeed).g * 0.3;
     float b = smoothstep(0.6, 0.7, bn) * uBlood;
     albedo = mix(albedo, vec3(0.07, 0.006, 0.005), b * 0.85);
   }
-  diffuseColor.rgb = albedo * mix(0.7, 1.0, vAO);`);
+  diffuseColor.rgb = albedo * (vDet > 9.5 ? mix(0.38, 1.08, vAO) : mix(0.7, 1.0, vAO));`);
     f = swap(f, 'lights_fragment_begin', 'float sunV = uSunMul;\n' + LIGHTS_BEGIN);
     f = after(f, 'lights_fragment_end', /* glsl */`
   reflectedLight.indirectDiffuse *= vAO * (0.3 + 0.7 * uSunMul);
   reflectedLight.indirectDiffuse += diffuseColor.rgb * uRim * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0) * 0.55 * uSunMul;
   if (vDet > 9.5) {
+    // Soft matte-velvet medieval finish (subtle broad sheen + warm rim, zero plastic gloss or corduroy noise)
     vec3 vDir = normalize(vViewPosition);
-    float band = pow(saturate(1.0 - abs(dot(normal, normalize(vDir + vec3(0.0, 0.52, 0.25))) - 0.56) * 2.1), 3.2);
-    float jitter = 0.65 + 0.35 * sin(vCUv.x * 78.0 + vCUv.y * 10.0);
-    reflectedLight.directDiffuse += (diffuseColor.rgb + vec3(0.08, 0.07, 0.06)) * (0.48 * band * jitter * vAO * (0.4 + 0.6 * uSunMul));
+    float velvet = pow(1.0 - saturate(dot(normal, vDir)), 2.7);
+    float broad = pow(saturate(1.0 - abs(dot(normal, normalize(vDir + vec3(0.0, 0.48, 0.28))) - 0.52) * 1.55), 2.4);
+    reflectedLight.directDiffuse += (diffuseColor.rgb * 0.65 + vec3(0.024, 0.019, 0.015)) * (0.14 * broad + 0.16 * velvet) * vAO * (0.4 + 0.6 * uSunMul);
   }`);
     sh.vertexShader = v; sh.fragmentShader = f;
   };
@@ -651,10 +657,65 @@ export async function loadAssets() {
   U.tMat.value = TEX.mat;
 }
 
+// Procedural 512x512 Layered Medieval Shells hair map:
+// R = bold hand-painted matte oil-brush grooves & dry-brush crests, G = midtone, B = carved ragged lock-tooth alpha cutout
+function hairMedTex() {
+  const S = 512;
+  const colCv = document.createElement('canvas'); colCv.width = colCv.height = S;
+  const alpCv = document.createElement('canvas'); alpCv.width = alpCv.height = S;
+  const mc = colCv.getContext('2d', { willReadFrequently: true });
+  const ma = alpCv.getContext('2d', { willReadFrequently: true });
+  let seed = 99173;
+  const rD = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return ((seed >>> 0) / 4294967296); };
+
+  const mG = mc.createLinearGradient(0, 0, 0, S);
+  mG.addColorStop(0.0, 'rgb(74,120,70)');
+  mG.addColorStop(0.35, 'rgb(144,128,118)');
+  mG.addColorStop(0.75, 'rgb(174,136,145)');
+  mG.addColorStop(1.0, 'rgb(108,118,120)');
+  mc.fillStyle = mG; mc.fillRect(0, 0, S, S);
+
+  // Ragged carved lock-tooth alpha mask: top 66% 100% solid, bottom 34% staggered jagged medieval lock teeth
+  ma.fillStyle = '#000'; ma.fillRect(0, 0, S, S);
+  ma.fillStyle = '#fff'; ma.fillRect(0, 0, S, S * 0.66);
+  for (let i = 0; i < 14; i++) {
+    const x0 = (i / 14) * S, x1 = ((i + 1) / 14) * S, xm = (x0 + x1) * 0.5 + (rD() - 0.5) * 12;
+    const tipY = S * (0.76 + (i % 3 === 0 ? 0.22 : i % 2 === 0 ? 0.14 : 0.08) + (rD() - 0.5) * 0.06);
+    ma.fillStyle = '#fff';
+    ma.beginPath(); ma.moveTo(x0 - 2, S * 0.62); ma.lineTo(x1 + 2, S * 0.62); ma.lineTo(xm, tipY); ma.closePath(); ma.fill();
+  }
+  // Bold carved dark ink grooves + warm dry-brush oil highlights
+  for (let i = 0; i < 12; i++) {
+    const x = (i + 0.5) / 12 * S + (rD() - 0.5) * 10, sw = (rD() - 0.5) * 20;
+    mc.strokeStyle = 'rgba(18,75,40,0.82)'; mc.lineWidth = 12 + rD() * 10;
+    mc.beginPath(); mc.moveTo(x, 0); mc.bezierCurveTo(x + sw, S * 0.34, x - sw * 0.45, S * 0.68, x + sw * 0.25, S); mc.stroke();
+    mc.strokeStyle = 'rgba(252,186,204,0.66)'; mc.lineWidth = 8 + rD() * 7;
+    mc.beginPath(); mc.moveTo(x + 13, 0); mc.bezierCurveTo(x + 13 + sw, S * 0.34, x + 13 - sw * 0.45, S * 0.68, x + 13 + sw * 0.25, S); mc.stroke();
+  }
+  for (let i = 0; i < 72; i++) {
+    const x = rD() * S, y0 = rD() * S * 0.60, h = 90 + rD() * 230;
+    mc.strokeStyle = rD() > 0.44 ? `rgba(255,192,195,${0.22 + rD() * 0.24})` : `rgba(24,78,52,${0.28 + rD() * 0.28})`;
+    mc.lineWidth = 3.2 + rD() * 5.0; mc.lineCap = 'round';
+    mc.beginPath(); mc.moveTo(x, y0); mc.quadraticCurveTo(x + (rD() - 0.5) * 16, y0 + h * 0.5, x + (rD() - 0.5) * 12, y0 + h); mc.stroke();
+  }
+
+  // Pack R = oil-brush luminance, G = midtone, B = cutout mask into a single opaque RGBA texture (zero premultiply bleed!)
+  const cd = mc.getImageData(0, 0, S, S), ad = ma.getImageData(0, 0, S, S).data;
+  for (let i = 0; i < cd.data.length; i += 4) { cd.data[i + 2] = ad[i]; cd.data[i + 3] = 255; }
+  mc.putImageData(cd, 0, 0);
+  const t = new THREE.CanvasTexture(colCv);
+  t.flipY = false; // y=0 (root) -> v=0, y=S (carved jagged tips) -> v=1
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4; t.colorSpace = THREE.NoColorSpace; t.needsUpdate = true;
+  return t;
+}
+
 export function makeTextures() {
   const w = document.createElement('canvas'); w.width = w.height = 2;
   const wc = w.getContext('2d'); wc.fillStyle = '#fff'; wc.fillRect(0, 0, 2, 2); TEX.white = toTex(w);
   TEX.noise = noiseTex(); U.tNoise.value = TEX.noise;
+  TEX.hairMed = hairMedTex(); U.tHair.value = TEX.hairMed;
   TEX.fog = paint(64, (x, y, n) => { const a = n(x, y * 0.6, 4, 34) * 0.6 + n(x, y, 16, 35) * 0.4; return [225, 228, 222, clamp((a - 0.32) * 300, 0, 175)]; });
   TEX.shadow = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 2, 16, 16, 15); gr.addColorStop(0, 'rgba(0,0,0,0.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); const t = toTex(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; })();
   TEX.glow = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 1, 16, 16, 15); gr.addColorStop(0, 'rgba(255,230,160,1)'); gr.addColorStop(0.35, 'rgba(255,140,40,0.8)'); gr.addColorStop(1, 'rgba(255,80,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); const t = toTex(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; })();
