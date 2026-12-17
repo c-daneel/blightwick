@@ -1698,11 +1698,12 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
     }
   }
 
+  const yOff = mHead && fHead ? ((fHead.lo[1] + fHead.hi[1]) - (mHead.lo[1] + mHead.hi[1])) * 0.5 : 0;
   let minY = 9;
   for (let v = 0; v < n; v++) if (pos[v * 3 + 1] < minY) minY = pos[v * 3 + 1];
-  if (minY > 1.66) return { ...part, pos, nrm: computeNormals(pos, part.index) };
+  if (minY - yOff > 1.66) return { ...part, pos, nrm: computeNormals(pos, part.index) };
 
-  const Y0 = 1.18, Y1 = 1.70, NY = 28, dy = (Y1 - Y0) / NY;
+  const Y0 = 1.12, Y1 = 1.70, NY = 29, dy = (Y1 - Y0) / NY;
   const XMAX = 0.28, NX = 28, dx = (XMAX * 2) / NX;
   const zBack = new Float32Array(NY * NX).fill(9);
   const zFront = new Float32Array(NY * NX).fill(-9);
@@ -1745,7 +1746,8 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
   for (let v = 0; v < n; v++) {
     const i = v * 3;
     let px = pos[i], py = pos[i + 1], pz = pos[i + 2];
-    if (py >= 1.665 || py < Y0 || Math.abs(px) >= XMAX) continue;
+    const pyRef = py - yOff;
+    if (pyRef >= 1.665 || py < Y0 || Math.abs(px) >= XMAX) continue;
     const iy = clamp(Math.floor((py - Y0) / dy), 0, NY - 1);
     const ix = clamp(Math.floor((px + XMAX) / dx), 0, NX - 1);
     const zb = zB2[iy * NX + ix], zf = zF2[iy * NX + ix];
@@ -1753,11 +1755,11 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
 
     // Keep det=11 outer shell slightly further out than det=10 inner shell even when pushed clear of armor!
     const layerOff = D && D[v] > 10.5 ? 0.004 : 0.0;
-    let pad = 0.015 + layerOff + baseGarment * sm01(1.65, 1.56, py) + cloakAdd * sm01(1.64, 1.54, py);
+    let pad = 0.015 + layerOff + baseGarment * sm01(1.65, 1.56, pyRef) + cloakAdd * sm01(1.64, 1.54, pyRef);
     if (bt === 'brigandine' || bt === 'lightplate') {
-      pad += 0.028 * sm01(0.11, 0.18, Math.abs(px)) * sm01(1.59, 1.50, py) * sm01(1.38, 1.46, py);
+      pad += 0.028 * sm01(0.11, 0.18, Math.abs(px)) * sm01(1.59, 1.50, pyRef) * sm01(1.38, 1.46, pyRef);
     } else if (bt === 'heavyplate') {
-      pad += 0.042 * sm01(0.10, 0.18, Math.abs(px)) * sm01(1.60, 1.50, py) * sm01(1.36, 1.46, py);
+      pad += 0.042 * sm01(0.10, 0.18, Math.abs(px)) * sm01(1.60, 1.50, pyRef) * sm01(1.36, 1.46, pyRef);
     }
 
     const limBack = zb - pad;
@@ -1773,9 +1775,9 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
 
   if (moved) {
     for (let v = 0; v < n; v++) {
-      const i = v * 3, py = pos[i + 1], px = pos[i];
-      if (py < 1.605 || py >= 1.665 || Math.abs(px) >= XMAX) continue;
-      const iyLo = clamp(Math.floor((1.59 - Y0) / dy), 0, NY - 1);
+      const i = v * 3, py = pos[i + 1], pyRef = py - yOff, px = pos[i];
+      if (pyRef < 1.605 || pyRef >= 1.665 || Math.abs(px) >= XMAX) continue;
+      const iyLo = clamp(Math.floor((1.59 + yOff - Y0) / dy), 0, NY - 1);
       const ix = clamp(Math.floor((px + XMAX) / dx), 0, NX - 1);
       const zb = zB2[iyLo * NX + ix], zf = zF2[iyLo * NX + ix];
       if (zb > zf) continue;
@@ -1783,7 +1785,7 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
       const pad = 0.014 + layerOff + baseGarment + cloakAdd;
       const bias = hp ? hp[v * 4 + 2] : 0;
       if (bias <= 0.35 && pos[i + 2] > zb - pad && pos[i + 2] < zf + pad) {
-        const t = sm01(1.665, 1.605, py);
+        const t = sm01(1.665, 1.605, pyRef);
         pos[i + 2] = pos[i + 2] + ((zb - pad) - pos[i + 2]) * t;
       }
     }

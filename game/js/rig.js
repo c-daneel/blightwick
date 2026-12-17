@@ -24,8 +24,7 @@ export const HAIRS = [
 export const BEARDS = [
   'none', 'stubble', 'moustache', 'vandyke', 'goatee', 'muttonchops', 'short', 'full', 'forked', 'braided', 'long',
 ];
-// Natural Realistic male body proportions (Style A): replaces the narrow-torso / wide coat-hanger shoulder base fit
-// with natural angled trapezius slopes, fuller ribcage closing the armpit gap, ±19.4cm shoulders, and balanced arms/legs.
+// Natural Realistic male body proportions (Style A) + Compact Grounded vertical torso (Option D: -5.5 cm torso, 1.816 m stature)
 const MALE_SHAPE = {
   sh: 0.194, shDrop: -0.022, trapLift: 0.018, neckW: 1.07,
   chestW: 1.24, ribW: 1.15, waistW: 1.04, hipW: 1.00,
@@ -33,6 +32,11 @@ const MALE_SHAPE = {
   deltX: 0.96, deltZ: 0.90, armX: 1.06, armZ: 1.08, foreScale: 1.04,
   thx: 0.100, thighScale: 1.08, calfScale: 1.08,
 };
+// Canonical base mesh landmarks in chars.bin: [sole, ankle, knee, hipJoint, shoulder, headBase, headTop]
+const M_LAND = [0, 0.085, 0.48, 0.91, 1.52, 1.615, 1.861];
+// Compact Grounded male proportions: -5.5 cm torso shortened downward, 1.816 m stature, 0.955x arm length
+const MALE_LAND = [0, 0.085, 0.488, 0.920, 1.475, 1.570, 1.816];
+const MALE_ARM_SCALE = 0.955;
 export function rigSpec(look = {}) {
   const f = look.sex === 'f', bk = look.build === 'slim' ? 0.92 : look.build === 'stout' ? 1.13 : 1;
   const sh = f ? 0.19 : MALE_SHAPE.sh, shY = f ? 0.22 : 0.22 + MALE_SHAPE.shDrop, thx = f ? 0.105 : MALE_SHAPE.thx;
@@ -76,6 +80,24 @@ export function rigSpec(look = {}) {
     case 'moustache': Bd(0, 1.703, 0.119, 0.1, 0.024, 0.02); break;
     case 'short': Bd(0, 1.66, 0.072, hw + 0.006, 0.1, 0.092); Bd(0, 1.62, 0.095, 0.1, 0.05, 0.05); Bd(0, 1.703, 0.119, 0.1, 0.024, 0.02); break;
     case 'full': Bd(0, 1.65, 0.07, hw + 0.01, 0.13, 0.1); Bd(0, 1.59, 0.09, 0.14, 0.08, 0.07); Bd(0, 1.703, 0.12, 0.11, 0.026, 0.022); break;
+  }
+  // Compact Grounded male skeleton landmarks (-5.5 cm torso, 1.816 m stature, 0.955x arms)
+  if (!f && !look.kind) {
+    const toY = (y) => plerp1(y, M_LAND, MALE_LAND);
+    const hipsY = toY(0.95), spineY = toY(1.05), chestY = toY(1.30), headY = toY(1.60);
+    const ySh1 = toY(1.52) + MALE_SHAPE.shDrop;
+    const thY = toY(0.91), shY = toY(0.48), ftY = toY(0.085);
+    setB('hips', [0, hipsY, 0]); setB('spine', [0, spineY - hipsY, 0]);
+    setB('chest', [0, chestY - spineY, 0]); setB('head', [0, headY - chestY, 0]);
+    for (const s of ['l', 'r']) {
+      const sg = s === 'l' ? 1 : -1;
+      setB(s + 'UA', [sg * sh, ySh1 - chestY, 0]);
+      setB(s + 'FA', [0, -0.29 * MALE_ARM_SCALE, 0]);
+      setB(s + 'Hand', [0, -0.26 * MALE_ARM_SCALE, 0]);
+      setB(s + 'Th', [sg * thx, thY - hipsY, 0]);
+      setB(s + 'Sh', [0, shY - thY, 0]);
+      setB(s + 'Foot', [0, ftY - shY, 0]);
+    }
   }
   // women keep MakeHuman's own proportions (chars.json jointsF): their skeleton is built from those joints
   const jf = f && !look.kind && CH && CH.jf;
@@ -201,8 +223,7 @@ function smoothNormals(pos, index, src) {
   return out;
 }
 // the body for a look: shape keys mixed on the CPU (sex, build)
-// ---------------- women: things shaped on the male frame (clothes, hair, hats) are carried across ----------------
-const M_LAND = [0, 0.085, 0.48, 0.91, 1.52, 1.615, 1.861];
+// ---------------- human vertical landmark maps: carry clothes, hair and hats from canonical chars.bin onto male & female frames ----------------
 function plerp1(y, s, d) {
   if (y <= s[0]) return d[0] + (y - s[0]) * (d[1] - d[0]) / (s[1] - s[0]);
   for (let i = 1; i < s.length; i++) if (y <= s[i]) return d[i - 1] + (y - s[i - 1]) * (d[i] - d[i - 1]) / (s[i] - s[i - 1]);
@@ -211,7 +232,36 @@ function plerp1(y, s, d) {
 function femaleMap() {
   const j = CH && CH.jf; if (!j) return null;
   const F = [0, j.lAnkle[1], j.lSh[1], j.lTh[1], j.lUA[1], j.head[1], j.headTop[1]];
-  return { toF: (y) => plerp1(y, M_LAND, F), toM: (y) => plerp1(y, F, M_LAND) };
+  return { toF: (y) => plerp1(y, M_LAND, F), toM: (y) => plerp1(y, F, M_LAND), isMale: false };
+}
+function maleMap() {
+  const shDrop = MALE_SHAPE.shDrop, ySh0 = 1.52 + shDrop, ySh1 = plerp1(1.52, M_LAND, MALE_LAND) + shDrop;
+  const toF = (y) => plerp1(y, M_LAND, MALE_LAND), toM = (y) => plerp1(y, MALE_LAND, M_LAND);
+  const mapPart = (pos, si, sw) => {
+    const o = new Float32Array(pos), n = o.length / 3, w8 = sw instanceof Uint8Array ? 1 / 255 : 1;
+    for (let v = 0; v < n; v++) {
+      let wArm = 0;
+      for (let k = 0; k < 4; k++) {
+        const b = si[v * 4 + k];
+        if (b === BI.lUA || b === BI.lFA || b === BI.lHand || b === BI.rUA || b === BI.rFA || b === BI.rHand) wArm += sw[v * 4 + k] * w8;
+      }
+      const y = o[v * 3 + 1], yB = toF(y), yA = ySh1 + (y - ySh0) * MALE_ARM_SCALE;
+      o[v * 3 + 1] = yB + (yA - yB) * clamp(wArm, 0, 1);
+    }
+    return o;
+  };
+  return { toF, toM, mapPart, isMale: true };
+}
+function applyMaleTorso(b, pos, nrm) {
+  const sn0 = smoothNormals(pos, b.index, b.src);
+  pos.set(maleMap().mapPart(pos, b.si, b.sw));
+  const sn1 = smoothNormals(pos, b.index, b.src);
+  for (let v = 0; v < b.count; v++) {
+    const i = v * 3;
+    let nx = nrm[i] + (sn1[i] - sn0[i]), ny = nrm[i + 1] + (sn1[i + 1] - sn0[i + 1]), nz = nrm[i + 2] + (sn1[i + 2] - sn0[i + 2]);
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nrm[i] = nx / l; nrm[i + 1] = ny / l; nrm[i + 2] = nz / l;
+  }
 }
 function mapY(pos, fn) { const o = new Float32Array(pos); for (let i = 1; i < o.length; i += 3) o[i] = fn(o[i]); return o; }
 // box of the head above the jaw, for fitting hair and hats from one head to another
@@ -475,7 +525,12 @@ export function bodyFor(look) {
   } else nrm = smoothNormals(pos, b.index, b.src);
   if (!f) applyMaleShape(b, pos, nrm);
   if (look.face) applyFace(b, pos, nrm, look.face);
-  return { n, pos, nrm, uv: b.uv, ao: b.ao, si: b.si, sw: b.sw, index: b.index, neck: neckField(0), neckF: neckField, neckP: b.pos };
+  let canonPos = null;
+  if (!f) {
+    canonPos = new Float32Array(pos);
+    applyMaleTorso(b, pos, nrm);
+  }
+  return { n, pos, nrm, uv: b.uv, ao: b.ao, si: b.si, sw: b.sw, index: b.index, neck: neckField(0), neckF: neckField, neckP: b.pos, canonPos };
 }
 const BODY_PART = (b) => ({ ...b, reg: null, det: null });
 function partFor(name) {
@@ -522,7 +577,7 @@ function fitClothHat(part, body, mHead, fHead, fm, outfitEq) {
       else {
         const k = smooth(1.655, 1.585, py);
         const fy = fm.toF(py);
-        pos[i] = hx + (px * 0.90 - hx) * k;
+        pos[i] = hx + (px * (fm.isMale ? 1.0 : 0.90) - hx) * k;
         pos[i + 1] = hy + (fy - hy) * k;
         pos[i + 2] = hz + (pz - hz) * (k * 0.45);
       }
@@ -803,11 +858,16 @@ export class Rig {
     const L = this.look, f = L.sex === 'f';
     const parts = [{ ...BODY_PART(this.body), fist: this.hand.fist, fistN: this.hand.fistN }];
     this.mat.uniforms.uHoseTop.value = 99; this.shoe = null; this.capeRest = null;
-    const fm = f && !L.kind ? femaleMap() : null;
+    const bm = !L.kind ? (f ? femaleMap() : maleMap()) : null;
     let fitHead = (p) => p, fh = null;
-    if (fm) {
+    if (bm) {
       if (!CH.mHead) CH.mHead = headBox(CH.m.body.pos, 1.66);
-      fh = headBox(this.body.pos, fm.toF(1.66));
+      if (bm.isMale) {
+        const dy = bm.toF(1.75) - 1.75;
+        fh = { lo: [CH.mHead.lo[0], CH.mHead.lo[1] + dy, CH.mHead.lo[2]], hi: [CH.mHead.hi[0], CH.mHead.hi[1] + dy, CH.mHead.hi[2]] };
+      } else {
+        fh = headBox(this.body.pos, bm.toF(1.66));
+      }
       fitHead = (p) => (p ? refitHead(p, CH.mHead, fh) : p);
     }
     if (L.kind && FOES.m[L.kind]) { hairSetup(this, null); if (outfit && outfitFn) { const ps = outfitFn(this, outfit.eq || {}, outfit.cols || {}); for (const p of ps) parts.push(p); hideUnder(parts, ps); this.shoe = ps.sole || null; } return this.footSkin(mergeParts(parts)); }
@@ -819,11 +879,11 @@ export class Rig {
     const hatFit = head && !HIDE_HAIR[head] ? head : null;
     if (hair !== 'bald') {
       const rawH = hairPart(hair, CH.m.body, hatFit);
-      const h = rawH ? conformHairToBody(rawH, this.body, outfit?.eq, fm ? CH.mHead : null, fh) : fitHead(partFor('hair_' + hair));
+      const h = rawH ? conformHairToBody(rawH, this.body, outfit?.eq, bm ? CH.mHead : null, fh) : fitHead(partFor('hair_' + hair));
       if (h) parts.push(h);
     }
     hairSetup(this, hair !== 'bald' ? hair : null);
-    if (HAT_PART[head]) { const h = fitClothHat(hatPart(HAT_PART[head]), this.body, fm ? CH.mHead : null, fh, fm, outfit?.eq); if (h) parts.push(h); }
+    if (HAT_PART[head]) { const h = fitClothHat(hatPart(HAT_PART[head]), this.body, bm ? CH.mHead : null, fh, bm, outfit?.eq); if (h) parts.push(h); }
     const bd = f ? 'none' : L.beard || 'none';
     const HIDE_BEARD = { wimple: 1, greathelm: 1, bascinet: 1, marshalhelm: 1, deephelm: 1 };
     if (bd !== 'none' && bd !== 'stubble' && !HIDE_BEARD[head]) {
@@ -832,14 +892,14 @@ export class Rig {
       if (b) parts.push(b);
     }
     if (outfit && outfitFn) {
-      // clothes are cut on the male frame: show them her body in those heights, then carry them back onto her
-      const real = this.body; if (fm) this.body = { ...real, pos: mapY(real.pos, fm.toM) };
+      // clothes are cut on the canonical male frame: show them this body in those heights, then carry them back onto it
+      const real = this.body; if (bm) this.body = { ...real, pos: real.canonPos || mapY(real.pos, bm.toM) };
       let ps; try { ps = outfitFn(this, outfit.eq || {}, outfit.cols || {}); } finally { this.body = real; }
-      for (const p of ps) parts.push(fm ? { ...p, pos: mapY(p.pos, fm.toF) } : p);
+      for (const p of ps) parts.push(bm ? { ...p, pos: bm.mapPart ? bm.mapPart(p.pos, p.si, p.sw) : mapY(p.pos, bm.toF) } : p);
       hideUnder(parts, ps);
-      this.mat.uniforms.uHoseTop.value = ps.hoseTop == null ? 99 : fm ? fm.toF(ps.hoseTop) : ps.hoseTop;
-      this.shoe = ps.sole ? (fm ? mapY(ps.sole, fm.toF) : ps.sole) : null;
-      this.capeRest = ps.cape ? { ...ps.cape, rest: fm ? mapY(ps.cape.rest, fm.toF) : ps.cape.rest } : null;
+      this.mat.uniforms.uHoseTop.value = ps.hoseTop == null ? 99 : bm ? bm.toF(ps.hoseTop) : ps.hoseTop;
+      this.shoe = ps.sole ? (bm ? mapY(ps.sole, bm.toF) : ps.sole) : null;
+      this.capeRest = ps.cape ? { ...ps.cape, rest: bm ? mapY(ps.cape.rest, bm.toF) : ps.cape.rest } : null;
     }
     this.armOut = this.armClearance(parts);
     return this.footSkin(mergeParts(parts));

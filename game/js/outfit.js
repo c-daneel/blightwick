@@ -923,7 +923,8 @@ function hoodCapelet(pc, body, eq) {
 
 export function outfitPieces(rig, eq, cols = {}) {
   const body = rig.body, sp = rig.spec.bones, sh = Math.abs(sp[BI.lUA][2][0]), thx = Math.abs(sp[BI.lTh][2][0]);
-  const shDy = (rig.look?.sex === 'f' || rig.look?.kind) ? 0 : ((rig.rest?.lUA?.[1] ?? 1.52) - 1.52);
+  // outfitPieces runs in canonical M_LAND heights before rig.js maps to male/female landmarks, so shDy is purely MALE_SHAPE.shDrop
+  const shDy = (rig.look?.sex === 'f' || rig.look?.kind) ? 0 : -0.022;
   const pc = new Piece();
   const belt = (rope) => {
     const s = band(pc, body, 0.985, 1.04, 0.024, BI.hips, TORSO_W, rope ? REG.rope : REG.leather, rope ? DET.rope : DET.leather, 0.8);
