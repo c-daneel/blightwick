@@ -1849,7 +1849,7 @@ function initPlants() {
   GEOS = plantGeos();
   POOLS = { rock: new Pool(GEOS.rock, MATS.A, 8000, true), flowers: new Pool(GEOS.flowers, MATS.AF, 8000), stump: new Pool(GEOS.stump, MATS.A, 2000, true),
     oakFar: new Pool(GEOS.oakFar, MATS.AF, 40000), pineFar: new Pool(GEOS.pineFar, MATS.AF, 40000), deadFar: new Pool(GEOS.deadFar, MATS.AF, 12000),
-    birchFar: new Pool(GEOS.birchFar, MATS.AF, 18000), willowFar: new Pool(GEOS.willowFar, MATS.AF, 12000), autumnFar: new Pool(GEOS.autumnFar, MATS.AF, 18000),
+    birchFar: new Pool(GEOS.birchFar, MATS.AF, 18000), willowFar: new Pool(GEOS.willowFar, MATS.AF, 24000), autumnFar: new Pool(GEOS.autumnFar, MATS.AF, 18000),
     cypressFar: new Pool(GEOS.cypressFar, MATS.AF, 12000), orchardFar: new Pool(GEOS.orchardFar, MATS.AF, 6000) };
   NEAR = Object.keys(TREES?.geo || {}).length ? { parts: new Map(), cells: new Set(), dirty: true, hv1: 0, hv2: 0, nVis: -1, hs1: 0, hs2: 0, nShd: -1 } : null;
 }
@@ -2046,27 +2046,34 @@ export function* vegChunk(ch) {
   const x0 = ch.ci * CHUNK, z0 = ch.cj * CHUNK, r = rng(seedOf(ch.ci, ch.cj, 7)), b = BIOV;
   const trees = [], bushes = [], rocks = [], flowers = [];
   const spawnNear = (x, z) => W.playerSpawns.some(([sx, sz]) => Math.abs(x - sx) < 14 && Math.abs(z - sz) < 14);
-  const blocked = (x, z, m = 5) => occAt(x, z) || roadDist(x, z) < m || terrainH(x, z) < 1.4 || spawnNear(x, z) || nearBuilding(x, z, m >= 5 ? 2.8 : 1.0);
+  const blocked = (x, z, m = 5, minH = 1.4) => occAt(x, z) || roadDist(x, z) < m || terrainH(x, z) < minH || spawnNear(x, z) || nearBuilding(x, z, m >= 5 ? 3.0 : 1.0);
   for (let gj = 0; gj < VG; gj++) {
     for (let gi = 0; gi < VG; gi++) {
       const px = x0 + (gi + 0.5) * VS + (r() - 0.5) * 4.5, pz = z0 + (gj + 0.5) * VS + (r() - 0.5) * 4.5;
       const h = terrainH(px, pz); biomeAt(px, pz, b);
       const forest = forestAt(px, pz, h, b), roll = r(), clear = clearAt(px, pz);
       const line = 150 + vnoise(px / 90 + 3, pz / 90 - 5) * 40 - 30, mtn = b.mtn > 0.3 || h > 70, moor = b.hill > 0.6 && b.wood < 0.5;
-      const wd = (b.wet > 0.35 || h < 6) ? exactWaterDist(px, pz) : 99;
-      const nearWater = wd > 0.5 && wd < 14 && h < 5.5;
-      const treeP = forest > 0.56 ? 0.55 + (forest > 0.66 ? 0.12 : 0) : 0.018 * (moor ? 0.4 : 1) + b.marsh * 0.03 + (nearWater ? 0.055 : 0);
+      const wd = (b.wet > 0.35 || h < 7.5) ? exactWaterDist(px, pz) : 99;
+      const rd = wd < 18 ? riverDist(px, pz) : null;
+      const riverEdge = rd ? (rd.d - rd.w * 0.5) : 99;
+      const onRiverBank = riverEdge > 1.6 && riverEdge < 13.5 && wd > 1.5 && h >= 0.42 && h < 6.0;
+      const nearWater = wd > 1.4 && wd < 16.5 && h >= 0.55 && h < 6.2;
+      const waterBoost = onRiverBank ? 0.27 : (nearWater ? 0.12 : 0);
+      const treeP = forest > 0.56 ? Math.min(0.76, 0.55 + (forest > 0.66 ? 0.12 : 0) + (onRiverBank ? 0.14 : 0)) : 0.018 * (moor ? 0.4 : 1) + b.marsh * 0.03 + waterBoost;
       if (!clear && h < line && roll < treeP) {
-        if (blocked(px, pz) || slopeAt(px, pz) > 1.1) continue;
+        const minTreeH = onRiverBank ? 0.42 : (nearWater ? 0.65 : 1.4);
+        const maxSlope = onRiverBank ? 0.85 : 1.1;
+        if (blocked(px, pz, 5, minTreeH) || slopeAt(px, pz) > maxSlope) continue;
         const k = r();
         let kind;
-        if (b.marsh > 0.4) kind = k < 0.30 ? 'willow' : k < 0.52 ? 'gnarled' : k < 0.72 ? 'dead' : k < 0.88 ? 'oak' : 'pine';
-        else if (nearWater) kind = k < 0.48 ? 'willow' : k < 0.74 ? 'birch' : 'oak';
+        if (onRiverBank) kind = (h < 1.35 || k < 0.78) ? 'willow' : k < 0.92 ? 'birch' : 'oak';
+        else if (b.marsh > 0.4) kind = k < 0.34 ? 'willow' : k < 0.55 ? 'gnarled' : k < 0.74 ? 'dead' : k < 0.89 ? 'oak' : 'pine';
+        else if (nearWater) kind = (h < 1.35 || k < 0.62) ? 'willow' : k < 0.82 ? 'birch' : 'oak';
         else if (mtn) kind = k < 0.64 ? 'pine' : k < 0.82 ? 'cypress' : (k < 0.92 && h < 105) ? 'birch' : 'dead';
         else if (forest > 0.65) kind = k < 0.27 ? 'oak' : k < 0.55 ? 'pine' : k < 0.73 ? 'autumn' : k < 0.87 ? 'birch' : k < 0.93 ? 'cypress' : k < 0.965 ? 'gnarled' : 'dead';
         else if (moor) kind = k < 0.32 ? 'pine' : k < 0.56 ? 'gnarled' : k < 0.74 ? 'birch' : k < 0.88 ? 'dead' : 'oak';
         else kind = k < 0.30 ? 'oak' : k < 0.52 ? 'birch' : k < 0.70 ? 'autumn' : (k < 0.82 && h < 35 && b.marsh < 0.25) ? 'orchard' : k < 0.93 ? 'pine' : 'cypress';
-        trees.push([kind, px, h, pz, r() * 6.28, (0.82 + r() * 0.46) * (mtn ? 0.92 : 1) * (b.marsh > 0.4 ? 0.88 : 1)]);
+        trees.push([kind, px, h, pz, r() * 6.28, (0.84 + r() * 0.42) * (mtn ? 0.92 : 1) * (b.marsh > 0.4 ? 0.88 : 1)]);
       } else if (!clear && wd > 0.15 && wd < 6.5 && h > 0.35 && h < 3.6 && roll < 0.38) {
         if (occAt(px, pz) || roadDist(px, pz) < 3 || spawnNear(px, pz)) continue;
         bushes.push(['cattail', px, h, pz, r() * 6.28, 0.85 + r() * 0.45]);

@@ -444,6 +444,7 @@ function loadGame(s) {
   G.lootedStashes = new Set(s.lootedStashes || []);
   if (G.bossMapRead) G.revealDragonLair?.();
   if (G.mineMapRead) G.revealMineDungeon?.();
+  else G.syncMineLairs?.();
   syncCompassMarkers();
   applyDeltas(s.deltas);
   for (const g of W.ground.filter((q) => !q.gid && !q.own && q.item)) { const i = W.ground.indexOf(g); if (i >= 0) W.ground.splice(i, 1); if (g.mesh) scene.remove(g.mesh); }
@@ -483,7 +484,7 @@ G.enterFog = () => { if (G.bossDead || P.inBoss || !W.bailey) return; P.state = 
 G.onFogPassed = () => { P.inBoss = true; wakeBoss(); hideBig(); };
 G.onBossDead = (b) => {
   G.bossDead = true; if (W.castle) G.deadCastles.add(W.castle.id); sfx.bossMusic(false); sfx.victory();
-  G.clearBossMarker?.({ castleId: W.castle?.id, x: b.pos.x, z: b.pos.z });
+  G.clearBossMarker?.({ castleId: W.castle?.id, name: W.castle?.name, x: b.pos.x, z: b.pos.z });
   showVictoryBanner(b.name || 'Ser Aldric', 1100);
   const cont = { w: 8, h: 8, items: [] };
   for (const [t, o] of [['wardblade', { cond: 70 }], ['brigandine', { cond: 65 }], ['heater', { cond: 80 }], ['herbs', { q: 3 }], ['bandage', { q: 4 }]]) addTo(cont, mkItem(t, o));
@@ -504,10 +505,10 @@ G.onDoorUnlocked = () => { saveGame(); };
 G.readBossMap = () => {
   const res = G.revealDragonLair?.() || {};
   saveGame();
-  if (res.dragon && res.spider) msg("The King's War-Map marks Vaskhar's lair and the Silk Wood!", '#f0c659');
-  else if (res.spider) msg("Vaskhar lies slain — the King's War-Map marks the Silk Wood!", '#f0c659');
-  else if (res.dragon) msg("The Brood-Mother lies slain — the King's War-Map marks Vaskhar's lair!", '#f0c659');
-  else msg("Both Vaskhar and the Brood-Mother have already been slain.", '#c8b89a');
+  if (!res.dragonSlain && !res.spiderSlain) msg("The King's War-Map marks Vaskhar's lair and the Silk Wood!", '#f0c659');
+  else if (res.dragonSlain && !res.spiderSlain) msg("Vaskhar lies slain — his lair and the Silk Wood are marked on your map!", '#f0c659');
+  else if (!res.dragonSlain && res.spiderSlain) msg("The Brood-Mother lies slain — Vaskhar's lair and the Silk Wood are marked on your map!", '#f0c659');
+  else msg("Both Vaskhar and the Brood-Mother lie slain — their lairs remain marked on your map.", '#c8b89a');
   if (INV.open) closeInv(false);
   if (!mapOpen) toggleMap(false);
   else drawMap(true);
@@ -515,7 +516,8 @@ G.readBossMap = () => {
 G.readMineMap = () => {
   const m = G.revealMineDungeon?.();
   saveGame();
-  msg(m ? `The King's Second Map marks the mountain delve: ${m.name}!` : "The King's Second Map marks the Mountain Mineshafts!", '#d9a6ff');
+  if (m?.slain) msg(`The Ossuary Sovereign lies slain — ${m.name} remains marked on your map.`, '#c8b89a');
+  else msg(m ? `The King's Second Map marks the mountain delve: ${m.name}!` : "The King's Second Map marks the Mountain Mineshafts!", '#d9a6ff');
   if (INV.open) closeInv(false);
   if (!mapOpen) toggleMap(false);
   else drawMap(true);

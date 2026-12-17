@@ -1,7 +1,7 @@
 // Monsters with their own skeletons: spiders, the tree-ent, the dragon. Registers itself in G.mods.
 // Built in Blender from SDF sculpts (assets/monsters_build.py -> chars/monsters.json + .bin); everything else lives in monsters_*.js.
 import { G } from './core.js';
-import { W, explore } from './world.js';
+import { W, explore, CAVES as LIVE_CAVES } from './world.js';
 import { P } from './player.js';
 import { REGION, hs } from './terra.js';
 import { mineEntrances } from './gen.js';
@@ -11,39 +11,58 @@ import { planEnts, populateEnts, clearEnts, updateEnts, entTargets, entState } f
 import { planDragon, dressDragon, populateDragon, clearDragon, updateDragon, dragonTargets, dragonState } from './monsters_dragon.js';
 
 const MINE_NAMES = ['Irondeep Mine', 'Blackvein Delve', 'Gloomshaft', 'Sootspire Workings', 'Crowpick Mine', 'Deepshale Drift', 'Ashpick Delve', 'Grimvein Shaft'];
-function findNearestMine(ox, oz) {
+function collectMinesAround(ox, oz) {
   const ri0 = Math.floor(ox / REGION), rj0 = Math.floor(oz / REGION);
-  let best = null, bd = 1e9;
-  const check = (m, name) => {
+  const seen = new Set(), out = [];
+  const addMine = (m, name) => {
     const id = m.id || '0';
-    if (slain('ossuary:' + id)) return;
-    const d = Math.hypot(m.x - ox, m.z - oz);
-    if (d < bd) { bd = d; best = { id, x: m.x, z: m.z, name }; }
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, x: m.x, z: m.z, name, d: Math.hypot(m.x - ox, m.z - oz) });
   };
-  for (const s of W.plan?.sites || []) if (s.kind === 'mine') check(s, s.name || 'Deep Delve');
+  for (const s of W.plan?.sites || []) if (s.kind === 'mine') addMine(s, s.name || 'Deep Delve');
   for (let ring = 0; ring <= 8; ring++) {
     for (let j = rj0 - ring; j <= rj0 + ring; j++) for (let i = ri0 - ring; i <= ri0 + ring; i++) {
       if (Math.max(Math.abs(i - ri0), Math.abs(j - rj0)) !== ring) continue;
       for (const m of mineEntrances(i, j)) {
         const name = MINE_NAMES[Math.floor(hs(i * 3 + Math.round(m.x * 0.01), j * 3 + Math.round(m.z * 0.01), 217) * MINE_NAMES.length) % MINE_NAMES.length];
-        check(m, name);
+        addMine(m, name);
       }
     }
-    if (best && ring >= 2) break;
+    if (out.length && ring >= 2) break;
   }
-  return best;
+  out.sort((a, b) => a.d - b.d);
+  return out;
 }
-function ensureMineLairMarker() {
-  if (!G.mineMapRead || slain('mine_boss_cleared')) return null;
-  const ox = W.home?.[0] ?? P.pos?.x ?? 0, oz = W.home?.[1] ?? P.pos?.z ?? 0;
-  const m = findNearestMine(ox, oz);
-  if (!m) return null;
+function upsertLair(kind, entry) {
   if (!G.monsterLairs) G.monsterLairs = [];
-  const ex = G.monsterLairs.find((l) => l.kind === 'mine');
-  if (ex) { ex.id = m.id; ex.x = m.x; ex.z = m.z; ex.name = m.name; ex.seen = true; }
-  else G.monsterLairs.push({ kind: 'mine', id: m.id, name: m.name, x: m.x, z: m.z, seen: true });
-  explore(m.x, m.z, 130);
-  return m;
+  const ex = entry.id
+    ? G.monsterLairs.find((l) => l.kind === kind && (l.id === entry.id || !l.id))
+    : G.monsterLairs.find((l) => l.kind === kind);
+  if (ex) Object.assign(ex, entry);
+  else G.monsterLairs.push({ kind, ...entry });
+}
+function syncMineLairs() {
+  const ox = W.home?.[0] ?? P.pos?.x ?? 0, oz = W.home?.[1] ?? P.pos?.z ?? 0;
+  const mines = collectMinesAround(ox, oz);
+  if (!mines.length) return null;
+  let primary = null;
+  const anyCleared = slain('mine_boss_cleared');
+  for (const m of mines) {
+    if (slain('ossuary:' + m.id)) {
+      upsertLair('mine', { id: m.id, name: m.name, x: m.x, z: m.z, seen: true, slain: true });
+      explore(m.x, m.z, 130);
+      if (!primary) primary = { ...m, slain: true };
+    }
+  }
+  if (G.mineMapRead || (anyCleared && !primary)) {
+    const m0 = mines[0];
+    const mSlain = !!(slain('ossuary:' + m0.id) || anyCleared);
+    upsertLair('mine', { id: m0.id, name: m0.name, x: m0.x, z: m0.z, seen: true, slain: mSlain });
+    explore(m0.x, m0.z, 130);
+    primary = { ...m0, slain: mSlain };
+  }
+  return primary;
 }
 
 let ready = false, planned = -1, populated = -1;
@@ -53,17 +72,19 @@ function plan() {
   // move it out from under its sleeping dragon)
   if (planned === W.seed) {
     if (dragonState.cols.length && !W.cols.includes(dragonState.cols[0])) dressDragon();
+    if (spiderState.lair && (!spiderState.cave || !LIVE_CAVES.includes(spiderState.cave) || (spiderState.cols.length && !W.cols.includes(spiderState.cols[0])))) dressSpiders();
     if (!G.monsterLairs) G.monsterLairs = [];
-    G.monsterLairs = G.monsterLairs.filter((l) => !(l.kind === 'dragon' && slain('dragon')) && !(l.kind === 'spider' && slain('broodmother')) && !(l.kind === 'mine' && (slain('mine_boss_cleared') || (l.id && slain('ossuary:' + l.id)))));
     const seen = !!G.bossMapRead;
-    if (dragonState.lair && !slain('dragon') && !G.monsterLairs.some((l) => l.kind === 'dragon')) {
-      G.monsterLairs.push({ kind: 'dragon', name: 'Vaskhar, the Twin-Headed Wyrm', x: dragonState.lair.x, z: dragonState.lair.z, seen });
+    const dSlain = slain('dragon'), sSlain = slain('broodmother');
+    if (dragonState.lair) {
+      const ex = G.monsterLairs.find((l) => l.kind === 'dragon');
+      upsertLair('dragon', { name: 'Vaskhar, the Twin-Headed Wyrm', x: dragonState.lair.x, z: dragonState.lair.z, seen: !!(ex?.seen || seen || dSlain), slain: dSlain });
     }
-    if (spiderState.lair && !slain('broodmother') && !G.monsterLairs.some((l) => l.kind === 'spider')) {
-      G.monsterLairs.push({ kind: 'spider', name: 'The silk wood', x: spiderState.lair.x, z: spiderState.lair.z, seen });
+    if (spiderState.lair) {
+      const ex = G.monsterLairs.find((l) => l.kind === 'spider');
+      upsertLair('spider', { name: 'The silk wood', x: spiderState.lair.x, z: spiderState.lair.z, seen: !!(ex?.seen || seen || sSlain), slain: sSlain });
     }
-    if (G.bossMapRead) for (const l of G.monsterLairs) if (l.kind === 'dragon' || l.kind === 'spider') l.seen = true;
-    if (G.mineMapRead) ensureMineLairMarker();
+    syncMineLairs();
     return;
   }
   planSpiders(); dressSpiders();
@@ -72,10 +93,11 @@ function plan() {
   planDragon([...avoid, ...entState.spots]); dressDragon();
   planned = W.seed;
   const seen = !!G.bossMapRead;
+  const dSlain = slain('dragon'), sSlain = slain('broodmother');
   G.monsterLairs = [];
-  if (dragonState.lair && !slain('dragon')) G.monsterLairs.push({ kind: 'dragon', name: 'Vaskhar, the Twin-Headed Wyrm', x: dragonState.lair.x, z: dragonState.lair.z, seen });
-  if (spiderState.lair && !slain('broodmother')) G.monsterLairs.push({ kind: 'spider', name: 'The silk wood', x: spiderState.lair.x, z: spiderState.lair.z, seen });
-  if (G.mineMapRead) ensureMineLairMarker();
+  if (dragonState.lair) upsertLair('dragon', { name: 'Vaskhar, the Twin-Headed Wyrm', x: dragonState.lair.x, z: dragonState.lair.z, seen: seen || dSlain, slain: dSlain });
+  if (spiderState.lair) upsertLair('spider', { name: 'The silk wood', x: spiderState.lair.x, z: spiderState.lair.z, seen: seen || sSlain, slain: sSlain });
+  syncMineLairs();
 }
 let waitT = 0;
 const nearHome = () => { const h = W.home || [0, 0]; return Math.hypot(P.pos.x - h[0], P.pos.z - h[1]) < 350 && (W.streamStats?.().veg || 0) > 200; };
@@ -86,15 +108,16 @@ export function revealDragonLair() {
   safe('plan', plan);
   let hasDragon = false, hasSpider = false;
   if (G.monsterLairs) {
-    G.monsterLairs = G.monsterLairs.filter((l) => !(l.kind === 'dragon' && slain('dragon')) && !(l.kind === 'spider' && slain('broodmother')));
     for (const l of G.monsterLairs) {
       if (l.kind === 'dragon') {
         l.seen = true;
+        l.slain = slain('dragon');
         l.name = 'Vaskhar, the Twin-Headed Wyrm';
         explore(l.x, l.z, 130);
         hasDragon = true;
       } else if (l.kind === 'spider') {
         l.seen = true;
+        l.slain = slain('broodmother');
         explore(l.x, l.z, 110);
         hasSpider = true;
       }
@@ -106,12 +129,13 @@ export function revealDragonLair() {
 }
 export function revealMineDungeon() {
   G.mineMapRead = true;
-  const m = ensureMineLairMarker();
+  const m = syncMineLairs();
   G.syncCompass?.();
   return m;
 }
 G.revealDragonLair = revealDragonLair;
 G.revealMineDungeon = revealMineDungeon;
+G.syncMineLairs = syncMineLairs;
 
 const mod = {
   name: 'monsters',
@@ -119,7 +143,8 @@ const mod = {
     try { await loadAssets(); ready = true; } catch (e) { console.error('monsters: assets failed to load, monsters disabled', e); ready = false; }
   },
   update: (dt) => {
-    if (ready && populated !== W.seed && G.mode === 'play' && (planned === W.seed || nearHome() || G.bossMapRead || G.mineMapRead) && (waitT -= dt) < 0) { waitT = 2; mod.populate(); }
+    const anyBossMarker = G.bossMapRead || G.mineMapRead || slain('dragon') || slain('broodmother') || slain('mine_boss_cleared');
+    if (ready && populated !== W.seed && G.mode === 'play' && (planned === W.seed || nearHome() || anyBossMarker) && (waitT -= dt) < 0) { waitT = 2; mod.populate(); }
     if (!ready || planned < 0) return;
     safe('spiders', () => updateSpiders(dt));
     safe('ents', () => updateEnts(dt));
@@ -134,12 +159,13 @@ const mod = {
   },
   populate: () => {
     if (!ready) return;
-    // the lairs are planned round the start once the woods there are grown (or immediately if a boss/mine map was already read)
-    if (planned !== W.seed && !nearHome() && !G.bossMapRead && !G.mineMapRead) return;
+    // the lairs are planned round the start once the woods there are grown (or immediately if any boss map/kill exists)
+    const anyBossMarker = G.bossMapRead || G.mineMapRead || slain('dragon') || slain('broodmother') || slain('mine_boss_cleared');
+    if (planned !== W.seed && !nearHome() && !anyBossMarker) return;
     safe('plan', plan);
     safe('spiders', populateSpiders); safe('ents', populateEnts); safe('dragon', populateDragon);
     populated = W.seed;
-    if (G.bossMapRead || G.mineMapRead) G.syncCompass?.();
+    if (anyBossMarker) G.syncCompass?.();
   },
   clear: () => {
     if (!ready) return;

@@ -2,7 +2,7 @@
 // particles (fire, ichor, bark chips), static lair dressing, webs, loot and the bits of player state we nudge.
 import { THREE, G, clamp, lerp, rng, fetchBin } from './core.js';
 import { psx, TEX, MATS, scene, toTex, camera, U } from './gfx.js';
-import { W, groundH, moveCircle, isWater } from './world.js';
+import { W, groundH, moveCircle, isWater, holeAt } from './world.js';
 import { P } from './player.js';
 import { mkItem, addTo, rollItem } from './items.js';
 
@@ -229,16 +229,19 @@ export function prims() {
   PRIM.quad = new THREE.PlaneGeometry(1, 1);
   return PRIM;
 }
-// a ground-hugging patch (scorch, trampled earth)
+// a ground-hugging patch (scorch, trampled earth) — never spans across open cave/mine holes
 export function groundPatch(x, z, r, col, layer, seed = 1) {
-  const g = new THREE.BufferGeometry(), segs = 20, rings = 5, Pp = [], N = [], UV = [], C = [], T = [], I = [];
+  const g = new THREE.BufferGeometry(), segs = 20, rings = 5, Pp = [], N = [], UV = [], C = [], T = [], I = [], inH = [];
   Pp.push(x, groundH(x, z) + 0.05, z); N.push(0, 1, 0); UV.push(x / 3, z / 3); C.push(...col, 1); T.push(layer);
+  inH.push(!!holeAt(x, z));
   for (let j = 1; j <= rings; j++) for (let i = 0; i < segs; i++) {
     const a = i / segs * 6.283, rr = r * j / rings * (j === rings ? 0.8 + 0.4 * ns(i, seed, 3) : 1), px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr;
     Pp.push(px, groundH(px, pz) + 0.05, pz); N.push(0, 1, 0); UV.push(px / 3, pz / 3); const f = j === rings ? 0.75 : 1; C.push(col[0] / f, col[1] / f, col[2] / f, 1); T.push(layer);
+    inH.push(!!holeAt(px, pz));
   }
-  for (let i = 0; i < segs; i++) I.push(0, 1 + (i + 1) % segs, 1 + i);
-  for (let j = 1; j < rings; j++) for (let i = 0; i < segs; i++) { const a = 1 + (j - 1) * segs + i, b = 1 + (j - 1) * segs + (i + 1) % segs, c = a + segs, d = b + segs; I.push(a, b, d, a, d, c); }
+  const emit = (a, b, c) => { if (!inH[a] && !inH[b] && !inH[c]) I.push(a, b, c); };
+  for (let i = 0; i < segs; i++) emit(0, 1 + (i + 1) % segs, 1 + i);
+  for (let j = 1; j < rings; j++) for (let i = 0; i < segs; i++) { const a = 1 + (j - 1) * segs + i, b = 1 + (j - 1) * segs + (i + 1) % segs, c = a + segs, d = b + segs; emit(a, b, d); emit(a, d, c); }
   g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(C, 4)); g.setAttribute('aT', new THREE.Float32BufferAttribute(T, 1)); g.setIndex(I);
   const m = new THREE.Mesh(g, MATS.AO); m.userData.noCast = true; scene.add(m); return m;

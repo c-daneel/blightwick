@@ -55,9 +55,10 @@ export class Cave {
     const r0 = 2.65;
     const ax0 = x - fx * 2.4, az0 = z - fz * 2.4;
     const bx0 = x + fx * 6.6, bz0 = z + fz * 6.6;
-    const gA = this.heightAt(ax0, az0), gB = this.heightAt(bx0, bz0);
-    const f0 = Math.max(MIN_FLOOR_Y + 0.6, gA - 0.08);
-    const f1 = Math.max(MIN_FLOOR_Y + 0.4, Math.min(f0 - 1.15, Math.max(f0 - 1.75, gB - 4.4)));
+    const gA = Math.min(this.heightAt(ax0, az0), this.surfaceAt(ax0, az0));
+    const gB = this.heightAt(bx0, bz0);
+    const f0 = Math.max(MIN_FLOOR_Y + 0.6, gA - 0.22);
+    const f1 = Math.max(MIN_FLOOR_Y + 0.4, Math.min(f0 - 1.35, Math.max(f0 - 1.9, gB - 4.4)));
     const a = [ax0, f0 + r0 * 0.55, az0];
     const b = [bx0, f1 + r0 * 0.55, bz0];
     this.mouth = { a, b, r: r0 + 0.35 };
@@ -567,9 +568,18 @@ export class Cave {
       if (fx * N[a] + fy * N[a + 1] + fz * N[a + 2] < 0) { const s = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = s; }
     }
     // Clip rock triangles ONLY within the entrance mouth collar so deep tunnels/chambers can never have deleted walls/ceilings
+    // (Spider caves can spawn on gentler slopes so include the first 3 descending approach capsules in the surface-trim collar)
     const m0 = this.mouth, mPad = m0.r + 5.0;
-    const mx0 = Math.min(m0.a[0], m0.b[0]) - mPad, mx1 = Math.max(m0.a[0], m0.b[0]) + mPad;
-    const mz0 = Math.min(m0.a[2], m0.b[2]) - mPad, mz1 = Math.max(m0.a[2], m0.b[2]) + mPad;
+    let mx0 = Math.min(m0.a[0], m0.b[0]), mx1 = Math.max(m0.a[0], m0.b[0]);
+    let mz0 = Math.min(m0.a[2], m0.b[2]), mz1 = Math.max(m0.a[2], m0.b[2]);
+    if (this.spiderLair) {
+      for (let ci = 0; ci < Math.min(3, this.caps.length); ci++) {
+        const cc = this.caps[ci];
+        mx0 = Math.min(mx0, cc.a[0], cc.b[0]); mx1 = Math.max(mx1, cc.a[0], cc.b[0]);
+        mz0 = Math.min(mz0, cc.a[2], cc.b[2]); mz1 = Math.max(mz1, cc.a[2], cc.b[2]);
+      }
+    }
+    mx0 -= mPad; mx1 += mPad; mz0 -= mPad; mz1 += mPad;
     const CLIP = -0.06, keep = [], nv0 = P.length / 3, h = new Float32Array(nv0);
     for (let v = 0; v < nv0; v++) {
       const vx = P[v * 3], vy = P[v * 3 + 1], vz = P[v * 3 + 2];

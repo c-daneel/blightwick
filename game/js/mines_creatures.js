@@ -2581,7 +2581,7 @@ const ALL = [];
 const POPULATED_MINES = new Set();
 
 function spawnMineCreatures(mine, site) {
-  if (!mine) return;
+  if (!mine || !mine.isMine || mine.spiderLair) return;
   // Prevent duplicate spawns for the same mine instance
   clearMineCreatures(mine);
   POPULATED_MINES.add(mine);
@@ -2644,7 +2644,7 @@ function clearMineCreatures(mine) {
 
 function ensureLoadedMinesPopulated() {
   for (const c of CAVES) {
-    if (c && c.bossSpot && !POPULATED_MINES.has(c)) {
+    if (c && c.isMine && !c.spiderLair && c.bossSpot && !POPULATED_MINES.has(c)) {
       spawnMineCreatures(c);
     }
   }
@@ -2656,7 +2656,7 @@ G.mineCompassTarget = () => {
   if (!P || !CAVES.length) return null;
   const px = P.pos.x, py = P.y, pz = P.pos.z;
   for (const c of CAVES) {
-    if (!c || !c.bossSpot || !c.bounds) continue;
+    if (!c || !c.isMine || c.spiderLair || !c.bossSpot || !c.bounds) continue;
     const b = c.bounds;
     if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1 || py < b.y0 - 2 || py > b.y1 + 2) continue;
     if (c.sdf(px, py + 0.9, pz) >= 0.35) continue;

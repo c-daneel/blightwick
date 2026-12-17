@@ -159,23 +159,28 @@ export function syncCompassMarkers() {
       d.textContent = (edge < 0 ? '\u25c0 ' : '') + '\u2605 ' + dist + (edge > 0 ? ' \u25b6' : '');
     }
   }
-  // persistent boss lair compass markers (never deleted by mapClearMarkers)
+  // persistent boss lair compass markers (living targets only — slain bosses stay on the parchment map, off the compass)
   // When underground inside a MineDungeon with a living Ossuary Sovereign, guide directly to the Ossuary Sanctum!
   const ugBoss = G.mineCompassTarget?.();
-  const bosses = (G.monsterLairs || []).filter((l) => l.seen && (l.kind === 'dragon' || l.kind === 'mine' || G.bossMapRead))
-    .map((l) => (l.kind === 'mine' && ugBoss) ? { ...l, x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, _ug: true } : l);
-  if (ugBoss && !bosses.some((l) => l.kind === 'mine')) {
-    bosses.push({ kind: 'mine', x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, seen: true, _ug: true });
+  const bosses = (G.monsterLairs || []).filter((l) => l.seen && !l.slain && (l.kind === 'dragon' || l.kind === 'mine' || G.bossMapRead))
+    .map((l) => {
+      const key = l.id ? `${l.kind}:${l.id}` : l.kind;
+      return (l.kind === 'mine' && ugBoss && (!l.id || l.id === ugBoss.id))
+        ? { ...l, _key: key, x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, _ug: true }
+        : { ...l, _key: key };
+    });
+  if (ugBoss && !bosses.some((l) => l._ug)) {
+    bosses.push({ kind: 'mine', _key: `mine:${ugBoss.id || 'ug'}`, x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, seen: true, _ug: true });
   }
-  const keepB = new Set(bosses.map((l) => l.kind));
+  const keepB = new Set(bosses.map((l) => l._key));
   for (const d of [...cp.children]) if (d.dataset.boss && !keepB.has(d.dataset.boss)) d.remove();
   for (const l of bosses) {
-    let d = [...cp.children].find((e) => e.dataset.boss === l.kind);
+    let d = [...cp.children].find((e) => e.dataset.boss === l._key);
     const dist = fmtDist(Math.hypot(l.x - P.pos.x, l.z - P.pos.z));
     const label = l.kind === 'dragon' ? 'Wyrm' : (l.name || l.kind);
     if (!d) {
       d = document.createElement('div');
-      d.dataset.boss = l.kind;
+      d.dataset.boss = l._key;
       d.className = 'cmk';
       d.style.fontWeight = '700';
       d.style.textShadow = '0 0 6px rgba(240,198,89,0.8), 0 1px 2px #1a0604';
@@ -190,8 +195,8 @@ export function syncCompassMarkers() {
       d.textContent = (edge < 0 ? '\u25c0 ' : '') + glyph + label + ' \u00b7 ' + dist + (edge > 0 ? ' \u25b6' : '');
     }
   }
-  // town note pins (castles, mini-bosses, hidden treasure stashes)
-  const notes = G.notePins || [];
+  // town note pins (active castles, active mini-bosses, and unlooted hidden stashes — slain bosses stay on the map only)
+  const notes = (G.notePins || []).filter((p) => !p.slain);
   const keepN = new Set(notes.map((p) => String(p.id)));
   for (const d of [...cp.children]) if (d.dataset.note && !keepN.has(d.dataset.note)) d.remove();
   for (const p of notes) {
@@ -430,122 +435,115 @@ export function drawMap(resetCur = false) {
   }
   drawMapOverlay();
 }
+function drawMapLandmark(g, mx, my, cfg) {
+  const { r, fill, rim, glyph, glyphSize, label, labelFont, labelY, labelCol, dist, distCol, arrowFill, arrowSize = 12, arrowTag, tagFont = '700 11px Cinzel, serif', horns = false, slain = false } = cfg;
+  const effFill = slain ? '#473c2e' : fill;
+  const effRim = slain ? '#b8a888' : rim;
+  const effGlyph = slain ? '\u2713' : glyph;
+  const effLabelCol = slain ? '#cfc2a6' : labelCol;
+  const effDistCol = slain ? '#b0a285' : distCol;
+  const effArrowFill = slain ? '#524536' : (arrowFill || fill);
+  if (mx >= 18 && mx <= 750 && my >= 18 && my <= 750) {
+    g.save();
+    g.translate(mx, my);
+    if (horns) {
+      g.strokeStyle = '#241008'; g.lineWidth = 4.5;
+      g.beginPath(); g.moveTo(-6, -7); g.quadraticCurveTo(-15, -16, -9, -22); g.moveTo(6, -7); g.quadraticCurveTo(15, -16, 9, -22); g.stroke();
+      g.strokeStyle = slain ? '#a89a7d' : '#f0c659'; g.lineWidth = 2.2;
+      g.beginPath(); g.moveTo(-6, -7); g.quadraticCurveTo(-15, -16, -9, -22); g.moveTo(6, -7); g.quadraticCurveTo(15, -16, 9, -22); g.stroke();
+    }
+    g.fillStyle = effFill; g.strokeStyle = '#241008'; g.lineWidth = r >= 11 ? 3.2 : 2.8;
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.strokeStyle = effRim; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(0, 0, r - 1.4, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = slain ? '#ddd2b8' : '#fff5dc'; g.font = `700 ${glyphSize}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(effGlyph, 0, 0.8);
+    g.textBaseline = 'alphabetic';
+    g.font = labelFont;
+    g.strokeStyle = 'rgba(22,12,6,0.88)'; g.lineWidth = 3.2;
+    g.strokeText(label, 0, labelY);
+    g.fillStyle = effLabelCol;
+    g.fillText(label, 0, labelY);
+    g.font = r >= 11 ? '600 11px Cinzel, serif' : '600 10px Cinzel, serif';
+    g.strokeText(dist, 0, r + 12);
+    g.fillStyle = effDistCol;
+    g.fillText(dist, 0, r + 12);
+    g.restore();
+  } else {
+    const dxm = mx - 384, dym = my - 384;
+    const sc = Math.min(356 / Math.max(1e-4, Math.abs(dxm)), 356 / Math.max(1e-4, Math.abs(dym)));
+    const cx = clamp(384 + dxm * sc, 28, 740), cy = clamp(384 + dym * sc, 28, 740);
+    const ang = Math.atan2(dym, dxm);
+    g.save();
+    g.translate(cx, cy);
+    g.save();
+    g.rotate(ang);
+    g.fillStyle = effArrowFill; g.strokeStyle = effRim; g.lineWidth = 1.9;
+    const tip = arrowSize, wing = Math.round(arrowSize * 0.65), notch = Math.round(arrowSize * 0.28);
+    g.beginPath(); g.moveTo(tip, 0); g.lineTo(-wing, -wing); g.lineTo(-notch, 0); g.lineTo(-wing, wing); g.closePath();
+    g.fill(); g.stroke();
+    g.restore();
+    const tag = `${effGlyph} ${arrowTag || label} \u00b7 ${dist}`;
+    g.font = tagFont; g.textAlign = 'center';
+    const tw = g.measureText(tag).width + 13;
+    const ox = clamp(-Math.cos(ang) * (tw * 0.45 + 15), 12 + tw / 2 - cx, 756 - tw / 2 - cx);
+    const oy = clamp(-Math.sin(ang) * 23, 21 - cy, 752 - cy);
+    g.fillStyle = 'rgba(24,12,8,0.9)'; g.strokeStyle = effRim; g.lineWidth = 1.15;
+    g.fillRect(ox - tw / 2, oy - 10.5, tw, 17); g.strokeRect(ox - tw / 2, oy - 10.5, tw, 17);
+    g.fillStyle = effLabelCol;
+    g.fillText(tag, ox, oy + 2);
+    g.restore();
+  }
+}
 export function drawMapOverlay() {
   const cv = $('mapCv'); if (!cv || !mapBase) return;
   const g = cv.getContext('2d');
   g.drawImage(mapBase, 0, 0);
   const S = W.mapS, X = (x) => (x - W.mapX0) * S, Z = (z) => (z - W.mapZ0) * S;
+  // All major boss lairs & dungeons (dragon, spider forest, mineshafts) — unified active & cleared rendering
   for (const l of G.monsterLairs || []) {
     if (!l.seen) continue;
-    const mx = X(l.x), my = Z(l.z), dist = fmtDist(Math.hypot(l.x - P.pos.x, l.z - P.pos.z)), isDragon = l.kind === 'dragon', isMine = l.kind === 'mine';
-    if (mx >= 18 && mx <= 750 && my >= 18 && my <= 750) {
-      g.save();
-      g.translate(mx, my);
-      const r = isDragon ? 12 : isMine ? 11 : 9;
-      if (isDragon) {
-        // twin golden wyrm horns behind the crimson medallion
-        g.strokeStyle = '#241008'; g.lineWidth = 4.5;
-        g.beginPath(); g.moveTo(-6, -7); g.quadraticCurveTo(-15, -16, -9, -22); g.moveTo(6, -7); g.quadraticCurveTo(15, -16, 9, -22); g.stroke();
-        g.strokeStyle = '#f0c659'; g.lineWidth = 2.2;
-        g.beginPath(); g.moveTo(-6, -7); g.quadraticCurveTo(-15, -16, -9, -22); g.moveTo(6, -7); g.quadraticCurveTo(15, -16, 9, -22); g.stroke();
-      }
-      g.fillStyle = isMine ? '#4c1d70' : '#8b1410'; g.strokeStyle = '#241008'; g.lineWidth = 3.2;
-      g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); g.stroke();
-      g.strokeStyle = isMine ? '#d9a6ff' : '#f0c659'; g.lineWidth = 1.6;
-      g.beginPath(); g.arc(0, 0, r - 1.5, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = '#fff1cf'; g.font = `700 ${isDragon ? 15 : isMine ? 14 : 12}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(isMine ? '\u26cf' : '\u2620', 0, 1);
-      g.textBaseline = 'alphabetic';
-      g.font = (isDragon || isMine) ? '700 13px Cinzel, serif' : 'italic 12px "IM Fell English", serif';
-      g.strokeStyle = 'rgba(24,12,6,0.88)'; g.lineWidth = 3.5;
-      const ly = isDragon ? -25 : isMine ? -17 : -14;
-      g.strokeText(l.name, 0, ly);
-      g.fillStyle = isDragon ? '#ffd478' : isMine ? '#e4c2ff' : '#e8b698';
-      g.fillText(l.name, 0, ly);
-      g.font = '600 11px Cinzel, serif';
-      g.strokeText(dist, 0, r + 13);
-      g.fillStyle = isMine ? '#cfa2ff' : '#ff7b59';
-      g.fillText(dist, 0, r + 13);
-      g.restore();
-    } else {
-      // off-map boss lair: clamp to parchment border with a pointing directional arrow
-      const dxm = mx - 384, dym = my - 384;
-      const sc = Math.min(356 / Math.max(1e-4, Math.abs(dxm)), 356 / Math.max(1e-4, Math.abs(dym)));
-      const cx = clamp(384 + dxm * sc, 28, 740), cy = clamp(384 + dym * sc, 28, 740);
-      const ang = Math.atan2(dym, dxm);
-      g.save();
-      g.translate(cx, cy);
-      g.save();
-      g.rotate(ang);
-      g.fillStyle = isMine ? '#5e248a' : '#a81812'; g.strokeStyle = isMine ? '#e4c2ff' : '#f0c659'; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(14, 0); g.lineTo(-9, -9); g.lineTo(-4, 0); g.lineTo(-9, 9); g.closePath();
-      g.fill(); g.stroke();
-      g.restore();
-      const tag = `\u2620 ${l.name} \u00b7 ${dist}`;
-      g.font = '700 11px Cinzel, serif'; g.textAlign = 'center';
-      const tw = g.measureText(tag).width + 14;
-      const ox = clamp(-Math.cos(ang) * (tw * 0.45 + 16), 12 + tw / 2 - cx, 756 - tw / 2 - cx);
-      const oy = clamp(-Math.sin(ang) * 24, 22 - cy, 752 - cy);
-      g.fillStyle = 'rgba(28,10,8,0.9)'; g.strokeStyle = '#e6b84c'; g.lineWidth = 1.2;
-      g.fillRect(ox - tw / 2, oy - 11, tw, 18); g.strokeRect(ox - tw / 2, oy - 11, tw, 18);
-      g.fillStyle = '#ffd478';
-      g.fillText(tag, ox, oy + 2);
-      g.restore();
-    }
+    const isDragon = l.kind === 'dragon', isMine = l.kind === 'mine', isSlain = !!l.slain;
+    const mapLabel = isSlain ? (isDragon ? "Vaskhar's Lair (Slain)" : `${l.name} (Cleared)`) : l.name;
+    drawMapLandmark(g, X(l.x), Z(l.z), {
+      r: isDragon ? 12 : isMine ? 11 : 9,
+      fill: isMine ? '#4c1d70' : '#8b1410',
+      arrowFill: isMine ? '#5e248a' : '#a81812',
+      rim: isMine ? '#d9a6ff' : '#f0c659',
+      glyph: isMine ? '\u26cf' : '\u2620',
+      glyphSize: isDragon ? 15 : isMine ? 14 : 12,
+      label: mapLabel,
+      labelFont: (isDragon || isMine) ? '700 13px Cinzel, serif' : 'italic 12px "IM Fell English", serif',
+      labelY: isDragon ? -25 : isMine ? -17 : -14,
+      labelCol: isDragon ? '#ffd478' : isMine ? '#e4c2ff' : '#e8b698',
+      dist: fmtDist(Math.hypot(l.x - P.pos.x, l.z - P.pos.z)),
+      distCol: isMine ? '#cfa2ff' : '#ff7b59',
+      arrowSize: 14,
+      horns: isDragon,
+      slain: isSlain,
+    });
   }
-  // town note pins: castles, mini-bosses, and hidden treasure stashes
+  // All town-note landmarks (castles, mini-bosses, and hidden stashes) — same unified active & cleared rendering
   for (const p of G.notePins || []) {
-    const mx = X(p.x), my = Z(p.z), dist = fmtDist(Math.hypot(p.x - P.pos.x, p.z - P.pos.z));
-    const isCastle = p.kind === 'castle', isTreasure = p.kind === 'treasure';
-    const fill = isCastle ? '#7c2418' : isTreasure ? '#1c5430' : '#6b3b10';
-    const rim = isCastle ? '#f0c659' : isTreasure ? '#8ae89c' : '#f2b955';
-    const glyph = isCastle ? '\u265c' : isTreasure ? '\u2726' : '\u2694';
-    const label = p.name || (isTreasure ? 'Hidden Stash' : p.kind);
-    if (mx >= 18 && mx <= 750 && my >= 18 && my <= 750) {
-      g.save();
-      g.translate(mx, my);
-      const r = 9;
-      g.fillStyle = fill; g.strokeStyle = '#20140a'; g.lineWidth = 2.8;
-      g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); g.stroke();
-      g.strokeStyle = rim; g.lineWidth = 1.5;
-      g.beginPath(); g.arc(0, 0, r - 1.4, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = '#fff5dc'; g.font = '700 11px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(glyph, 0, 0.5);
-      g.textBaseline = 'alphabetic';
-      g.font = '700 11px Cinzel, serif';
-      g.strokeStyle = 'rgba(20,12,6,0.88)'; g.lineWidth = 3;
-      g.strokeText(label, 0, -13);
-      g.fillStyle = rim;
-      g.fillText(label, 0, -13);
-      g.font = '600 10px Cinzel, serif';
-      g.strokeText(dist, 0, r + 12);
-      g.fillStyle = '#f2e8cc';
-      g.fillText(dist, 0, r + 12);
-      g.restore();
-    } else {
-      const dxm = mx - 384, dym = my - 384;
-      const sc = Math.min(356 / Math.max(1e-4, Math.abs(dxm)), 356 / Math.max(1e-4, Math.abs(dym)));
-      const cx = clamp(384 + dxm * sc, 28, 740), cy = clamp(384 + dym * sc, 28, 740);
-      const ang = Math.atan2(dym, dxm);
-      g.save();
-      g.translate(cx, cy);
-      g.save();
-      g.rotate(ang);
-      g.fillStyle = fill; g.strokeStyle = rim; g.lineWidth = 1.8;
-      g.beginPath(); g.moveTo(12, 0); g.lineTo(-8, -8); g.lineTo(-3, 0); g.lineTo(-8, 8); g.closePath();
-      g.fill(); g.stroke();
-      g.restore();
-      const tag = `${glyph} ${label} \u00b7 ${dist}`;
-      g.font = '700 10px Cinzel, serif'; g.textAlign = 'center';
-      const tw = g.measureText(tag).width + 12;
-      const ox = clamp(-Math.cos(ang) * (tw * 0.45 + 14), 12 + tw / 2 - cx, 756 - tw / 2 - cx);
-      const oy = clamp(-Math.sin(ang) * 22, 20 - cy, 752 - cy);
-      g.fillStyle = 'rgba(22,14,10,0.9)'; g.strokeStyle = rim; g.lineWidth = 1.1;
-      g.fillRect(ox - tw / 2, oy - 10, tw, 16); g.strokeRect(ox - tw / 2, oy - 10, tw, 16);
-      g.fillStyle = rim;
-      g.fillText(tag, ox, oy + 2);
-      g.restore();
-    }
+    const isCastle = p.kind === 'castle', isTreasure = p.kind === 'treasure', isSlain = !!p.slain && !isTreasure;
+    const baseName = p.name || (isTreasure ? 'Hidden Stash' : p.kind);
+    const label = isSlain ? `${baseName} (Cleared)` : baseName;
+    drawMapLandmark(g, X(p.x), Z(p.z), {
+      r: 9,
+      fill: isCastle ? '#7c2418' : isTreasure ? '#1c5430' : '#6b3b10',
+      rim: isCastle ? '#f0c659' : isTreasure ? '#8ae89c' : '#f2b955',
+      glyph: isCastle ? '\u265c' : isTreasure ? '\u2726' : '\u2694',
+      glyphSize: 11,
+      label,
+      labelFont: '700 11px Cinzel, serif',
+      labelY: -13,
+      labelCol: isCastle ? '#f0c659' : isTreasure ? '#8ae89c' : '#f2b955',
+      dist: fmtDist(Math.hypot(p.x - P.pos.x, p.z - P.pos.z)),
+      distCol: '#f2e8cc',
+      arrowSize: 12,
+      tagFont: '700 10px Cinzel, serif',
+      slain: isSlain,
+    });
   }
   for (const c of G.corpses) if (c.player) { g.strokeStyle = '#7a1a12'; g.lineWidth = 3; const x = X(c.x), y = Z(c.z); g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); g.font = 'italic 12px "IM Fell English"'; g.fillStyle = '#7a1a12'; g.fillText('your remains', x, y - 10); }
   // player waypoint markers

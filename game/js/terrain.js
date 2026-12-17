@@ -465,7 +465,7 @@ export function initTerrain() {
 }
 // made ground changed (a settlement was built, roads were planned): those tiles repaint; holes also rebuild the mesh
 export function markMade(x0, z0, x1, z1, mesh = false) {
-  for (const t of TILES.values()) if (t.state === 2 && t.x0 < x1 && t.x0 + t.size > x0 && t.z0 < z1 && t.z0 + t.size > z0) { if (t.L <= 2) t.dirtyB = true; if (mesh && t.L <= 1) t.dirtyMesh = true; }
+  for (const t of TILES.values()) if (t.state >= 1 && t.x0 < x1 && t.x0 + t.size > x0 && t.z0 < z1 && t.z0 + t.size > z0) { if (t.L <= 2) t.dirtyB = true; if (mesh && t.L <= 1) t.dirtyMesh = true; }
 }
 // called a few times a second by the streamer: pick the tiles for this camera position and hand back the work to do
 export function terrainWork(x, z, maxDist = Infinity) {

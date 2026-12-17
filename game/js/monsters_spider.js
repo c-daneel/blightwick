@@ -2,11 +2,11 @@
 // Eight legs, each a two-bone IK chain planted on the terrain with an alternating-tetrapod gait (L1 R2 L3 R4 / R1 L2 R3 L4).
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, addLight } from './gfx.js';
-import { W, groundH, rawH, surfaceH, losClear, forestAt, roadDist, treesNear, isWater, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
+import { W, groundH, rawH, surfaceH, losClear, forestAt, roadDist, treesNear, isWater, holeAt, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
 import { Cave } from './caves.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
-import { AS, makeGeo, makeRig, ik2, step, shove, flat, splash, dust, FX, webPlayer, orbWeb, WEBMAT, SHEETMAT, Deco, prims, groundPatch, lootCont, addCorpse, slain, markSlain, night, vn, ns, addWhite, MAT } from './monsters_lib.js';
+import { AS, makeGeo, makeRig, ik2, step, shove, flat, splash, dust, FX, webPlayer, orbWeb, WEBMAT, SHEETMAT, Deco, prims, lootCont, addCorpse, slain, markSlain, night, vn, ns, addWhite, MAT } from './monsters_lib.js';
 import { MATS, psx, TEX } from './gfx.js';
 
 const GEO = {};
@@ -776,64 +776,90 @@ export function dressSpiders() {
     LIVE_CAVES.push(cave);
     { const b = cave.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); }
     const m = cave.mouth, ax = m.b[0] - m.a[0], az = m.b[2] - m.a[2], al = Math.hypot(ax, az) || 1, dx = ax / al, dz = az / al, px = -dz, pz = dx;
-    const ex = [m.a[0], m.a[2], m.a[0] + ax * 2.1, m.a[2] + az * 2.1], pad = m.r + 5;
+    // Cover the entire open descending mouth trench (caps[0..2]) so even on gentle/flat hills the terrain cut never blocks the opening
+    const pad = m.r + 6.0;
+    let hx0 = Math.min(m.a[0], m.b[0]), hx1 = Math.max(m.a[0], m.b[0]);
+    let hz0 = Math.min(m.a[2], m.b[2]), hz1 = Math.max(m.a[2], m.b[2]);
+    for (let ci = 0; ci < Math.min(3, cave.caps.length); ci++) {
+      const cc = cave.caps[ci];
+      hx0 = Math.min(hx0, cc.a[0], cc.b[0]); hx1 = Math.max(hx1, cc.a[0], cc.b[0]);
+      hz0 = Math.min(hz0, cc.a[2], cc.b[2]); hz1 = Math.max(hz1, cc.a[2], cc.b[2]);
+    }
     S.caveHole = addTerrainHole({
-      bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
-      val: (x, z, y) => cave.sdf(x, y, z) + 0.08,
-      test: (x, z, y) => cave.sdf(x, y, z) < -0.08,
-      floor: (x, z) => { const y = surfaceH(x, z); return cave.floorAt(x, z, y + 0.8) ?? y; },
+      bbox: [hx0 - pad, hz0 - pad, hx1 + pad, hz1 + pad],
+      val: (x, z, y) => cave.sdf(x, y, z) + 0.03,
+      test: (x, z, y) => cave.sdf(x, y, z) < -0.03,
+      floor: (x, z) => {
+        const y = surfaceH(x, z);
+        return cave.floorAt(x, z, y + 0.5) ?? cave.floorAt(x, z, y - 1.2) ?? cave.floorAt(x, z, y - 2.6) ?? y;
+      },
     });
-    occMark(Math.min(ex[0], ex[2]) - 5, Math.min(ex[1], ex[3]) - 5, Math.max(ex[0], ex[2]) + 5, Math.max(ex[1], ex[3]) + 5);
+    occMark(hx0 - 5, hz0 - 5, hx1 + 5, hz1 + 5);
     for (const l of cave.lights) S.lights.push(addLight(l.x, l.y, l.z, l.color, l.range, l.int, false));
 
-    // Seamless mossy-boulder outcrop arch + left/right cut-lip boulders + slope scree (same terrain-sealing math as gen.js caves)
-    const r0 = m.r - 0.35, cyM = (t) => m.a[1] + (m.b[1] - m.a[1]) * t, roofM = (t) => cyM(t) + r0 / 1.15;
-    let ps = 1.25; for (let t = 0.12; t <= 1.35; t += 0.04) if (surfaceH(m.a[0] + ax * t, m.a[2] + az * t) > roofM(t) - 0.3) { ps = t; break; }
-    const Px = m.a[0] + ax * ps, Pz = m.a[2] + az * ps;
+    // Seamless mossy-boulder outcrop arch + left/right cut-lip boulders + slope scree following the actual descending approach spine
+    const r0 = m.r - 0.35;
+    const spine = [];
+    for (let ci = 0; ci < Math.min(3, cave.caps.length); ci++) {
+      const cc = cave.caps[ci];
+      const vx = cc.b[0] - cc.a[0], vz = cc.b[2] - cc.a[2], vl = Math.hypot(vx, vz) || 1;
+      for (let s = 0; s < 10; s++) {
+        const u = s / 10;
+        const sx = lerp(cc.a[0], cc.b[0], u), sy = lerp(cc.a[1], cc.b[1], u), sz = lerp(cc.a[2], cc.b[2], u);
+        spine.push({ x: sx, y: sy, z: sz, r: cc.r, roof: sy + cc.r / 1.15, dx: vx / vl, dz: vz / vl, px: -vz / vl, pz: vx / vl });
+      }
+    }
+    let pi = Math.max(1, spine.length - 1);
+    for (let i = 1; i < spine.length; i++) {
+      if (surfaceH(spine[i].x, spine[i].z) > spine[i].roof - 0.25) { pi = i; break; }
+    }
+    const archP = spine[pi] || { x: m.b[0], y: m.b[1], z: m.b[2], r: r0, roof: m.b[1] + r0 / 1.15, dx, dz, px, pz };
+    const Px = archP.x, Pz = archP.z;
     const addRock = (rx, ry, rz, sx, sy, sz, rotY = r() * 6.28, solid = false) => {
       const col = [0.36 + r() * 0.08, 0.42 + r() * 0.08, 0.36 + r() * 0.06];
       dec.add(pr.sph, rx, ry, rz, (r() - 0.5) * 0.6, rotY, (r() - 0.5) * 0.5, sx, sy, sz, col, 11, 1, 0.3);
       if (solid) S.cols.push(addCol(rx, rz, sx * 0.72, sz * 0.72, rotY, ry - sy * 0.8, ry + sy * 0.8));
     };
-    // 1) Heavy mossy stone arch right where the hillside closes over the tunnel roof
+    // 1) Heavy mossy stone arch right where the hillside closes over the tunnel roof (guaranteed clear of the doorway bore!)
     for (let k = 0; k < 9; k++) {
-      const th = (k / 8 - 0.5) * Math.PI * 1.18, sc = 1.35 + r() * 0.65;
-      const sx = sc * (1.35 + r() * 0.3), sy = sc * (0.95 + r() * 0.25), sz = sc * (1.15 + r() * 0.3);
-      const sn = Math.sin(th), side = Math.abs(th) > 0.55, inn = 0.15 + r() * 0.55;
-      const bx = Px + px * sn * (r0 + 0.35 + sx * 0.55) + dx * inn, bz = Pz + pz * sn * (r0 + 0.35 + sx * 0.55) + dz * inn;
+      const th = (k / 8 - 0.5) * Math.PI * 1.18, sc = 1.25 + r() * 0.55;
+      const sx = sc * (1.30 + r() * 0.28), sy = sc * (0.90 + r() * 0.22), sz = sc * (1.10 + r() * 0.28);
+      const sn = Math.sin(th), side = Math.abs(th) > 0.55, inn = 0.20 + r() * 0.55;
+      const bx = Px + archP.px * sn * (archP.r + 0.45 + sx * 0.55) + archP.dx * inn, bz = Pz + archP.pz * sn * (archP.r + 0.45 + sx * 0.55) + archP.dz * inn;
       const gy = surfaceH(bx, bz);
-      let by = cyM(ps) + Math.cos(th) * (r0 / 1.15 + 0.25 + sy * 0.55);
-      by = side ? clamp(by, gy - sy * 0.45, gy + sy * 0.45) : Math.max(by, roofM(ps) + sy * 0.55, gy - sy * 0.2);
-      addRock(bx, by, bz, sx, sy, sz, Math.atan2(dx, dz) + (r() - 0.5) * 0.5, side);
+      let by = archP.y + Math.cos(th) * (archP.r / 1.15 + 0.35 + sy * 0.55);
+      by = side ? clamp(by, gy - sy * 0.45, gy + sy * 0.45) : Math.max(by, archP.roof + sy * 0.65, gy - sy * 0.15);
+      if (cave.sdf(bx, by - sy * 0.4, bz) < 0.15) continue;
+      addRock(bx, by, bz, sx, sy, sz, Math.atan2(archP.dx, archP.dz) + (r() - 0.5) * 0.5, side);
     }
-    // 2) Seal both raw 4m terrain cut lips cleanly along the open approach trench
-    for (let t = 0.0; t < ps; t += 0.11 + r() * 0.03) {
-      const x0 = m.a[0] + ax * t, z0 = m.a[2] + az * t, ys = surfaceH(x0, z0), q = (ys - cyM(t)) * 1.15;
-      const w = Math.abs(q) < r0 ? Math.sqrt(r0 * r0 - q * q) : r0 * 0.82;
+    // 2) Seal both raw 4m terrain cut lips cleanly along the open approach trench up to the arch
+    for (let i = 0; i < pi; i += 2) {
+      const pt = spine[i], ys = surfaceH(pt.x, pt.z), q = (ys - pt.y) * 1.15;
+      const w = Math.abs(q) < pt.r ? Math.sqrt(pt.r * pt.r - q * q) : pt.r * 0.85;
       for (const sd of [-1, 1]) {
-        const sc = 1.05 + r() * 0.65, sx = sc * (1.25 + r() * 0.35), sy = sc * (0.85 + r() * 0.3), sz = sc * (1.15 + r() * 0.3);
-        const off = w + 0.35 + Math.max(sx, sz) * 0.52;
-        const bx = x0 + px * sd * off, bz = z0 + pz * sd * off, gy = surfaceH(bx, bz);
-        if (cave.sdf(bx, gy + 0.2, bz) < -0.2) continue;
-        addRock(bx, gy - sy * 0.22, bz, sx, sy, sz, r() * 6.28, false);
+        const sc = 1.0 + r() * 0.55, sx = sc * (1.20 + r() * 0.32), sy = sc * (0.80 + r() * 0.26), sz = sc * (1.10 + r() * 0.28);
+        const off = w + 0.42 + Math.max(sx, sz) * 0.52;
+        const bx = pt.x + pt.px * sd * off, bz = pt.z + pt.pz * sd * off, gy = surfaceH(bx, bz);
+        if (cave.sdf(bx, gy + 0.25, bz) < 0.15) continue;
+        addRock(bx, gy - sy * 0.24, bz, sx, sy, sz, r() * 6.28, false);
       }
     }
     // 3) Slope scree rocks above the arch
     for (let k = 0; k < 7; k++) {
       const fw = 1.4 + r() * 5.5, ac = (r() - 0.5) * (6 + fw), sc = 0.45 + r() * 0.55;
-      const bx = Px + dx * fw + px * ac, bz = Pz + dz * fw + pz * ac;
-      if (cave.sdf(bx, rawH(bx, bz), bz) < 0.5) continue;
+      const bx = Px + archP.dx * fw + archP.px * ac, bz = Pz + archP.dz * fw + archP.pz * ac;
+      if (cave.sdf(bx, rawH(bx, bz), bz) < 0.6) continue;
       addRock(bx, rawH(bx, bz) - sc * 0.22, bz, sc * 1.25, sc * 0.72, sc, r() * 6.28, false);
     }
     const om = m.r + 4.0;
-    occMark(Math.min(ex[0], Px) - om, Math.min(ex[1], Pz) - om, Math.max(ex[0], Px) + om, Math.max(ex[1], Pz) + om);
-    // Thick hanging silk curtains across the top lip of the cave arch + eerie emerald entry glow
-    const mlX = Px, mlZ = Pz, mlY = cyM(ps) - r0 * 0.55;
-    orbWeb(grp, mlX - px * 2.8, mlY + 3.2, mlZ - pz * 2.8, mlX + px * 2.8, mlY + 2.1, mlZ + pz * 2.8, SHEETMAT);
-    orbWeb(grp, mlX - px * 2.4, mlY + 2.4, mlZ - pz * 2.4, mlX + px * 2.4, mlY + 3.1, mlZ + pz * 2.4);
+    occMark(Math.min(hx0, Px) - om, Math.min(hz0, Pz) - om, Math.max(hx1, Px) + om, Math.max(hz1, Pz) + om);
+    // Hanging silk cobwebs framing the upper arch lintel (keeping the cavern doorway clearly visible) + eerie emerald entry glow
+    const mlX = Px, mlZ = Pz, mlY = archP.y - archP.r * 0.55;
+    orbWeb(grp, mlX - archP.px * 2.8, mlY + 3.6, mlZ - archP.pz * 2.8, mlX + archP.px * 2.8, mlY + 2.8, mlZ + archP.pz * 2.8, SHEETMAT);
+    orbWeb(grp, mlX - archP.px * 2.4, mlY + 2.9, mlZ - archP.pz * 2.4, mlX + archP.px * 2.4, mlY + 3.5, mlZ + archP.pz * 2.4);
     eggCluster(dec, m.a[0] - px * 3.1, surfaceH(m.a[0] - px * 3.1, m.a[2] - pz * 3.1), m.a[2] - pz * 3.1, r, 4);
     eggCluster(dec, m.a[0] + px * 3.1, surfaceH(m.a[0] + px * 3.1, m.a[2] + pz * 3.1), m.a[2] + pz * 3.1, r, 4);
-    S.lights.push(addLight(mlX + dx * 2.0, mlY + 2.2, mlZ + dz * 2.0, 0x76d67a, 16, 0.85, true));
+    S.lights.push(addLight(mlX + archP.dx * 2.0, mlY + 2.2, mlZ + archP.dz * 2.0, 0x76d67a, 16, 0.85, true));
 
     // Dress inside the Spider Cave: Antechamber, Side Larder Treasure Room & Brood-Mother's Hollow!
     if (cave.anteSpot) {
@@ -958,10 +984,9 @@ export function dressSpiders() {
       const c = lootCont([{ table: 'silkwood', n: 2 }, { t: 'poultice', p: 0.6 }, { t: 'oil', p: 0.45 }], (W.seed ^ (i * 977)) >>> 0, 5, 4);
       S.conts.push({ x, y: groundH(x, z), z, cont: c, name: 'Silk-wrapped body' });
     }
-    // Ground cocoons, egg clusters, bone piles & pale silk-matted forest patches
-    for (let i = 0; i < 6; i++) { const a = r() * 6.28, d = 6 + r() * 24, x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d; if (!isWater(x, z)) cocoon(dec, x, groundH(x, z), z, r, false); }
-    for (let i = 0; i < 20; i++) { const a = r() * 6.28, d = 5 + r() * 28, x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d; if (!isWater(x, z)) bone(dec, x, z, r); }
-    S.deco.push(groundPatch(L.x, L.z, 13, [0.58, 0.56, 0.50], 22, 3));
+    // Ground cocoons, egg clusters & bone piles scattered around the Silk Wood (never inside the cave entrance hole!)
+    for (let i = 0; i < 6; i++) { const a = r() * 6.28, d = 6 + r() * 24, x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d; if (!isWater(x, z) && !holeAt(x, z)) cocoon(dec, x, groundH(x, z), z, r, false); }
+    for (let i = 0; i < 20; i++) { const a = r() * 6.28, d = 5 + r() * 28, x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d; if (!isWater(x, z) && !holeAt(x, z)) bone(dec, x, z, r); }
 
     // 3. Place 3 Dilapidated Woodcutter/Trapper Shacks & 2 Webbed Stone Ruins around the Silk Wood!
     const placed = [{ x: L.x, z: L.z, r: 16 }];

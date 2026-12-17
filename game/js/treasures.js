@@ -310,6 +310,7 @@ function addOrFindNotePin(pin) {
   const ex = G.notePins.find((p) => p.id === pin.id);
   if (ex) {
     ex.x = pin.x; ex.z = pin.z; ex.name = pin.name;
+    if (pin.slain !== undefined) ex.slain = !!pin.slain;
     return ex;
   }
   G.notePins.push(pin);
@@ -327,6 +328,71 @@ function isPinSlain(p) {
     }
   }
   return false;
+}
+
+function syncSlainBossPins() {
+  if (!Array.isArray(G.notePins)) G.notePins = [];
+  if (!G.lootedStashes) G.lootedStashes = new Set();
+  let changed = false;
+  // 1) Remove ONLY emptied treasure stashes; keep ALL boss/mini-boss pins and sync their slain state
+  const before = G.notePins.length;
+  G.notePins = G.notePins.filter((p) => !p.stashId || !G.lootedStashes.has(p.stashId));
+  if (G.notePins.length !== before) changed = true;
+  for (const p of G.notePins) {
+    if (p.kind === 'treasure') continue;
+    const dead = isPinSlain(p);
+    if (!!p.slain !== dead) { p.slain = dead; changed = true; }
+  }
+  // 2) Ensure any already-slain castle or mini-boss landmark stays visible on the map (including saves from before this fix)
+  const have = new Set(G.notePins.map((p) => p.id));
+  const addSlain = (pin) => {
+    if (have.has(pin.id)) return;
+    have.add(pin.id);
+    G.notePins.push({ ...pin, slain: true });
+    explore(pin.x, pin.z, 95);
+    changed = true;
+  };
+  const origins = [];
+  if (W.home) origins.push([W.home[0], W.home[1]]);
+  if (P.pos && (!W.home || Math.hypot(P.pos.x - W.home[0], P.pos.z - W.home[1]) > 180)) origins.push([P.pos.x, P.pos.z]);
+  const visitedRegions = new Set();
+  const checkSite = (s) => {
+    if (s.kind === 'castle') {
+      const id = 'castle:' + s.id;
+      if (G.deadCastles?.has(s.id) || slain(id)) addSlain({ id, kind: 'castle', siteId: s.id, name: s.name || 'Castle Keep', x: s.x, z: s.z });
+    } else if (s.kind === 'watch') {
+      const id = 'mb:watch:' + s.id;
+      if (slain(id)) addSlain({ id, kind: 'miniboss', sub: 'watchtower', name: (s.name || 'Watchtower') + ' Undercroft', x: s.x, z: s.z });
+    }
+  };
+  for (const s of W.plan?.sites || []) checkSite(s);
+  for (const [ox, oz] of origins) {
+    const ri0 = Math.floor(ox / REGION), rj0 = Math.floor(oz / REGION);
+    for (let j = rj0 - 3; j <= rj0 + 3; j++) {
+      for (let i = ri0 - 3; i <= ri0 + 3; i++) {
+        const rk = i + ',' + j;
+        if (visitedRegions.has(rk)) continue;
+        visitedRegions.add(rk);
+        for (const s of regionPlan(i, j).sites || []) checkSite(s);
+        if (Math.max(Math.abs(i - ri0), Math.abs(j - rj0)) <= 2) {
+          for (const c of caveEntrances(i, j)) {
+            const id = 'mb:cave:' + c.id;
+            if (slain(id)) {
+              const cname = CAVE_NAMES[Math.floor(hs(i * 5 + Math.round(c.x * 0.03), j * 5 + Math.round(c.z * 0.03), 131) * CAVE_NAMES.length) % CAVE_NAMES.length];
+              addSlain({ id, kind: 'miniboss', sub: 'cave', name: cname, x: c.x, z: c.z });
+            }
+          }
+        }
+      }
+    }
+  }
+  for (let i = 0; i < (G.monsters?.ents?.spots?.length || 0); i++) {
+    const sp = G.monsters.ents.spots[i];
+    if (sp && (slain('ent' + i) || slain('mb:ent:' + i))) {
+      addSlain({ id: 'mb:ent:' + i, kind: 'miniboss', sub: 'ent', name: 'Ancient Tree-Ent Grove', x: sp.x, z: sp.z });
+    }
+  }
+  return changed;
 }
 
 function findCastleTarget(ox, oz, markedIds) {
@@ -426,13 +492,11 @@ export function resolveNote(it) {
     if (it.notePin.stashId && G.lootedStashes.has(it.notePin.stashId)) {
       return { pin: it.notePin, alreadyLooted: true };
     }
-    if (isPinSlain(it.notePin)) {
-      return { pin: it.notePin, alreadySlain: true };
-    }
-    const pin = addOrFindNotePin(it.notePin);
+    const dead = isPinSlain(it.notePin);
+    const pin = addOrFindNotePin({ ...it.notePin, slain: dead });
     explore(pin.x, pin.z, 95);
     G.syncCompass?.();
-    return { pin, repeat: true };
+    return { pin, repeat: true, alreadySlain: dead };
   }
 
   const ox = P.pos?.x ?? W.home?.[0] ?? 0, oz = P.pos?.z ?? W.home?.[1] ?? 0;
@@ -462,7 +526,9 @@ G.readNote = (it) => {
     return;
   }
   if (alreadySlain) {
-    msg('The foe marked by this note has already been slain.', '#c8b89a');
+    msg(`The foe at ${pin.name} lies slain — its location remains marked on your map.`, '#c8b89a');
+    G.saveGame?.();
+    G.openMap?.();
     return;
   }
   if (pin.kind === 'castle') {
@@ -479,40 +545,54 @@ G.readNote = (it) => {
 
 G.clearBossMarker = (info = {}) => {
   let changed = false;
-  // 1) Remove slain persistent boss lair marker (dragon, brood-mother/silk wood, mountain mine/ossuary)
-  if (info.kind && Array.isArray(G.monsterLairs)) {
-    const before = G.monsterLairs.length;
-    G.monsterLairs = G.monsterLairs.filter((l) => l.kind !== info.kind);
-    if (G.monsterLairs.length !== before) changed = true;
+  // 1) Unified lair boss handling (dragon, spider, mine, etc.): NEVER delete from the map — always keep marked as slain/cleared
+  if (info.kind) {
+    if (Array.isArray(G.monsterLairs)) {
+      for (const l of G.monsterLairs) {
+        if (l.kind !== info.kind) continue;
+        if (info.mineId && l.id && l.id !== info.mineId) continue;
+        if (!l.slain || !l.seen) { l.slain = true; l.seen = true; changed = true; }
+      }
+    }
+    if (info.kind === 'mine') {
+      G.syncMineLairs?.();
+      changed = true;
+    }
   }
-  // 2) Record persistent slain IDs for watchtower/cave/castle mini-bosses & bosses so future notes skip them
+  // 2) Record persistent slain IDs for watchtower/cave/castle/ent mini-bosses & bosses so future unread notes skip them
   if (info.pinId) markSlain(info.pinId);
   if (info.castleId) markSlain('castle:' + info.castleId);
   if (info.caveId) markSlain('mb:cave:' + info.caveId);
   if (info.zone === 'basement_boss' && Number.isFinite(info.x) && Number.isFinite(info.z)) {
-    for (const s of W.plan?.sites || []) {
-      if (s.kind === 'watch' && Math.hypot(s.x - info.x, s.z - info.z) < 55) markSlain('mb:watch:' + s.id);
+    for (const s of collectNearbySites(info.x, info.z, 1)) {
+      if (s.kind === 'watch' && Math.hypot(s.x - info.x, s.z - info.z) < 65) markSlain('mb:watch:' + s.id);
     }
   }
-  // 3) Remove matching castle or mini-boss pins from G.notePins (by ID or proximity)
-  if (Array.isArray(G.notePins) && G.notePins.length) {
-    const before = G.notePins.length;
-    G.notePins = G.notePins.filter((p) => {
-      if (isPinSlain(p)) return false;
-      if (info.pinId && p.id === info.pinId) return false;
-      if (info.castleId && p.kind === 'castle' && (p.siteId === info.castleId || p.id === 'castle:' + info.castleId)) return false;
-      if (info.caveId && p.id === 'mb:cave:' + info.caveId) return false;
-      if (Number.isFinite(info.x) && Number.isFinite(info.z)) {
-        const d = Math.hypot(p.x - info.x, p.z - info.z);
-        if (info.zone === 'basement_boss' && p.sub === 'watchtower' && d < 65) { markSlain(p.id); return false; }
-        if (info.zone === 'cave_boss' && p.sub === 'cave' && d < 220) { markSlain(p.id); return false; }
-        if (info.type === 'marshal' && p.kind === 'castle' && d < 110) { markSlain(p.id); return false; }
-        if (p.kind === 'miniboss' && d < 45) { markSlain(p.id); return false; }
-      }
-      return true;
-    });
-    if (G.notePins.length !== before) changed = true;
+  if (info.type === 'marshal' && Number.isFinite(info.x) && Number.isFinite(info.z)) {
+    for (const s of collectNearbySites(info.x, info.z, 1)) {
+      if (s.kind === 'castle' && Math.hypot(s.x - info.x, s.z - info.z) < 120) markSlain('castle:' + s.id);
+    }
   }
+  // 3) Unified castle & mini-boss pin handling: mark matching pins slain (NEVER delete them from the map!)
+  if (Array.isArray(G.notePins) && G.notePins.length) {
+    for (const p of G.notePins) {
+      if (p.kind === 'treasure') continue;
+      let match = isPinSlain(p);
+      if (!match && info.pinId && p.id === info.pinId) match = true;
+      if (!match && info.castleId && p.kind === 'castle' && (p.siteId === info.castleId || p.id === 'castle:' + info.castleId)) match = true;
+      if (!match && info.caveId && p.id === 'mb:cave:' + info.caveId) match = true;
+      if (!match && Number.isFinite(info.x) && Number.isFinite(info.z)) {
+        const d = Math.hypot(p.x - info.x, p.z - info.z);
+        if (info.zone === 'basement_boss' && p.sub === 'watchtower' && d < 65) { markSlain(p.id); match = true; }
+        else if (info.zone === 'cave_boss' && p.sub === 'cave' && d < 220) { markSlain(p.id); match = true; }
+        else if (info.type === 'marshal' && p.kind === 'castle' && d < 110) { markSlain(p.id); match = true; }
+        else if (p.kind === 'miniboss' && d < 45) { markSlain(p.id); match = true; }
+      }
+      if (match && !p.slain) { p.slain = true; changed = true; }
+    }
+  }
+  // 4) Backfill the cleared landmark pin even if the player slew the boss without having read a note first
+  if (syncSlainBossPins()) changed = true;
   if (changed) {
     G.syncCompass?.();
     G.saveGame?.();
@@ -527,12 +607,8 @@ const mod = {
   populate: () => {
     planStashes();
     if (!G.lootedStashes) G.lootedStashes = new Set();
-    // remove stale pins for already-looted stashes or already-slain bosses / mini-bosses
-    if (Array.isArray(G.notePins)) {
-      const before = G.notePins.length;
-      G.notePins = G.notePins.filter((p) => (!p.stashId || !G.lootedStashes.has(p.stashId)) && !isPinSlain(p));
-      if (G.notePins.length !== before) G.syncCompass?.();
-    }
+    // remove emptied treasure stashes and sync all slain boss/mini-boss landmarks onto the map
+    if (syncSlainBossPins()) G.syncCompass?.();
     const px = P.pos?.x ?? 0, pz = P.pos?.z ?? 0;
     for (const st of state.stashes) {
       if (G.lootedStashes.has(st.id)) continue;

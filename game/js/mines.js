@@ -58,6 +58,7 @@ const ORE_PALS = [
 
 export class MineDungeon {
   constructor(seed, x, z, facing, heightAt, o = {}) {
+    this.isMine = true;
     this.seed = seed >>> 0;
     this.id = o.id ?? ('mine:' + this.seed);
     this.heightAt = heightAt;
