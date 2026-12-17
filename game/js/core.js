@@ -3,7 +3,7 @@ THREE.ColorManagement.enabled = false;
 export { THREE };
 
 // Shared game state. Modules hang their objects here so they can call each other at run time.
-export const VERSION = 'Alpha 0.1';
+export const VERSION = 'Alpha 0.2';
 export const G = {
   t: 0, dt: 0, mode: 'menu', paused: false,
   dayTime: 8.0,              // hours, 0..24
@@ -82,7 +82,9 @@ export const rotY = (lx, lz, c, s) => [lx * c + lz * s, -lx * s + lz * c];
 export const invRotY = (wx, wz, c, s) => [wx * c - wz * s, wx * s + wz * c];
 export const pick = (r, arr) => arr[Math.floor(r() * arr.length) % arr.length];
 
-export function emitNoise(x, z, radius, src) { G.noise.push({ x, z, r: radius, src, t: G.t }); }
+export function emitNoise(x, z, radius, src, y = null, inCave = null) {
+  G.noise.push({ x, z, y: y ?? G.player?.y ?? 0, inCave: inCave ?? !!G.inCave, r: radius, src, t: G.t });
+}
 
 let feedEl;
 export function msg(text, color) {

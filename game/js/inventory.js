@@ -83,7 +83,21 @@ export function detach(it, loc = null) {
   else if (L.ground) removeGround(L.ground);
   return true;
 }
-export function give(it) { for (const c of cargos()) if (addTo(c.cont, it)) return true; return false; }
+export function give(it) {
+  const d = ITEMS[it.t];
+  if (d.stack) {
+    for (const s of ['off', 'off2']) {
+      const o = P.eq[s];
+      if (o && o !== it && o.t === it.t && o.q < d.stack) {
+        const m = Math.min(d.stack - o.q, it.q);
+        o.q += m; it.q -= m;
+        if (it.q <= 0) { G.hudDirty = true; return true; }
+      }
+    }
+  }
+  for (const c of cargos()) if (addTo(c.cont, it)) return true;
+  return false;
+}
 export function findById(id) { if (id == null) return null; for (const s of SLOTS) if (P.eq[s]?.id === id) return P.eq[s]; for (const c of cargos()) for (const it of c.cont.items) if (it.id === id) return it; return null; }
 export function findType(t) { for (const c of cargos()) for (const it of c.cont.items) if (it.t === t && (!isLight(it) || it.fuel > 0)) return it; return null; }
 export function findLight() {
@@ -106,6 +120,13 @@ export function equip(it, slot) {
   const d = ITEMS[it.t]; slot = slot || defaultSlotFor(d, P.eq); if (!canEquipIn(d, slot)) return false;
   const from = locate(it); const old = P.eq[slot];
   if (old === it) return true;
+  if (old && d.stack && old.t === it.t && old.q < d.stack) {
+    const m = Math.min(d.stack - old.q, it.q);
+    old.q += m; it.q -= m;
+    if (it.q <= 0) detach(it);
+    sfx.pickup(); refresh();
+    return true;
+  }
   const gx = it.x, gy = it.y, gpos = from?.ground ? [from.ground.x, from.ground.z] : null;
   detach(it); P.eq[slot] = it;
   if (old) {
@@ -165,7 +186,9 @@ export function unequip(slot) {
   const it = P.eq[slot]; if (!it) return;
   P.eq[slot] = null; if (slot === 'off') P.torchLit = false;
   spill(it);
-  if (!give(it)) { if (INV.ext && addTo(INV.ext.cont, it)) {} else dropGround(it); }
+  let stored = false;
+  for (const c of cargos()) if (addTo(c.cont, it)) { stored = true; break; }
+  if (!stored) { if (INV.ext && addTo(INV.ext.cont, it)) {} else dropGround(it); }
   dressPlayer(); refresh();
 }
 
@@ -284,7 +307,7 @@ function itemEl(it, fill, ref) {
   if (d.stack) { const q = el('span', 'q'); q.textContent = it.q; e.append(q); }
   if (d.cap) { const q = el('span', 'q'); q.textContent = Math.round(it.liq) + '%'; e.append(q); }
   if (isLight(it)) { const q = el('span', 'q'); q.textContent = Math.round((it.fuel || 0) * 100) + '%'; e.append(q); }
-  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key'].includes(d.cat)) { const c = el('i', 'c'); c.style.background = condName(it.cond)[1]; e.append(c); }
+  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo'].includes(d.cat)) { const c = el('i', 'c'); c.style.background = condName(it.cond)[1]; e.append(c); }
   return e;
 }
 
@@ -295,7 +318,7 @@ function tipFor(it) {
     const kind = d.cat === 'ring' ? 'Ring' : d.cat === 'neck' ? 'Necklace' : '';
     L.push(`<p class="r-sub r-${d.rarity}">${RARITY_LABEL[d.rarity] || ''}${kind ? ' ' + kind : ''}</p>`);
   }
-  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key'].includes(d.cat)) { const [cn, cc] = condName(it.cond); L.push(`<p style="color:${cc}">${cn}</p>`); }
+  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo'].includes(d.cat)) { const [cn, cc] = condName(it.cond); L.push(`<p style="color:${cc}">${cn}</p>`); }
   if (d.fx) for (const line of formatFx(d.fx)) L.push(`<p class="fx-line">${esc(line)}</p>`);
   if (d.ranged) L.push(`<p>Shot damage ${d.rdmg} \u00b7 ${d.ranged === 'bow' ? 'Draw ' + d.draw + ' s' : 'Reload ' + d.reload + ' s'} \u00b7 Uses ${ITEMS[d.ammo].name.toLowerCase()}</p><p>Headshots \u00d72.2 \u00b7 unaware targets \u00d71.6</p>${d.ranged === 'xbow' ? `<p>${it.loaded ? 'Loaded' : 'Not loaded'}</p>` : ''}`);
   else if (d.cat === 'thrown') L.push(`<p>Damage ${d.rdmg} each \u00b7 ${G.pad ? 'throw from the quickbar' : 'press G to throw'}</p>`);
@@ -326,12 +349,16 @@ function actions(it) {
   if (d.cat === 'med') A.push([d.bandage ? 'Bind wound' : 'Use', () => consume(it)]);
   // a whetstone sharpens any weapon you carry, a sewing kit mends any other gear: worn or packed, most worn first (works from chest/ground too)
   if (d.fix) for (const x of allOwned().filter((x) => x !== it && fixable(d.fix, x)).sort((a, b) => a.cond - b.cond).slice(0, 8)) A.push([(d.fix === 'weapon' ? 'Sharpen ' : 'Mend ') + ITEMS[x.t].name + ` (${Math.round(x.cond)}%)`, () => repair(it, x)]);
-  if (mine && !d.fix && it.cond < 100 && slotFor(d) && !isJewelry(d)) { const k = d.cat === 'weapon' ? 'weapon' : 'cloth', tool = allOwned().find((x) => ITEMS[x.t].fix === k); if (tool) A.push([k === 'weapon' ? 'Sharpen with the whetstone' : 'Mend with the sewing kit', () => repair(tool, it)]); }
+  if (mine && !d.fix && it.cond < 100 && slotFor(d) && !isJewelry(d) && d.cat !== 'ammo') { const k = d.cat === 'weapon' ? 'weapon' : 'cloth', tool = allOwned().find((x) => ITEMS[x.t].fix === k); if (tool) A.push([k === 'weapon' ? 'Sharpen with the whetstone' : 'Mend with the sewing kit', () => repair(tool, it)]); }
   if (d.cat === 'map') A.push(['Read', () => { closeInv(); if (d.bossMap) G.readBossMap?.(); else if (d.mineMap) G.readMineMap?.(); else if (d.noteKind) G.readNote?.(it); else G.openMap && G.openMap(); }]);
   if (it.t === 'firewood' && mine) A.push(['Build a fire', () => { closeInv(); G.buildFire && G.buildFire(); }]);
   if (it.t === 'firewood' && mine && G.hasKnife && G.hasKnife()) A.push(['Whittle arrow shafts', () => { closeInv(); G.craft('shafts'); }]);
   if (it.t === 'antler' && mine) A.push([G.hasKnife && G.hasKnife() ? 'Carve arrowheads' : 'Carve arrowheads (needs a hunting knife)', () => { closeInv(); G.craft('heads'); }]);
-  if (it.t === 'pelt' && mine) A.push([G.hasKnife && G.hasKnife() ? 'Cut into rags' : 'Cut into rags (needs a hunting knife)', () => { closeInv(); G.craft('strips'); }]);
+  if (it.t === 'pelt' && mine) {
+    const hk = G.hasKnife && G.hasKnife();
+    A.push([hk ? 'Cut into rags' : 'Cut into rags (needs a hunting knife)', () => { closeInv(); G.craft('strips'); }]);
+    A.push([hk ? 'Craft Shoulder Bag' : 'Craft Shoulder Bag (needs a hunting knife)', () => { closeInv(); G.craft('pouch'); }]);
+  }
   if (['shafts', 'arrowhead', 'feather'].includes(it.t) && mine) { const n = G.fletchable ? G.fletchable() : 0; A.push([n ? `Fletch ${n} arrow${n > 1 ? 's' : ''}` : 'Fletch arrows (need shaft, head, 2 feathers)', () => { closeInv(); G.craft('arrows'); }]); }
   if (it.t === 'rawmeat' && mine) {
     const nearF = W.fires.find((f) => f.lit && Math.hypot(f.x - P.pos.x, f.z - P.pos.z) < 2.6);
@@ -378,8 +405,16 @@ function ctxMenu(it, x, y) {
   c.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   c.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
 }
-function split(it) { const h = Math.floor(it.q / 2); const n = mkItem(it.t, { q: h, cond: it.cond }); const L = locate(it); const cont = L?.cont || null; const s = cont && findSpot(cont, n); if (s) { it.q -= h; n.x = s.x; n.y = s.y; n.rot = s.rot; cont.items.push(n); } else if (give(n)) it.q -= h; refresh(); }
-const fixable = (kind, x) => { const d = ITEMS[x.t]; return x.cond < 100 && !!slotFor(d) && !isJewelry(d) && d.cat !== 'key' && (kind === 'weapon') === (d.cat === 'weapon'); };
+function split(it) {
+  const h = Math.floor(it.q / 2), n = mkItem(it.t, { q: h, cond: it.cond }), L = locate(it), cont = L?.cont || null;
+  const s = cont && findSpot(cont, n);
+  if (s) { it.q -= h; n.x = s.x; n.y = s.y; n.rot = s.rot; cont.items.push(n); }
+  else {
+    for (const c of cargos()) { const sp = findSpot(c.cont, n); if (sp) { it.q -= h; n.x = sp.x; n.y = sp.y; n.rot = sp.rot; c.cont.items.push(n); break; } }
+  }
+  refresh();
+}
+const fixable = (kind, x) => { const d = ITEMS[x.t]; return x.cond < 100 && !!slotFor(d) && !isJewelry(d) && d.cat !== 'key' && d.cat !== 'ammo' && (kind === 'weapon') === (d.cat === 'weapon'); };
 function repair(tool, target) {
   const toolLoc = locate(tool), tgtLoc = locate(target);
   if (!toolLoc || !tgtLoc) return;
@@ -414,8 +449,18 @@ function refillLight(lantern, fuelItem) {
 
 // ---------------- using items ----------------
 function spend(it, loc = null) { const d = ITEMS[it.t]; if (d.stack && it.q > 1) { it.q--; return; } detach(it, loc); for (let i = 0; i < 5; i++) if (P.hot[i] === it.id) P.hot[i] = null; }
-export function countOf(t) { let n = 0; for (const c of cargos()) for (const it of c.cont.items) if (it.t === t) n += it.q ?? 1; return n; }
-export function takeOne(t) { for (const c of cargos()) for (const it of c.cont.items) if (it.t === t) { spend(it); G.hudDirty = true; if (INV.open) refresh(); return true; } return false; }
+export function countOf(t) {
+  let n = 0;
+  for (const s of ['off', 'off2']) if (P.eq[s]?.t === t) n += P.eq[s].q ?? 1;
+  for (const c of cargos()) for (const it of c.cont.items) if (it.t === t) n += it.q ?? 1;
+  return n;
+}
+export function takeOne(t) {
+  if (P.eq.off?.t === t) { spend(P.eq.off, { slot: 'off' }); G.hudDirty = true; if (INV.open) refresh(); return true; }
+  for (const c of cargos()) for (const it of c.cont.items) if (it.t === t) { spend(it); G.hudDirty = true; if (INV.open) refresh(); return true; }
+  if (P.eq.off2?.t === t) { spend(P.eq.off2, { slot: 'off2' }); G.hudDirty = true; if (INV.open) refresh(); return true; }
+  return false;
+}
 export function healNow(n) { if (n <= 0) return; const before = P.hp; P.hp = Math.min(P.maxHp, P.hp + n * (1 + (bonuses().healMul || 0))); const g = P.hp - before; if (g >= 1) G.dmgNum && G.dmgNum(P.pos.x, P.y + 2.0, P.pos.z, '+' + Math.round(g), 'heal'); }
 export function consume(it) {
   const d = ITEMS[it.t];
@@ -749,8 +794,10 @@ export function interact() {
     case 'ground': {
       const it = t.g.item, d = ITEMS[it.t], sl = defaultSlotFor(d, P.eq);
       detach(it);
-      if (sl && !P.eq[sl] && (d.cat !== 'torch')) { P.eq[sl] = it; dressPlayer(); msg('Equipped ' + d.name); }
+      const wantAuto = sl && !P.eq[sl] && d.cat !== 'torch' && (d.cat !== 'ammo' || ITEMS[P.eq.main?.t]?.ammo === it.t);
+      if (wantAuto) { P.eq[sl] = it; dressPlayer(); msg('Equipped ' + d.name); }
       else if (give(it)) msg('Took ' + d.name);
+      else if (sl && !P.eq[sl] && d.cat === 'ammo') { P.eq[sl] = it; dressPlayer(); msg('Equipped ' + d.name); }
       else { dropGround(it, t.g.x, t.g.z); msg(`No room. ${keyText('inv')} to sort your gear.`, '#d9963f'); return; }
       P.state = 'pickup'; P.stT = 0; sfx.pickup(); refresh(); break;
     }

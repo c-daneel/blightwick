@@ -3,7 +3,7 @@ import { THREE, G, clamp, msg, emitNoise } from './core.js';
 import { scene, addLight, MATS, Builder } from './gfx.js';
 import { W, treesNear, fellTree, stumpTree, groundH, terrainH, queryCols, isIndoor, addFire } from './world.js';
 import { mkItem, ITEMS } from './items.js';
-import { P, startUse, CAM, WEAPON_WEAR, bonuses } from './player.js';
+import { P, startUse, dressPlayer, CAM, WEAPON_WEAR, bonuses } from './player.js';
 import { sfx } from './audio.js';
 
 const AXES = ['hatchet', 'woodaxe', 'beardedaxe'];
@@ -89,13 +89,13 @@ G.cook = (f) => {
   }, 'bandage')) { sfx.sizzle(); P.useDur = 3.2; P.act = { dur: 3.2 }; }
 };
 // ---------------- fletching: shafts from firewood, heads from antler, feathers from hens ----------------
-const hasKnife = () => P.eq.main?.t === 'knife' || G.inv.countOf('knife') > 0;
+const hasKnife = () => P.eq.main?.t === 'knife' || P.eq.main2?.t === 'knife' || G.inv.countOf('knife') > 0;
 export const fletchable = () => Math.min(10, G.inv.countOf('shafts'), G.inv.countOf('arrowhead'), Math.floor(G.inv.countOf('feather') / 2));
 function yieldItem(t, q) { const it = mkItem(t, { q }); if (!G.inv.give(it)) { G.inv.dropGround(it); msg('No room: it lies at your feet', '#d9963f'); } }
 G.hasKnife = hasKnife; G.fletchable = fletchable;
 G.craft = (what) => {
   if (P.state !== 'move' || P.air) { msg('Not now'); return; }
-  if ((what === 'shafts' || what === 'heads' || what === 'strips') && !hasKnife()) { msg('You need a hunting knife'); return; }
+  if ((what === 'shafts' || what === 'heads' || what === 'strips' || what === 'pouch') && !hasKnife()) { msg('You need a hunting knife'); return; }
   let fn, dur;
   if (what === 'shafts') {
     if (!G.inv.countOf('firewood')) { msg('You need firewood'); return; }
@@ -106,6 +106,18 @@ G.craft = (what) => {
   } else if (what === 'strips') {
     if (!G.inv.countOf('pelt')) { msg('You need a pelt'); return; }
     dur = 3; fn = () => { if (G.inv.takeOne('pelt')) { yieldItem('rag', 4); msg('You cut the hide into rags'); } };
+  } else if (what === 'pouch') {
+    if (!G.inv.countOf('pelt')) { msg('You need a pelt'); return; }
+    dur = 3.5;
+    fn = () => {
+      if (G.inv.takeOne('pelt')) {
+        const it = mkItem('shoulderbag');
+        if (!P.eq.back) { P.eq.back = it; dressPlayer(); msg('You stitch a shoulder bag from the pelt and sling it on'); }
+        else if (G.inv.give(it)) msg('You stitch a shoulder bag from the pelt');
+        else { G.inv.dropGround(it); msg('You stitch a shoulder bag — no room, so it lies at your feet', '#d9963f'); }
+        G.hudDirty = true; G.invRefresh && G.invRefresh();
+      }
+    };
   } else {
     const n = fletchable(); if (!n) { msg('Each arrow needs a shaft, an arrowhead and two feathers'); return; }
     dur = Math.min(4.5, 1.4 + n * 0.3);

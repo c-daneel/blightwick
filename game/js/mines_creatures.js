@@ -3,7 +3,7 @@
 // and The Ossuary Sovereign (38-bone live-rearranging skeletal boss with 4 anatomical forms).
 import { THREE, G, clamp, lerp, smooth, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, psx, TEX, addLight } from './gfx.js';
-import { W, CAVES, moveCircle, rayCast } from './world.js';
+import { W, CAVES, moveCircle, rayCast, caveRay, sameRealm } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { ITEMS, mkItem, addTo } from './items.js';
 import { sfx } from './audio.js';
@@ -87,6 +87,7 @@ function safeFloor(mine, x, z, y) {
 
 function mineLOS(mine, ax, ay, az, bx, by, bz) {
   if (rayCast(ax, ay, az, bx, by, bz) < 0.96) return false;
+  if (CAVES.length && caveRay(ax, ay, az, bx, by, bz, 0.02) < 0.96) return false;
   if (mine) {
     if (typeof mine.ray === 'function') {
       const r = mine.ray(ax, ay, az, bx, by, bz);
@@ -2036,9 +2037,9 @@ class OssuaryBoss {
     const pv = playerAlive();
     const toP = Math.atan2(dx, dz);
 
-    // Dormant wait until player enters Ossuary Sanctum at same vertical level
+    // Dormant wait until player enters Ossuary Sanctum at same vertical level & realm
     if (!this.active) {
-      if (pv && dy < 5.5 && d < 17.5 && mineLOS(this.mine, this.pos.x, this.y + 1.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
+      if (pv && dy < 5.5 && d < 17.5 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 5.5) && mineLOS(this.mine, this.pos.x, this.y + 1.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
         this.wake();
       } else {
         this.computeFormPose('colossus', G.t * 0.4, {});
@@ -2057,8 +2058,8 @@ class OssuaryBoss {
       }
     }
 
-    // Reset if player dies or leaves sanctum far behind
-    if (!pv || dy > 10 || flat(P.pos.x, P.pos.z, this.home.x, this.home.z) > 34) {
+    // Reset if player dies or leaves sanctum far behind (or exits underground)
+    if (!pv || dy > 10 || !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 10) || flat(P.pos.x, P.pos.z, this.home.x, this.home.z) > 34) {
       if (G.bossBar === this) G.bossBar = null;
       sfx.bossMusic(false);
       this.active = false; this.alert = false; this.state = 'dormant';

@@ -4,7 +4,7 @@
 // magma meteor volleys, wing-buffet gale, tail whip, and Phase 2 aerial twin-fire strafing.
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, MATS, psx, TEX, addLight } from './gfx.js';
-import { W, groundH, terrainH, roadDist, isWater, losClear, addCol, removeCol, treesNear } from './world.js';
+import { W, groundH, terrainH, roadDist, isWater, losClear, sameRealm, addCol, removeCol, treesNear } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
 import { AS, MAT, MAT_T, makeGeo, makeRig, resetPose, ik2, step, shove, flat, splash, dust, FX, Deco, prims, groundPatch, lootCont, addCorpse, slain, markSlain, vn, ns } from './monsters_lib.js';
@@ -333,8 +333,9 @@ export class Dragon {
         if (this.homeDist() > 4) { if (d < 160) { this.goFly(L.sx, L.sz, false, true); return; } this.sendHome(); return; }
         if (Math.random() < dt * 0.6) this.puff(false);
         const sm = 1 + bonuses().stealthMul;
-        if (pv && (d < (P.crouch ? 15 : 30) * sm || (P.torchLit && d < 38 * sm))) this.wake();
-        for (const n of G.noise) if (G.t - n.t < 0.2 && flat(n.x, n.z, this.pos.x, this.pos.z) < n.r + 10) this.wake();
+        const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 24);
+        if (pv && realmOk && (d < (P.crouch ? 15 : 30) * sm || (P.torchLit && d < 38 * sm))) this.wake();
+        for (const n of G.noise) if (G.t - n.t < 0.2 && flat(n.x, n.z, this.pos.x, this.pos.z) < n.r + 10 && sameRealm(this.pos.x, this.y, this.pos.z, n.x, n.y ?? P.y, n.z, 18)) this.wake();
         return;
       }
       case 'rise': {
@@ -349,7 +350,7 @@ export class Dragon {
         break;
       }
       case 'stalk': {
-        if (!pv || flat(P.pos.x, P.pos.z, L.x, L.z) > 95) { this.giveUp(); break; }
+        if (!pv || flat(P.pos.x, P.pos.z, L.x, L.z) > 95 || (P.inCave && !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 24))) { this.giveUp(); break; }
         face = toP; this.fold = damp(this.fold, 1, 3, dt);
         this.jaw = damp(this.jaw, 0.08, 3, dt); this.jaw2Open = damp(this.jaw2Open, 0.08, 3, dt);
         this.neckPitch = damp(this.neckPitch, 0, 3, dt); this.neck2Pitch = damp(this.neck2Pitch, 0, 3, dt);

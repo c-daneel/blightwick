@@ -1,6 +1,6 @@
 import { THREE, G, clamp, damp, wrapA, keyHtml, onInputDevice } from './core.js';
 import { camera, scene, psx, TEX, postU } from './gfx.js';
-import { W } from './world.js';
+import { W, sameRealm } from './world.js';
 import { P, carried, carryCap } from './player.js';
 import { ITEMS, icon } from './items.js';
 import { nearestInteract, findById } from './inventory.js';
@@ -94,7 +94,14 @@ export function updateHud(dt) {
   else put('lockv', 0, () => lk.classList.add('hide'));
   // boss
   // G.boss is the castle warden; G.bossBar is any other foe that wants the bar (set by creature mods while it fights the player)
-  const B = [G.boss, G.bossBar].find((b) => b && b.active && !b.dead), bb = el('boss');
+  const bossReachable = (b) => {
+    if (!b || !b.active || b.dead) return false;
+    if (b === G.boss) return !!P.inBoss;
+    const bx = b.pos?.x, bz = b.pos?.z, by = b.y ?? b.pos?.y ?? 0;
+    if (!Number.isFinite(bx) || !Number.isFinite(bz)) return true;
+    return sameRealm(bx, by, bz, P.pos.x, P.y, P.pos.z, b.alt !== undefined ? 28 : 12);
+  };
+  const B = [G.boss, G.bossBar].find(bossReachable), bb = el('boss');
   if (B) { put('bossv', B, () => { bb.classList.remove('hide'); $('bossName').textContent = B.name; }); B.lag = B.hp < (B.lag ?? B.hp) ? damp(B.lag, B.hp, 1.5, dt) : B.hp; put('bhp', q3(clamp(B.hp / B.maxHp, 0, 1)), (x) => (bb.querySelector('i').style.transform = `scaleX(${x})`)); put('blag', q3(clamp(B.lag / B.maxHp, 0, 1)), (x) => (bb.querySelector('b').style.transform = `scaleX(${x})`)); }
   else put('bossv', 0, () => bb.classList.add('hide'));
   // post effects
@@ -119,10 +126,11 @@ export function updateHud(dt) {
   $('status').innerHTML = st.join('');
   // hands cross
   const slot = (id, it) => {
-    const e = $(id), light = !!(it && ITEMS[it.t]?.cat === 'torch'), fp = light ? Math.round((it.fuel || 0) * 100) : '';
-    const k = it ? it.t + ':' + Math.round(it.cond / 10) + ':' + fp : '';
+    const e = $(id), d = it && ITEMS[it.t], light = !!(d?.cat === 'torch'), stack = !!(d?.stack);
+    const badge = light ? Math.round((it.fuel || 0) * 100) + '%' : stack ? String(it.q ?? 1) : '';
+    const k = it ? it.t + ':' + Math.round(it.cond / 10) + ':' + badge : '';
     if (e.dataset.k === k) return; e.dataset.k = k;
-    e.innerHTML = it ? `<img src="${icon(it.t)}" alt="">` + (light ? `<small>${fp}%</small>` : '') : '<small>—</small>';
+    e.innerHTML = it ? `<img src="${icon(it.t)}" alt="">` + (badge ? `<small>${badge}</small>` : '') : '<small>—</small>';
   };
   slot('csR', P.eq.main); slot('csL', P.eq.off);
   $('csQ').style.display = 'none'; $('csT').style.display = 'none';

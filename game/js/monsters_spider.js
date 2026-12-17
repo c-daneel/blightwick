@@ -2,7 +2,7 @@
 // Eight legs, each a two-bone IK chain planted on the terrain with an alternating-tetrapod gait (L1 R2 L3 R4 / R1 L2 R3 L4).
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, addLight } from './gfx.js';
-import { W, groundH, rawH, surfaceH, losClear, forestAt, roadDist, treesNear, isWater, holeAt, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
+import { W, groundH, terrainH, rawH, surfaceH, rayCast, caveRay, inCaveAt, losClear, sameRealm, forestAt, roadDist, treesNear, isWater, holeAt, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
 import { Cave } from './caves.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
@@ -185,14 +185,15 @@ export class Spider {
     this.atkMove = false;
     // senses
     const dyP = Math.abs(P.y - this.y);
-    if (!this.alert && pv && (!this.inCave || dyP < 7.5)) {
+    const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, this.inCave ? 7.5 : 10);
+    if (!this.alert && pv && realmOk) {
       const r = (this.giant ? (this.inCave ? 22 : 19) : night() ? 18 : 13) * (P.crouch ? 0.55 : 1) * (P.torchLit ? 1.3 : 1) * (1 + bonuses().stealthMul);
       const eyeH = this.giant ? 1.4 : 0.5;
-      if ((d < r && losClear(this.pos.x, this.y + eyeH, this.pos.z, P.pos.x, P.y + 1, P.pos.z)) || d < (this.giant ? 9 : 4)) {
+      if ((d < r || d < (this.giant ? 9 : 4)) && losClear(this.pos.x, this.y + eyeH, this.pos.z, P.pos.x, P.y + 1, P.pos.z)) {
         this.alert = true; if (this.grp) this.grp.alert = true; if (!this.giant) sfx.zip && sfx.zip(this.pos);
       }
     }
-    if (this.grp && this.grp.alert && !this.alert && d < 36 && dyP < 7 && this.state !== 'return') this.alert = true;
+    if (this.grp && this.grp.alert && !this.alert && realmOk && d < 36 && dyP < 7 && this.state !== 'return' && (!this.giant || losClear(this.pos.x, this.y + 1.4, this.pos.z, P.pos.x, P.y + 1, P.pos.z))) this.alert = true;
     if (this.giant && this.alert && !this.active) this.wake();
     if (!pv && this.alert && this.state !== 'stagger') {
       this.alert = false; this.state = 'idle'; this.stT = 0; this.launched = false; this.landed = false; this.combo = 0;
@@ -218,7 +219,7 @@ export class Spider {
           // leash with hysteresis: keep her inside her cavern hollow (or within 46m outdoors)
           const dHome = this.home ? flat(this.pos.x, this.pos.z, this.home.x, this.home.z) : 0;
           const leash = this.inCave ? 19 : 46, hardLeash = this.inCave ? 24 : 60;
-          if (this.home && ((dHome > leash && d > 12) || dHome > hardLeash || (d > 48 && dHome > 14) || (this.inCave && dyP > 9))) { this.state = 'return'; this.stT = 0; break; }
+          if (this.home && ((dHome > leash && d > 12) || dHome > hardLeash || (d > 48 && dHome > 14) || !realmOk)) { this.state = 'return'; this.stT = 0; break; }
           if (this.cd <= 0) {
             if (d < 4.8) { this.attack(Math.random() < 0.55 ? 'bite' : 'stomp'); break; }
             if (d < 16 && Math.random() < (this.p2 ? 0.80 : 0.72)) { this.attack('pounce'); break; }
@@ -263,7 +264,7 @@ export class Spider {
         }
         // Re-engage cleanly once player comes back in range (only when inside leash or player walks right up to her)
         const reLeash = this.inCave ? 16 : 40;
-        if (pv && (!this.inCave || dyP < 7.5) && this.stT > 2.0 && ((d < 16 && dHome < reLeash) || (d < 10 && dHome < reLeash + 10))) {
+        if (pv && realmOk && this.stT > 2.0 && ((d < 16 && dHome < reLeash) || (d < 10 && dHome < reLeash + 10)) && losClear(this.pos.x, this.y + 1.4, this.pos.z, P.pos.x, P.y + 1, P.pos.z)) {
           this.state = 'chase'; this.stT = 0; this.cd = Math.min(this.cd, 0.5);
           if (!this.active) this.wake();
         }
@@ -478,7 +479,9 @@ function MAT_WEB() { if (!_mw) { _mw = psx(TEX.white, { emis: 0.35 }); } return 
 const patches = [];
 function updateShots(dt) {
   for (let i = shots.length - 1; i >= 0; i--) {
-    const s = shots[i]; s.t += dt; s.v.y -= 9.8 * dt; s.p.addScaledVector(s.v, dt); s.m.position.copy(s.p); s.m.scale.setScalar(1 + Math.sin(s.t * 30) * 0.15);
+    const s = shots[i]; s.t += dt;
+    const ax = s.p.x, ay = s.p.y, az = s.p.z;
+    s.v.y -= 9.8 * dt; s.p.addScaledVector(s.v, dt); s.m.position.copy(s.p); s.m.scale.setScalar(1 + Math.sin(s.t * 30) * 0.15);
     if (Math.random() < 0.6) FX.bits.emit(s.p.x, s.p.y, s.p.z, 0, -0.2, 0, 0.4, 0.06, 0.03, [0.9, 0.9, 0.85], null, 0.8).fl = -999;
     const dx = P.pos.x - s.p.x, dz = P.pos.z - s.p.z, dy = P.y + 0.9 - s.p.y;
     let done = false;
@@ -487,8 +490,27 @@ function updateShots(dt) {
       if (r === 'hit' || r === 'break') { webPlayer(3.2); msg('Webbed! Roll to tear free', '#d8d8c8'); }
       done = true;
     }
-    const gy = groundH(s.p.x, s.p.z, s.p.y);
-    if (s.p.y < gy || s.t > 2.5) { if (s.p.y < gy + 0.3) addPatch(s.p.x, s.p.z, gy); done = true; }
+    if (!done) {
+      const inC = inCaveAt(ax, az, ay - 0.6);
+      let f = rayCast(ax, ay, az, s.p.x, s.p.y, s.p.z);
+      if (LIVE_CAVES.length && (inC || ay < terrainH(ax, az) - 0.5)) {
+        const cf = caveRay(ax, ay, az, s.p.x, s.p.y, s.p.z, 0.05);
+        if (cf < f) f = cf;
+      }
+      if (f < 1) {
+        s.p.set(lerp(ax, s.p.x, f), lerp(ay, s.p.y, f), lerp(az, s.p.z, f));
+        done = true;
+      } else {
+        const gy = groundH(s.p.x, s.p.z, s.p.y);
+        const groundHit = s.p.y < gy && (gy - s.p.y < 3.5 || (!inC && ay >= gy - 0.5));
+        const rockFallback = !groundHit && s.p.y < gy && gy - s.p.y >= 3.5;
+        if (groundHit || rockFallback || s.t > 2.5) {
+          if (groundHit) addPatch(s.p.x, s.p.z, gy);
+          else if (rockFallback) s.p.set(ax, ay, az);
+          done = true;
+        }
+      }
+    }
     if (done) { splash(s.p.x, s.p.y, s.p.z, 8, [0.9, 0.9, 0.86], 2.5, 0.05, 0.6); scene.remove(s.m); shots.splice(i, 1); }
   }
   // sticky silk on the ground

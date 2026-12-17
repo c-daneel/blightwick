@@ -332,14 +332,16 @@ function interior(F, w, d, fy, H, floorMat = 'planks', o = {}) {
 function innerStairs(F, w, d, zOff, y0, top, side, dirZ) {
   const t = 0.3, sw = clamp(w * 0.22, 0.95, 1.3);
   const wallX = side * (w / 2 - t), sx = wallX - side * sw / 2;
-  const maxRun = Math.max(2.1, d - 2.3), runLen = Math.min(maxRun, Math.max(2.4, (top - y0) * 1.12));
+  const maxRun = Math.max(2.1, d - 2.3), runLen = Math.min(maxRun, Math.max(2.6, (top - y0) * 1.32));
   const zStart = zOff - dirZ * (runLen / 2), zEnd = zOff + dirZ * (runLen / 2);
-  const n = Math.max(8, Math.ceil((top - y0) / 0.24)), sh = (top - y0) / n, stepD = runLen / n;
+  const n = Math.max(10, Math.ceil((top - y0) / 0.19)), sh = (top - y0) / n, stepD = runLen / n;
   for (let i = 0; i < n; i++) {
     const sy = y0 + sh * (i + 1), sz = zStart + dirZ * (i + 0.5) * stepD;
     // low treads sit on the floor (you can step off sideways); higher treads are thick planks with open headroom under them
     const th = i < 2 ? sy - y0 : 0.25;
     lbox(F, 'planks', sx - side * 0.005, sy - th / 2, sz, sw - 0.01, th, stepD, { col: [0.72, 0.58, 0.44, 0.16], skip: i < 2 ? 'b' : '' }, true, 'stair');
+    const [wx, wz] = F.P(sx - side * 0.005, sz);
+    addFloor(wx, wz, (sw - 0.01) / 2, stepD / 2 + 0.04, F.ry, sy, true);
   }
   // room-side handrail starting past the lowest treads so you can step off cleanly
   const railX = sx - side * (sw / 2 - 0.04), zRail0 = zStart + dirZ * (stepD * 2.5), yRail0 = y0 + sh * 2.5;
@@ -442,9 +444,14 @@ function furnishUpstairs(F, r, w, d, zOff, fy, hole, kind, loot) {
 }
 // stairs up the outside of a wall: solid steps you can climb, from (lx, lz) going along dir (+1/-1 local x) to height top
 function stairs(F, lx, lz, y0, top, dir, width = 0.9) {
-  const n = Math.ceil((top - y0) / 0.25), run = 0.3, sh = (top - y0) / n;
-  for (let i = 0; i < n; i++) lbox(F, 'planks', lx + dir * (i + 0.5) * run, y0 + sh * (i + 1) / 2, lz, run, sh * (i + 1), width, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
+  const n = Math.max(4, Math.ceil((top - y0) / 0.19)), run = 0.32, sh = (top - y0) / n;
+  for (let i = 0; i < n; i++) {
+    const sx = lx + dir * (i + 0.5) * run, sy = y0 + sh * (i + 1);
+    lbox(F, 'planks', sx, y0 + sh * (i + 1) / 2, lz, run, sh * (i + 1), width, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
+    const [wx, wz] = F.P(sx, lz); addFloor(wx, wz, run / 2 + 0.04, width / 2, F.ry, sy, true);
+  }
   const ex = lx + dir * n * run; lbox(F, 'planks', ex + dir * 0.6, top - 0.06, lz, 1.2, 0.12, width + 0.2, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
+  { const [wx, wz] = F.P(ex + dir * 0.6, lz); addFloor(wx, wz, 0.64, (width + 0.2) / 2, F.ry, top, true); }
   for (const s of [0, 1]) lbox(F, 'timber', lx + dir * (s ? n * run + 1.1 : 0.1), (y0 + top) / 2 + 0.5, lz + width / 2 + 0.06, 0.1, top - y0 + 1, 0.1);
   rodL(F, 'timber', [lx, y0 + 1.0, lz + width / 2 + 0.06], [ex + dir * 1.1, top + 0.95, lz + width / 2 + 0.06], 0.04, [1, 1, 1, 1]);
   return ex + dir * 0.6;
@@ -456,7 +463,7 @@ function porch(F, r, w, d, fy, dx, S, rm) {
   const gMin = Math.min(fy - 0.3, ...[-1, 0, 1].map((s) => terrainH(...F.P(dx + s * (pw / 2 - 0.1), z0 + pd - 0.12))));
   const baseY = gMin - 0.9, skirtH = (fy - 0.16) - baseY;
   // solid foundation skirt under porch deck + posts standing cleanly on the deck under the top beam
-  if (skirtH > 0.05) lbox(F, S.plinth === 'rock' || S.plinth === 'sill' ? 'rock' : 'stone', dx, baseY + skirtH / 2, z0 + pd / 2, pw - 0.08, skirtH, pd - 0.08, { col: S.plinth === 'sill' ? [0.58, 0.54, 0.48, 1] : [0.74, 0.72, 0.68, 1], uvs: 2 });
+  if (skirtH > 0.05) lbox(F, S.plinth === 'rock' || S.plinth === 'sill' ? 'rock' : 'stone', dx, baseY + skirtH / 2, z0 + pd / 2, pw - 0.08, skirtH, pd - 0.08, { col: S.plinth === 'sill' ? [0.58, 0.54, 0.48, 1] : [0.74, 0.72, 0.68, 1], uvs: 2 }, true);
   for (const s of [-1, 1]) {
     const px = dx + s * (pw / 2 - 0.1), pz = z0 + pd - 0.12, pBot = fy, pH = (y1 - 0.12) - pBot;
     lbox(F, 'timber', px, pBot + pH / 2, pz, 0.16, pH, 0.16, { col: [0.9, 0.85, 0.8, 1] }, true);
@@ -608,7 +615,7 @@ function body(F, r, S, o) {
     const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (o.lo ?? gy) - 1.2), pH = pTop - pBot;
     const pMat = S.plinth === 'rock' || S.plinth === 'sill' || S.plinth === 'none' ? 'rock' : 'stone';
     const pCol = S.plinth === 'sill' || S.plinth === 'none' ? [0.56, 0.52, 0.46, 1] : [0.75, 0.74, 0.7, 1];
-    lbox(F, pMat, 0, pBot + pH / 2, 0, w + 0.24, pH, d + 0.24, { col: pCol, uvs: 2 });   // closed on top, 1 cm under the floor: no open ledge, no flicker with the floor
+    lbox(F, pMat, 0, pBot + pH / 2, 0, w + 0.24, pH, d + 0.24, { col: pCol, uvs: 2 }, true);   // solid plinth prevents walking under raised floors on riverbanks/slopes
   }
   const canUp = enter && upN > 0 && w >= 5.2 && d >= 4.6;
   const sideTopPad0 = canUp && o.sideDoor ? { [o.sideDoor.side]: 0.02 } : null;
@@ -619,9 +626,12 @@ function body(F, r, S, o) {
     if (!upN) lbox(F, 'planks', 0, fy + H1 - 0.06, 0, w - 0.56, 0.08, d - 0.56, { fcol: { b: [0.68, 0.6, 0.5, 0.15] }, col: [0.6, 0.5, 0.4, 1] });
     door(F, dx, fy, d / 2 - 0.3, dw, dh);
     if (!o.stilts && !o.noDoorstep) {
-      const dt = terrainH(...F.P(dx, d / 2 + 0.35)), stTop = fy - 0.02, stBot = Math.min(gy - 0.45, dt - 0.8), stH = stTop - stBot;
-      lbox(F, 'stone', dx, stBot + stH / 2, d / 2 + 0.35, dw + 0.4, stH, 0.7, { col: [0.7, 0.7, 0.68, 1] });   // top 2 cm under the threshold: buried solidly even on slopes
-      if (fy - dt > 0.48) steps(F, dx, d / 2 + 0.68, dt, fy - 0.22, dw + 0.2);
+      const dt0 = terrainH(...F.P(dx, d / 2 + 0.42)), dt1 = terrainH(...F.P(dx, d / 2 + 0.85)), dt = Math.min(dt0, dt1);
+      const stTop = fy - 0.01, stBot = Math.min(gy - 0.45, dt - 0.8), stH = stTop - stBot;
+      // Solid stone doorstep flush against plinth (+z = d/2+0.12..d/2+0.72) + walkable floor bridging doorway threshold
+      lbox(F, 'stone', dx, stBot + stH / 2, d / 2 + 0.42, dw + 0.4, stH, 0.60, { col: [0.7, 0.7, 0.68, 1], skip: 'k' }, true, 'stair');
+      { const [tx, tz] = F.P(dx, d / 2 + 0.32); addFloor(tx, tz, (dw + 0.4) / 2, 0.44, F.ry, stTop); }
+      if (fy - dt > 0.30) steps(F, dx, d / 2 + 0.72, dt, stTop, dw + 0.2);
     }
   } else {
     lbox(F, wm, 0, fy + H1 / 2, 0, w, H1, d, { col: wc, skip: 'bt' });
@@ -817,12 +827,28 @@ function staddle(F, lx, lz, gy, top) {
   B.cyl('stone', x, bot, z, 0.16, h - 0.05, 6, { col: [0.75, 0.74, 0.7, 1], r2: 0.11 }); B.cyl('stone', x, top - 0.16, z, 0.34, 0.12, 8, { col: [0.78, 0.77, 0.72, 1], top: true });
   addCol(x, z, 0.2, 0.2, 0, bot, top);
 }
-// solid steps straight up to a door: n boxes from gy to fy, out along +z from lz (buried solidly into local terrain)
+// solid low-riser stone steps descending from a raised floor/doorstep edge (local lz, top fy) out along +z down to real terrain
 function steps(F, lx, lz, gy, fy, wd = 1.4) {
-  const n = Math.max(1, Math.ceil((fy - gy) / 0.28)), sh = (fy - gy) / n;
+  const stepD = 0.36;
+  let gBot = gy;
+  const est = clamp(Math.ceil((fy - gy) / 0.18), 1, 14);
+  for (let k = 0; k <= est + 2; k++) {
+    const t = terrainH(...F.P(lx, lz + (k + 0.5) * stepD));
+    if (fy - t > 3.2) break;
+    gBot = Math.min(gBot, t);
+  }
+  const rise = fy - gBot;
+  if (rise <= 0.18) return;
+  const n = clamp(Math.ceil(rise / 0.185), 1, 16), sh = rise / n;
   for (let i = 0; i < n; i++) {
-    const sz = lz + 0.16 + i * 0.32, sTop = gy + sh * (n - i), sBot = Math.min(gy, terrainH(...F.P(lx, sz))) - 0.5, sH = Math.max(0.2, sTop - sBot);
-    lbox(F, 'stone', lx, sBot + sH / 2, sz, wd, sH, 0.32, { col: [0.72, 0.71, 0.68, 1] }, true);
+    const sz = lz + (i + 0.5) * stepD, sTop = fy - sh * (i + 1);
+    const locT = terrainH(...F.P(lx, sz));
+    if (sTop < locT - 0.04) break;
+    const lowT = Math.min(gBot, locT, terrainH(...F.P(lx - wd / 2, sz)), terrainH(...F.P(lx + wd / 2, sz)));
+    const sBot = lowT - 0.65, sH = Math.max(0.22, sTop - sBot);
+    lbox(F, 'stone', lx, sBot + sH / 2, sz, wd, sH, stepD, { col: [0.72, 0.71, 0.68, 1] }, true, 'stair');
+    const [wx, wz] = F.P(lx, sz);
+    addFloor(wx, wz, wd / 2, stepD / 2 + 0.04, F.ry, sTop);
   }
 }
 // pews and an altar: a chapel inside
@@ -1606,7 +1632,7 @@ Object.assign(BUILD, {
     B.detail = false;
     // stepped stone entrance porch (starts at z = d/2 + 0.01 so back face never Z-fights front plinth/wall)
     const pw = 2.9, pd = 1.6, spBot = Math.min(gy - 1.0, (h.lo ?? gy) - 1.0), spH = fy - spBot;
-    lbox(F, 'stone', 0, spBot + spH / 2, d / 2 + pd / 2 + 0.005, pw, spH, pd - 0.01, { col: [0.74, 0.72, 0.68, 1] });
+    lbox(F, 'stone', 0, spBot + spH / 2, d / 2 + pd / 2 + 0.005, pw, spH, pd - 0.01, { col: [0.74, 0.72, 0.68, 1] }, true, 'stair');
     { const [px, pz] = F.P(0, d / 2 + pd / 2); addFloor(px, pz, pw / 2, pd / 2, F.ry, fy); }
     steps(F, 0, d / 2 + pd, Math.min(gy, terrainH(...F.P(0, d / 2 + pd + 0.3))), fy, 1.9);
     for (const s of [-1, 1]) lbox(F, 'stone', s * 1.25, fy + 1.32, d / 2 + pd - 0.22, 0.42, 2.64, 0.42, { col: STONE }, true);
@@ -1730,20 +1756,21 @@ Object.assign(BUILD, {
 });
 // solid steps from a raised floor's edge (local lz, the +z side) down to the ground
 function stepsDown(F, lx, lz, fy, gy, wd = 1.1) {
-  const est = Math.max(2, Math.ceil((fy - gy) / 0.24));
+  const stepD = 0.34, est = Math.max(2, Math.ceil((fy - gy) / 0.19));
   let gBot = gy;
   for (let k = 0; k <= est + 1; k++) {
-    const [px, pz] = F.P(lx, lz + 0.16 + k * 0.32);
+    const [px, pz] = F.P(lx, lz + stepD * 0.5 + k * stepD);
     gBot = Math.min(gBot, terrainH(px, pz));
   }
-  const n = Math.max(1, Math.ceil((fy - gBot) / 0.24)), sh = (fy - gBot) / n;
+  const n = Math.max(1, Math.ceil((fy - gBot) / 0.19)), sh = (fy - gBot) / n;
   for (let i = 1; i <= n; i++) {
     const top = fy - sh * i;
-    const sz = lz + 0.16 + (i - 1) * 0.32;
+    const sz = lz + stepD * 0.5 + (i - 1) * stepD;
     const [px, pz] = F.P(lx, sz), t = terrainH(px, pz);
     if (top < t - 0.05) return i - 1;
     const bot = Math.min(t, gBot) - 0.45, h = Math.max(0.22, top - bot);
-    lbox(F, 'planks', lx, bot + h * 0.5, sz, wd, h, 0.32, { col: [0.65, 0.54, 0.42, 1] }, true, 'stair');
+    lbox(F, 'planks', lx, bot + h * 0.5, sz, wd, h, stepD, { col: [0.65, 0.54, 0.42, 1] }, true, 'stair');
+    addFloor(px, pz, wd / 2, stepD / 2 + 0.04, F.ry, top);
   }
   return n;
 }

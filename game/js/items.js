@@ -64,8 +64,8 @@ export const ITEMS = {
   blackveinaxe: S({ name: 'Blackvein Greataxe', w: 2, h: 5, wt: 4.4, cat: 'weapon', rarity: 'relic', dmg: 86, spd: 0.78, reach: 2.90, arc: 170, stam: 30, poise: 64, ap: 0.45, chop: true, style: 'greataxe', two: true, hold: -0.10, grip: -0.30, guard: [0.62, 40], desc: 'A colossal broad-bearded cleaver smelted from deep-seam black iron and bound in brass. Splits plate and granite.' }),
   gloomflail: S({ name: 'Gloomsteel War-Flail', w: 2, h: 3, wt: 2.9, cat: 'weapon', rarity: 'rare', dmg: 68, spd: 0.94, reach: 2.30, arc: 160, stam: 21, poise: 52, over: true, ap: 0.40, style: 'flail', hold: -0.03, desc: 'A heavy spiked deep-iron ball swung from a forged chain. Whips over shields and punches through heavy mail.' }),
   deepshalepike: S({ name: 'Deepshale Halberd', w: 1, h: 5, wt: 3.9, cat: 'weapon', rarity: 'rare', dmg: 78, spd: 0.84, reach: 3.35, arc: 145, stam: 27, poise: 56, ap: 0.55, style: 'pole', two: true, hold: 0, grip: 0.44, guard: [0.66, 42], desc: 'A deep-delve war halberd with a brutal pick-fluke and hardened slate-steel spire.' }),
-  arrow: S({ name: 'Arrows', w: 1, h: 3, wt: 0.04, cat: 'ammo', stack: Infinity, desc: 'Goose-fletched shafts. Most can be picked up again.' }),
-  bolt: S({ name: 'Crossbow Bolts', w: 1, h: 2, wt: 0.06, cat: 'ammo', stack: Infinity, desc: 'Square-headed quarrels for a crossbow.' }),
+  arrow: S({ name: 'Arrows', w: 1, h: 3, wt: 0.04, cat: 'ammo', stack: Infinity, desc: 'Goose-fletched shafts. Equip in your off-hand or carry in your pack; most can be picked up again.' }),
+  bolt: S({ name: 'Crossbow Bolts', w: 1, h: 2, wt: 0.06, cat: 'ammo', stack: Infinity, desc: 'Square-headed quarrels for a crossbow. Equip in your off-hand or carry in your pack.' }),
   throwknife: S({ name: 'Throwing Knives', w: 1, h: 2, wt: 0.15, cat: 'thrown', stack: Infinity, rdmg: 24, vel: 30, desc: 'Press G to throw one, or put them on the quickbar. Gather them up afterwards.', padDesc: 'Put them on the quickbar and press their d-pad direction to throw one. Gather them up afterwards.' }),
   buckler: S({ name: 'Buckler', w: 2, h: 2, wt: 1.0, cat: 'shield', block: 0.7, stab: 38, desc: 'Small iron fist-shield.' }),
   roundshield: S({ name: 'Round Shield', w: 3, h: 3, wt: 2.8, cat: 'shield', block: 0.88, stab: 52, desc: 'Lime-washed planks and an iron boss.' }),
@@ -153,7 +153,7 @@ export const ITEMS = {
   shafts: S({ name: 'Arrow Shafts', w: 1, h: 3, wt: 0.02, cat: 'craft', stack: 20, desc: 'Whittled from firewood with a hunting knife. Fletch them with arrowheads and feathers.' }),
   arrowhead: S({ name: 'Antler Arrowheads', w: 1, h: 1, wt: 0.01, cat: 'craft', stack: 20, desc: 'Carved from deer antler with a hunting knife.' }),
   feather: S({ name: 'Feathers', w: 1, h: 1, wt: 0.005, cat: 'craft', stack: 30, desc: 'Plucked from hens and wild birds. Two fletch an arrow.' }),
-  pelt: S({ name: 'Pelt', w: 2, h: 2, wt: 0.8, cat: 'craft', stack: 5, desc: 'A raw hide. Bears and the great elk give two. Cut it into rags with a hunting knife.' }),
+  pelt: S({ name: 'Pelt', w: 2, h: 2, wt: 0.8, cat: 'craft', stack: 5, desc: 'A raw hide. Bears and the great elk give two. With a hunting knife, cut it into rags or craft a shoulder bag.' }),
   antler: S({ name: 'Deer Antler', w: 2, h: 2, wt: 0.6, cat: 'craft', desc: 'Carve it with a hunting knife into arrowheads.' }),
   firewood: S({ name: 'Firewood', w: 2, h: 1, wt: 1.2, cat: 'tool', stack: 4, desc: 'Split logs. Two of them make a campfire: use them from your gear.' }),
   rawmeat: S({ name: 'Raw Meat', w: 1, h: 2, wt: 0.6, cat: 'food', regen: 6, sick: 0.35, stack: 3, desc: 'Cook it over a fire first, unless you like gambling.' }),
@@ -213,7 +213,7 @@ Object.assign(ITEMS.wardblade, { style: 'great', two: true, hold: 0.21, grip: 0.
 const HOLD = { dagger: 0.03, knife: 0.03, sword: 0.055, falchion: 0.045, longsword: 0.165, cleaver: -0.02, morningstar: -0.05, flail: -0.03, warpick: -0.04, zweihander: -0.06, estoc: -0.07, torch: 0.04 };
 for (const k in HOLD) ITEMS[k].hold ??= HOLD[k];
 export const SLOTS = ['head', 'body', 'legs', 'feet', 'cloak', 'back', 'neck', 'ring1', 'ring2', 'main', 'off', 'main2', 'off2'];
-export const slotFor = (d) => (d.cat === 'weapon' ? 'main' : d.cat === 'shield' || d.cat === 'torch' ? 'off' : d.cat === 'ring' ? 'ring1' : d.cat === 'neck' ? 'neck' : SLOTS.includes(d.cat) ? d.cat : null);
+export const slotFor = (d) => (d.cat === 'weapon' ? 'main' : d.cat === 'shield' || d.cat === 'torch' || d.cat === 'ammo' ? 'off' : d.cat === 'ring' ? 'ring1' : d.cat === 'neck' ? 'neck' : SLOTS.includes(d.cat) ? d.cat : null);
 export function canEquipIn(d, slot) {
   if (!d || !slot) return false;
   if (d.cat === 'ring') return slot === 'ring1' || slot === 'ring2';
@@ -2612,6 +2612,83 @@ export function wornBag(r, t, so = 0, pad = 0) {
 }
 // where a back with no bag on it is: the back's surface behind the shoulder blades (chest bone frame)
 export const backSurface = (r) => backFit(r).back;
+// hip quiver worn on the right hip when arrows or bolts are equipped in the off-hand slot
+const QUIVER_GEO = {};
+function hipHalfWidth(r) {
+  if (r._hipR != null) return r._hipR;
+  const P = r.body.pos, n = P.length / 3, hy = r.rest?.hips?.[1] ?? 0.95;
+  let rx = 0.165;
+  for (let v = 0; v < n; v++) {
+    const y = P[v * 3 + 1];
+    if (y > hy - 0.10 && y < hy + 0.06) {
+      const ax = Math.abs(P[v * 3]);
+      if (ax < 0.28 && ax > rx) rx = ax;
+    }
+  }
+  return (r._hipR = rx);
+}
+export function wornQuiver(r, t, eq = {}) {
+  const isBolt = t === 'bolt';
+  const key = isBolt ? 'bolt' : 'arrow';
+  if (!QUIVER_GEO[key]) {
+    QUIVER_GEO[key] = build((b) => {
+      const leath = isBolt ? [0.28, 0.19, 0.12, 1] : [0.38, 0.24, 0.14, 1];
+      const dark = [0.16, 0.10, 0.07, 1], rim = [0.22, 0.14, 0.09, 1], brass = [0.74, 0.58, 0.26, 1], shaft = isBolt ? [0.62, 0.49, 0.33, 1] : [0.74, 0.62, 0.43, 1];
+      const H = isBolt ? 0.25 : 0.42, rTop = isBolt ? 0.056 : 0.052, rBot = isBolt ? 0.044 : 0.036;
+      // main oval leather quiver body (mouth at y = 0, hanging down -y)
+      const bodyM = new THREE.Matrix4().makeScale(0.78, 1, 1.12);
+      bodyM.setPosition(0, -H * 0.5, 0);
+      b.geo('white', new THREE.CylinderGeometry(rTop, rBot, H, 10), bodyM, leath);
+      // recessed dark interior mouth so arrows/bolts visibly emerge from inside
+      const inM = new THREE.Matrix4().makeScale(0.74, 1, 1.06);
+      inM.setPosition(0, -0.004, 0);
+      b.geo('white', new THREE.CylinderGeometry(rTop * 0.88, rTop * 0.88, 0.012, 10), inM, [0.06, 0.04, 0.03, 1]);
+      // rolled leather rim collar & brass/iron reinforcement bands
+      for (const [yy, h, s, col] of [[-0.02, 0.038, 1.07, rim], [-H * 0.36, 0.022, 1.02, brass], [-H + 0.025, 0.042, 0.96, dark]]) {
+        const rr = rTop + (rBot - rTop) * (-yy / H);
+        const bm = new THREE.Matrix4().makeScale(0.80, 1, 1.14);
+        bm.setPosition(0, yy, 0);
+        b.geo('white', new THREE.CylinderGeometry(rr * s, rr * s * 0.98, h, 10), bm, col);
+      }
+      // leather suspension strap rising up & slightly inward to meet the waist belt
+      const strapM = new THREE.Matrix4().makeRotationZ(-0.28);
+      strapM.setPosition(0.028, 0.035, 0);
+      b.geo('white', new THREE.BoxGeometry(0.016, 0.11, 0.036), strapM, dark);
+      const buckM = new THREE.Matrix4().makeRotationZ(-0.28);
+      buckM.setPosition(0.024, 0.052, 0);
+      b.geo('white', new THREE.BoxGeometry(0.020, 0.022, 0.044), buckM, brass);
+      // fanned fletched arrows or crossbow bolts rising out of the quiver mouth
+      const items = isBolt
+        ? [[-0.016, -0.026, -0.10, 0.05, 0.11], [0.014, -0.020, 0.09, 0.04, 0.12], [0.0, 0.0, 0.0, 0.0, 0.13], [-0.014, 0.024, -0.08, -0.06, 0.115], [0.015, 0.022, 0.10, -0.05, 0.105]]
+        : [[-0.016, -0.026, -0.11, 0.06, 0.165], [0.015, -0.020, 0.09, 0.04, 0.180], [0.0, 0.0, 0.0, 0.0, 0.192], [-0.015, 0.024, -0.08, -0.06, 0.172], [0.016, 0.022, 0.10, -0.05, 0.160]];
+      const sr = isBolt ? 0.0065 : 0.005, fH = isBolt ? 0.052 : 0.078, fW = isBolt ? 0.024 : 0.030;
+      const fCol1 = isBolt ? [0.76, 0.72, 0.64, 1] : [0.88, 0.87, 0.82, 1];
+      const fCol2 = isBolt ? [0.58, 0.54, 0.46, 1] : [0.76, 0.19, 0.14, 1];
+      for (const [ox, oz, rz, rx, topY] of items) {
+        const len = topY + 0.06;
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz));
+        const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        const baseP = new THREE.Vector3(ox, -0.06, oz);
+        const mid = baseP.clone().addScaledVector(dir, len * 0.5);
+        const mS = new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1));
+        b.geo('white', new THREE.CylinderGeometry(sr, sr, len, 5), mS, shaft);
+        // crossed feather vanes near the nock
+        const fPos = baseP.clone().addScaledVector(dir, len - fH * 0.55);
+        const mF1 = new THREE.Matrix4().compose(fPos, q, new THREE.Vector3(1, 1, 1));
+        b.geo('white', new THREE.BoxGeometry(0.004, fH, fW), mF1, fCol1);
+        const mF2 = new THREE.Matrix4().compose(fPos, q, new THREE.Vector3(1, 1, 1));
+        b.geo('white', new THREE.BoxGeometry(fW, fH, 0.004), mF2, fCol2);
+      }
+    });
+  }
+  const m = new THREE.Mesh(QUIVER_GEO[key], MATS.white);
+  const bt = eq?.body?.t;
+  const skirtPad = !bt ? 0.012 : ['heavyplate', 'deepplate'].includes(bt) ? 0.048 : ['gambeson', 'brigandine', 'lightplate', 'chitinplate', 'robe'].includes(bt) ? 0.038 : 0.026;
+  const xOff = hipHalfWidth(r) + skirtPad + 0.030;
+  m.position.set(-xOff, 0.015, -0.105);
+  m.rotation.set(0.14, 0.0, -0.10);
+  return m;
+}
 // a shield's grip, in the hand's frame: a leather-wrapped bar through the fist along z at (x, y), on an iron post at each
 // end standing off the boards' back at x1
 export function shieldGripGeo(x, y, x1) {

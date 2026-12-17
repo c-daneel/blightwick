@@ -2,7 +2,7 @@
 // big game: bears in the deep forest, mountain lions that stalk from the heights, and the great elk that guards its meadow.
 import { THREE, G, clamp, lerp, smooth, wrapA, dampA, damp, msg, rng, WORLD, fetchBin } from './core.js';
 import { Builder, psx, TEX, scene, camera } from './gfx.js';
-import { W, groundH, terrainH, moveCircle, rayCast, forestAt, roadDist, occAt } from './world.js';
+import { W, groundH, terrainH, moveCircle, rayCast, losClear, sameRealm, forestAt, roadDist, occAt } from './world.js';
 import { pushShadow } from './rig.js';
 import { sfx } from './audio.js';
 import { ITEMS, mkItem, addTo } from './items.js';
@@ -252,27 +252,28 @@ export class Animal {
     const P = G.player, S = this.S, K = this.kind; this.stT += dt; this.cd -= dt; this.hitT -= dt;
     const dxp = P.pos.x - this.pos.x, dzp = P.pos.z - this.pos.z, dp = Math.hypot(dxp, dzp), toP = Math.atan2(dxp, dzp);
     // senses
+    const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9);
     this.senseT -= dt;
     if (this.senseT <= 0 && !P.dead) {
       this.senseT = 0.25;
       const calm = G.t < this.calmT, sm = 1 + bonuses().stealthMul;
       if (S.flee && this.state !== 'flee') {
         const r = S.flee * (P.crouch ? 0.5 : P.sprinting ? 1.4 : 1) * sm;
-        if (dp < r) this.flee(P.pos, 4 + Math.random() * 3);
-        else for (const n of G.noise) if (Math.hypot(n.x - this.pos.x, n.z - this.pos.z) < n.r * 0.8) { this.flee(n, 3 + Math.random() * 2); break; }
+        if (realmOk && dp < r) this.flee(P.pos, 4 + Math.random() * 3);
+        else for (const n of G.noise) if (Math.hypot(n.x - this.pos.x, n.z - this.pos.z) < n.r * 0.8 && sameRealm(this.pos.x, this.y, this.pos.z, n.x, n.y ?? P.y, n.z, 7)) { this.flee(n, 3 + Math.random() * 2); break; }
       }
-      if (S.hunt && !this.aggro && dp < S.hunt * sm && rayCast(this.pos.x, this.y + 0.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z) > 0.97) { this.aggro = true; cry(this.pos, 'wolf'); for (const a of G.animals) if (a.kind === K && Math.hypot(a.pos.x - this.pos.x, a.pos.z - this.pos.z) < 30) a.aggro = true; }
-      if (S.aggro && !this.aggro && !calm && dp < S.aggro * (P.crouch ? 0.6 : 1) * sm) {
+      if (S.hunt && !this.aggro && realmOk && dp < S.hunt * sm && losClear(this.pos.x, this.y + 0.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) { this.aggro = true; cry(this.pos, 'wolf'); for (const a of G.animals) if (a.kind === K && Math.hypot(a.pos.x - this.pos.x, a.pos.z - this.pos.z) < 30 && sameRealm(a.pos.x, a.y, a.pos.z, this.pos.x, this.y, this.pos.z, 8)) a.aggro = true; }
+      if (S.aggro && !this.aggro && !calm && realmOk && dp < S.aggro * (P.crouch ? 0.6 : 1) * sm && losClear(this.pos.x, this.y + 0.9, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
         this.aggro = true; cry(this.pos, K);
         if (S.rear && !this.reared) { this.reared = true; this.state = 'rear'; this.stT = 0; }
       }
-      if (S.terr && !this.aggro && !calm && dp < S.terr * (P.crouch ? 0.6 : 1) * sm && this.state !== 'threat' && this.state !== 'charge' && this.state !== 'recover') { this.state = 'threat'; this.stT = 0; this.alert = true; cry(this.pos, K); }
-      if (S.stalk && !this.aggro && !calm && this.state !== 'stalk' && this.state !== 'pounce' && dp < S.stalk * sm && rayCast(this.pos.x, this.y + 0.5, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z) > 0.97) { this.state = 'stalk'; this.stT = 0; }
-      if (this.aggro && (dp > (K === 'badger' ? 16 : 45) || P.dead)) { this.aggro = false; this.state = 'idle'; this.stT = 0; this.calmT = G.t + 8; }
+      if (S.terr && !this.aggro && !calm && realmOk && dp < S.terr * (P.crouch ? 0.6 : 1) * sm && this.state !== 'threat' && this.state !== 'charge' && this.state !== 'recover' && losClear(this.pos.x, this.y + 1.1, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) { this.state = 'threat'; this.stT = 0; this.alert = true; cry(this.pos, K); }
+      if (S.stalk && !this.aggro && !calm && realmOk && this.state !== 'stalk' && this.state !== 'pounce' && dp < S.stalk * sm && losClear(this.pos.x, this.y + 0.5, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) { this.state = 'stalk'; this.stT = 0; }
+      if (this.aggro && (dp > (K === 'badger' ? 16 : 45) || !realmOk || P.dead)) { this.aggro = false; this.state = 'idle'; this.stT = 0; this.calmT = G.t + 8; }
     }
     // the big ones get the boss bar while they are fighting you
     if (this.demi) {
-      const engaged = !P.dead && dp < 40 && (this.aggro || this.state === 'threat' || this.state === 'charge' || this.state === 'rear');
+      const engaged = !P.dead && realmOk && dp < 40 && (this.aggro || this.state === 'threat' || this.state === 'charge' || this.state === 'rear');
       this.active = engaged;
       if (engaged && (!G.bossBar || G.bossBar === this || G.bossBar.dead || !G.bossBar.active)) G.bossBar = this;
       else if (!engaged && G.bossBar === this) G.bossBar = null;

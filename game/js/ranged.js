@@ -77,7 +77,7 @@ export function updateRanged(dt) {
     if (h && (wf >= 1 || h.at.distanceTo(A) <= A.distanceTo(Bv) * wf)) { strike(p, h.z, h.at); remove(i); continue; }
     if (wf < 1) {
       H.lerpVectors(A, Bv, wf);
-      sfx.thunk(); emitNoise(H.x, H.z, 7, 'shot');
+      sfx.thunk(); emitNoise(H.x, H.z, 7, 'shot', H.y, inCaveAt(H.x, H.z, H.y - 0.9));
       strand(p, H.x - p.vel.x * 0.01, H.y, H.z - p.vel.z * 0.01);
       remove(i); continue;
     }
@@ -95,7 +95,7 @@ function strike(p, z, at) {
   const wasDead = z.dead;
   z.takeHit(dmg, p.poise, { x: p.from.x, z: p.from.z }, { head, crit, ranged: true });
   if (!wasDead && z.dead && b.killHeal > 0) P.hp = Math.min(P.maxHp, P.hp + b.killHeal);
-  emitNoise(z.pos.x, z.pos.z, 9, 'shot');
+  emitNoise(z.pos.x, z.pos.z, 9, 'shot', z.y, inCaveAt(z.pos.x, z.pos.z, z.y));
   if (Math.random() < 0.5) strand(p, z.pos.x + (Math.random() - 0.5), z.y, z.pos.z + (Math.random() - 0.5));
   G.hitStop = Math.max(G.hitStop || 0, 0.03);
 }

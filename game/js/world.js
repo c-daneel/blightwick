@@ -385,7 +385,8 @@ export function moveCircle(p, r, y, h = 1.75, ref = null) {
   const resolve = (o) => {
     // roof lids and ceiling caps only block vertically via ceilingAt — never teleport a jumping body horizontally out of the room
     if (o.tag === 'ceil') return;
-    if (o.y1 <= y + 0.4 || o.y0 >= y + h - 0.02) return;
+    const stepLim = o.tag === 'stair' ? 0.44 : 0.4;
+    if (o.y1 <= y + stepLim || o.y0 >= y + h - 0.02) return;
     const dx = p.x - o.x, dz = p.z - o.z;
     let lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
     const qx = clamp(lx, -o.hx, o.hx), qz = clamp(lz, -o.hz, o.hz);
@@ -443,7 +444,57 @@ export function rayCast(ox, oy, oz, ex, ey, ez, skipThin = false) {
   }
   return best;
 }
-export function losClear(ax, ay, az, bx, by, bz) { return rayCast(ax, ay, az, bx, by, bz) >= 0.999; }
+// True 3D line-of-sight: checks colliders (buildings/walls/dungeon slabs), cave/mine rock + uncut hillside roofs, and open hills
+export function losClear(ax, ay, az, bx, by, bz) {
+  if (rayCast(ax, ay, az, bx, by, bz) < 0.999) return false;
+  if (CAVES.length && caveRay(ax, ay, az, bx, by, bz, 0.04) < 0.999) return false;
+  const dist = Math.hypot(bx - ax, bz - az);
+  if (dist > 3.5) {
+    const sa = ay - terrainH(ax, az), sb = by - terrainH(bx, bz);
+    if (sa > -0.1 && sb > -0.1) {
+      const steps = clamp(Math.ceil(dist / 2.2), 3, 18);
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        const px = ax + (bx - ax) * t, py = ay + (by - ay) * t, pz = az + (bz - az) * t;
+        if (py < terrainH(px, pz) - 0.15 && !holeAt(px, pz)) return false;
+      }
+    }
+  }
+  return true;
+}
+function slabBetween(ax, ay, az, bx, by, bz) {
+  const loY = Math.min(ay, by), hiY = Math.max(ay, by);
+  if (hiY - loY < 2.2) return false;
+  const checkAt = (x, z) => {
+    const L = queryCols(x - 0.4, z - 0.4, x + 0.4, z + 0.4);
+    for (const o of L) {
+      if (o.tag === 'gate' || o.tag === 'stair') continue;
+      if (o.hx < 0.7 || o.hz < 0.7 || o.y1 - o.y0 > 2.2) continue;
+      if (o.y0 > loY + 0.4 && o.y1 <= hiY + 0.35 && inRect(o, x, z, 0.1)) return true;
+    }
+    return false;
+  };
+  return checkAt(ax, az) || checkAt(bx, bz);
+}
+// True if two foot positions occupy the same reachable space (not separated by a cave roof, underground layer, or solid floor slab)
+export function sameRealm(ax, ay, az, bx, by, bz, maxDy = 8) {
+  const dy = Math.abs(ay - by);
+  if (dy > maxDy) return false;
+  const aCave = inCaveAt(ax, az, ay), bCave = inCaveAt(bx, bz, by);
+  if (aCave !== bCave) {
+    // Allow genuine line-of-sight engagement right across an open cave mouth, never through solid hillside roofs
+    if (dy > 4.5 || Math.hypot(ax - bx, az - bz) > 22) return false;
+    return losClear(ax, ay + 1.2, az, bx, by + 1.2, bz);
+  }
+  if (dy > 2.6) {
+    if (aCave && CAVES.length && caveRay(ax, ay + 1.1, az, bx, by + 1.1, bz, 0.04) < 0.96) return false;
+    const aUnder = ay < terrainH(ax, az) - 1.5 && !holeAt(ax, az);
+    const bUnder = by < terrainH(bx, bz) - 1.5 && !holeAt(bx, bz);
+    if (aUnder !== bUnder) return false;
+    if (slabBetween(ax, ay, az, bx, by, bz)) return false;
+  }
+  return true;
+}
 
 // ======================= navigation grid (0.5 m, per chunk) =======================
 // Each chunk near the player rasterises its colliders and deep water; anywhere not built yet counts as blocked.

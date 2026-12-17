@@ -1,5 +1,5 @@
 import { THREE, G, WORLD, CITY_H, clamp, lerp, smooth, wrapA, dampA, damp, rng, msg, emitNoise } from './core.js';
-import { W, groundH, supportAt, moveCircle, rayCast, navCell, isIndoor, navBlocked, natural, forestAt, isWater, REGION } from './world.js';
+import { W, CAVES, groundH, terrainH, supportAt, moveCircle, rayCast, caveRay, losClear, sameRealm, inCaveAt, navCell, isIndoor, navBlocked, natural, forestAt, isWater, REGION } from './world.js';
 import { regionRec } from './gen.js';
 import { Rig, stepRate, locomotion, CLIPS, kf, hitPose, deathPose, layer, KNEEL, HAIRS, BEARDS, REST_ROLL, clipRoll, deg, FOE_KINDS, plantFeet, BI } from './rig.js';
 import { outfitBoxes } from './outfit.js';
@@ -506,7 +506,7 @@ export class Zombie {
     this.hp -= dmg; G.spawnDmg && G.spawnDmg(this, dmg, { crit: o.back || o.head || o.crit, label: o.back ? 'Backstab' : o.head ? 'Headshot' : o.crit ? 'Crit' : '' });
     if (!T.bones) G.blood && G.blood(this.pos.x, this.y + 1.2 * this.rig.scale, this.pos.z, o.heavy ? 8 : 4); else sfx.thud(1);
     sfx.flesh(o.heavy);
-    if (!this.alert) this.becomeAlert(true);
+    if (!this.alert) this.becomeAlert(true, true);
     if (this.hp <= 0) { this.die(from); return; }
     this.poiseAcc += poise; this.poiseT = 3;
     if (this.poiseAcc >= T.poise) { this.poiseAcc = 0; this.state = 'stagger'; this.stT = 0; this.stDur = big ? 1.6 : 1.1; this.knock(from, (o.heavy ? 1.2 : 0.7) / (big ? 2.5 : 1)); }
@@ -552,8 +552,11 @@ export class Zombie {
     const name = this.foe ? T.corpse : NAMES[this.cls] || (this.type === 'guard' ? 'Fallen watchman' : this.type === 'monk' ? 'Fallen brother' : 'Corpse');
     G.corpses.push({ x: this.pos.x, y: this.y, z: this.pos.z, cont, name, rig: this.rig, t: G.t, zo: this });
   }
-  becomeAlert(silent) {
-    if (this.alert) return; this.alert = true; this.aware = 1; this.lastSeen = { x: P.pos.x, z: P.pos.z }; this.lostT = 0;
+  becomeAlert(silent, forced = false) {
+    if (this.alert) return;
+    const isBoss = !!(this.T.elite || this.spawn?.boss || this.type === 'foreman' || this.type === 'marshal');
+    if (!forced && isBoss && !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9)) return;
+    this.alert = true; this.aware = 1; this.lastSeen = { x: P.pos.x, z: P.pos.z }; this.lostT = 0;
     if (this.state === 'idle' || this.state === 'wander' || this.state === 'investigate') { this.state = 'chase'; this.stT = 0; }
     if (!silent) sfx.zalert(this.pos);
     if (this.foe && this.T.elite && !this.active) {
@@ -561,18 +564,26 @@ export class Zombie {
       sfx.bossRoar && sfx.bossRoar(); sfx.bossMusic && sfx.bossMusic(true); msg(this.T.name, '#c9b27a');
       this.state = 'chase'; this.startAttack('fRoar'); this.cd = 0.4;
     }
-    for (const o of G.zombies) if (o !== this && !o.alert && !o.dead && o.pos.distanceTo(this.pos) < 14 && (!(o.spawn?.boss || o.type === 'foreman' || o.type === 'marshal') || Math.abs(o.y - this.y) <= 2.6)) { o.goal = { x: P.pos.x, z: P.pos.z }; if (o.state === 'idle' || o.state === 'wander') { o.state = 'investigate'; o.stT = 0; } }
+    for (const o of G.zombies) {
+      if (o === this || o.alert || o.dead) continue;
+      if (Math.hypot(o.pos.x - this.pos.x, o.pos.z - this.pos.z) >= 14) continue;
+      const oBoss = !!(o.T?.elite || o.spawn?.boss || o.type === 'foreman' || o.type === 'marshal');
+      if (!sameRealm(o.pos.x, o.y, o.pos.z, this.pos.x, this.y, this.pos.z, oBoss ? 3.5 : 6.5)) continue;
+      o.goal = { x: P.pos.x, z: P.pos.z }; if (o.state === 'idle' || o.state === 'wander') { o.state = 'investigate'; o.stT = 0; }
+    }
   }
   // ---------- perception ----------
   sense() {
     this.indoor = isIndoor(this.pos.x, this.pos.z, this.y + 1);
     if (P.dead || G.mode !== 'play') { if (this.alert) { this.alert = false; this.state = 'wander'; if (this.active && this.foe) this.disengage(); } return; }
     const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz);
+    const isBoss = !!(this.T.elite || this.spawn?.boss || this.type === 'foreman' || this.type === 'marshal');
+    const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, isBoss ? 7.5 : 10);
     if (this.alert) {
-      const see = d < 40 && rayCast(this.pos.x, this.y + 1.5, this.pos.z, P.pos.x, P.y + 1.3, P.pos.z) > 0.98;
+      const see = realmOk && d < 40 && losClear(this.pos.x, this.y + 1.5, this.pos.z, P.pos.x, P.y + 1.3, P.pos.z);
       this.sees = see;
       if (see) { this.lastSeen = { x: P.pos.x, z: P.pos.z }; this.lostT = 0; } else this.lostT += 0.25;
-      if (this.lostT > 9 || d > 70) { this.alert = false; this.aware = 0; this.goal = this.lastSeen; this.state = 'investigate'; this.stT = 0; if (this.active && this.foe) this.disengage(); }
+      if (this.lostT > 9 || d > 70 || (!realmOk && this.lostT > 3)) { this.alert = false; this.aware = 0; this.goal = this.lastSeen; this.state = 'investigate'; this.stT = 0; if (this.active && this.foe) this.disengage(); }
       return;
     }
     const night = G.light.night, dayF = 1 - night;
@@ -580,21 +591,23 @@ export class Zombie {
     if (P.torchLit) range = Math.max(range, (P.eq.off && ITEMS[P.eq.off.t]?.draw) || 24);
     if (P.sprinting) range *= 1.15;
     range *= 1 + bonuses().stealthMul;
-    if (d < range) {
+    if (realmOk && d < range) {
       const fa = Math.abs(wrapA(Math.atan2(dx, dz) - this.yaw));
       const inCone = fa < 1.15 || d < 2.4;
-      if (inCone && rayCast(this.pos.x, this.y + 1.5, this.pos.z, P.pos.x, P.y + 1.3, P.pos.z) > 0.98) {
+      if (inCone && losClear(this.pos.x, this.y + 1.5, this.pos.z, P.pos.x, P.y + 1.3, P.pos.z)) {
         this.aware += (1.4 - d / range) * 0.6 * (P.crouchK > 0.5 ? 0.6 : 1);
         if (this.aware >= 1) { this.becomeAlert(); return; }
         if (this.aware > 0.35 && this.state !== 'investigate') { this.goal = { x: P.pos.x, z: P.pos.z }; this.state = 'investigate'; this.stT = 0; }
       }
     } else this.aware = Math.max(0, this.aware - 0.05);
     for (const n of G.noise) {
-      if ((this.spawn?.boss || this.type === 'foreman' || this.type === 'marshal') && Math.abs(this.y - P.y) > 2.6) continue;
+      const ny = n.y ?? P.y;
+      if (!sameRealm(this.pos.x, this.y, this.pos.z, n.x, ny, n.z, isBoss ? 3.2 : 5.5)) continue;
       const nd = Math.hypot(n.x - this.pos.x, n.z - this.pos.z);
       if (nd < n.r * (this.indoor !== P.indoor ? 0.6 : 1)) {
-        if (nd < n.r * 0.35 && n.src !== 'z') { this.becomeAlert(); return; }
-        this.goal = { x: n.x + (Math.random() - 0.5) * 3, z: n.z + (Math.random() - 0.5) * 3 }; if (this.state !== 'investigate') { this.state = 'investigate'; this.stT = 0; }
+        const clear = !isBoss || losClear(this.pos.x, this.y + 1.5, this.pos.z, n.x, ny + 1.1, n.z);
+        if (nd < n.r * 0.35 && n.src !== 'z' && clear) { this.becomeAlert(); return; }
+        if (clear) { this.goal = { x: n.x + (Math.random() - 0.5) * 3, z: n.z + (Math.random() - 0.5) * 3 }; if (this.state !== 'investigate') { this.state = 'investigate'; this.stT = 0; } }
       }
     }
   }
@@ -1226,7 +1239,7 @@ export class Zombie {
     this.breathAcc = (this.breathAcc || 0) + dt;
     if (this.breathAcc < 0.25) return; this.breathAcc = 0;
     const ang = Math.abs(wrapA(Math.atan2(dx, dz) - this.yaw));
-    if (d < 7.5 && ang < 0.42 && Math.abs(P.y - this.y) < 3 && rayCast(mouth.x, mouth.y, mouth.z, P.pos.x, P.y + 1, P.pos.z) > 0.98) hurtPlayer(this.T.fire * 0.32, this.pos, { heavy: false, bleed: 0, fire: true });
+    if (d < 7.5 && ang < 0.42 && Math.abs(P.y - this.y) < 3 && losClear(mouth.x, mouth.y, mouth.z, P.pos.x, P.y + 1, P.pos.z)) hurtPlayer(this.T.fire * 0.32, this.pos, { heavy: false, bleed: 0, fire: true });
   }
   bossThink(d, dx, dz) {
     if (!this.active) return;
@@ -1417,10 +1430,20 @@ function updateShots(dt) {
       if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y, SB.z, s.kind === 'wave' ? 1.15 : 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); sfx.ignite(); } else sfx.thunk();
       dropShot(i); continue;
     }
-    const f = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z), gy = groundH(SB.x, SB.z, SB.y);
-    if (f < 1 || SB.y < gy) {
-      if (f < 1) SB.lerpVectors(SA, SB, f); else SB.y = gy + 0.02;
-      if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y + 0.1, SB.z, 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); emitNoise(SB.x, SB.z, 8, 'z'); dropShot(i); }
+    const inC = inCaveAt(SA.x, SA.z, SA.y - 0.9);
+    let f = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z);
+    if (CAVES.length && (inC || SA.y < terrainH(SA.x, SA.z) - 0.5)) {
+      const cf = caveRay(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z, 0.05);
+      if (cf < f) f = cf;
+    }
+    const gy = groundH(SB.x, SB.z, SB.y);
+    const groundHit = SB.y < gy && (gy - SB.y < 3.5 || (!inC && SA.y >= gy - 0.5));
+    const rockFallback = !groundHit && SB.y < gy && gy - SB.y >= 3.5;
+    if (f < 1 || groundHit || rockFallback) {
+      if (f < 1) SB.lerpVectors(SA, SB, f);
+      else if (groundHit) SB.y = gy + 0.02;
+      else SB.copy(SA);
+      if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y + 0.1, SB.z, 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); emitNoise(SB.x, SB.z, 8, 'z', SB.y, inCaveAt(SB.x, SB.z, SB.y)); dropShot(i); }
       else { sfx.thunk(); s.pos.copy(SB); s.mesh.position.copy(SB); if (s.light) { const k = G.lights.indexOf(s.light); if (k >= 0) G.lights.splice(k, 1); s.light = null; } s.stuck = true; s.life = 0; }
       continue;
     }

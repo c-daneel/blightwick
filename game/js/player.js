@@ -1,10 +1,10 @@
 import { THREE, G, CITY_H, WATER, clamp, lerp, smooth, wrapA, dampA, damp, emitNoise, msg } from './core.js';
 import { camera, addLight, MATS, TEX, psx } from './gfx.js';
-import { W, groundH, terrainH, surfaceH, floorAt, moveCircle, rayCast, isIndoor, supportAt, ceilingAt, riverFlow, inCaveAt, caveRay, caveFloorAt, caveSdfAt } from './world.js';
+import { W, groundH, terrainH, surfaceH, floorAt, moveCircle, rayCast, losClear, sameRealm, isIndoor, supportAt, ceilingAt, riverFlow, inCaveAt, caveRay, caveFloorAt, caveSdfAt } from './world.js';
 import { Rig, HAT_PART, stepRate, locomotion, CLIPS, kf, layer, deg, strafe, rollPose, backstepPose, hitPose, deathPose, guardBreakPose, landPose, READY, REST_ROLL, clipRoll, plantFeet } from './rig.js';
 import { launch, aimPoint, solveDir, bowMesh } from './ranged.js';
 import { outfitParts, cloakStandoff, garmentPad } from './outfit.js';
-import { ITEMS, mkItem, itemMesh, addTo, itemWeight, slotFor, wornBag, backSurface } from './items.js';
+import { ITEMS, mkItem, itemMesh, addTo, itemWeight, slotFor, wornBag, wornQuiver, backSurface } from './items.js';
 import { sfx } from './audio.js';
 import { heldMesh, seatHeld, seatShield, heldTick, STYLE_CLIPS, READY2, BOW_REST } from './arms.js';
 import { capeStep, capeWake } from './cape.js';
@@ -69,7 +69,7 @@ export function syncEquipStats(preserveHp = false) {
   }
   syncLight();
 }
-const pNoise = (x, z, r, src) => emitNoise(x, z, r * (1 + bonuses().noiseMul), src);
+const pNoise = (x, z, r, src) => emitNoise(x, z, r * (1 + bonuses().noiseMul), src, P.y, P.inCave);
 
 let rig, torchLight, flame, flameS = 1;
 export const isLight = (it) => !!(it && ITEMS[it.t]?.cat === 'torch');
@@ -167,8 +167,9 @@ export function dressPlayer(r = rig, eq = P.eq) {
   // the bag on the back sits on any cloak; a shield slung on the back goes over both
   const so = cloakStandoff(eq), bag = eq.back && ITEMS[eq.back.t] ? wornBag(r, eq.back.t, so, garmentPad(eq)) : null;
   const outside = bag ? bag.out : backSurface(r) - (so || garmentPad(eq));
-  // a bow or a two-hander needs the off hand: a shield goes on the back (over any pack), a light hangs at the hip
-  if ((rk === 'bow' || two) && eq.off && ITEMS[eq.off.t].cat === 'shield') att('off', eq.off, 'chest', (m) => { m.position.set(0, 0.02, outside - 0.012 + (m.geometry.boundingBox?.min.z ?? -0.02)); m.rotation.set(0, Math.PI, 0.3); });
+  // a bow or a two-hander needs the off hand: a shield goes on the back (over any pack), arrows/bolts ride in a hip quiver, a light hangs at the hip
+  if (eq.off && ITEMS[eq.off.t].cat === 'ammo') r.attach('off', wornQuiver(r, eq.off.t, eq), 'hips');
+  else if ((rk === 'bow' || two) && eq.off && ITEMS[eq.off.t].cat === 'shield') att('off', eq.off, 'chest', (m) => { m.position.set(0, 0.02, outside - 0.012 + (m.geometry.boundingBox?.min.z ?? -0.02)); m.rotation.set(0, Math.PI, 0.3); });
   else if ((rk === 'bow' || two) && eq.off) att('off', eq.off, 'hips', (m) => {
     if (ITEMS[eq.off.t].hang) { m.position.set(0.22, -0.02, -0.04); m.rotation.set(-Math.PI / 2, 0, 0.15); }
     else { m.position.set(0.2, -0.02, -0.06); m.rotation.set(Math.PI / 2, 0, 0.3); }
@@ -621,8 +622,10 @@ export function updatePlayer(dt) {
     // carry the body clean across a fence rail or a gravestone (0.36 m of body plus a few cm of collider) in one stride
     const n = Math.min(8, Math.ceil(Math.hypot(mx, mz) / 0.15));
     const ref = { x: ox, z: oz };
-    for (let i = 0; i < n; i++) { P.pos.x += mx / n; P.pos.z += mz / n; moveCircle(P.pos, 0.36, P.y, 1.75, ref); }
-    if (!n) moveCircle(P.pos, 0.36, P.y, 1.75, ref);
+    // when grounded on stairs/slopes, collide against the actual tread elevation under our feet so visual damp lag during a sprint/roll never snags on the next step
+    const footY = () => P.air ? P.y : Math.max(P.y, Math.min(supportAt(P.pos.x, P.pos.z, P.y), P.y + 0.45));
+    for (let i = 0; i < n; i++) { const fyStep = footY(); P.pos.x += mx / n; P.pos.z += mz / n; moveCircle(P.pos, 0.36, fyStep, 1.75, ref); }
+    if (!n) moveCircle(P.pos, 0.36, footY(), 1.75, ref);
     const g = supportAt(P.pos.x, P.pos.z, P.y);
     // a swimmer can haul out onto a bank about level with the water, not up a wall
     const yref = st === 'swim' ? Math.max(P.y, WATER - 0.3) : P.y;
@@ -648,7 +651,7 @@ export function updatePlayer(dt) {
       if (P.state === 'move' && impact > 5) { P.state = 'land'; P.stT = 0; P.act = { dur: 0.16 }; }
     }
   } else if (sup < P.y - 0.55 && P.state !== 'fog') { P.air = true; P.vy = 0; P.airT = 0; }
-  else P.y = sup > P.y ? damp(P.y, sup, 16, dt) : damp(P.y, sup, 13, dt);
+  else P.y = sup > P.y ? Math.max(damp(P.y, sup, 20, dt), sup - 0.12) : damp(P.y, sup, 13, dt);
   P.pos.y = P.y;
   P.wading = !P.air && gy < WATER - 0.15;
   if (P.wading && (st === 'move')) { P.vel.x *= 1 - 2.5 * dt; P.vel.z *= 1 - 2.5 * dt; }
@@ -885,7 +888,8 @@ function candidates() {
     const a = Math.atan2(dx, dz) - Math.atan2(fx, fz);
     const ang = wrapA(a);
     if (Math.abs(ang) > 1.1 && d > 4) continue;
-    if (rayCast(P.pos.x, P.y + 1.5, P.pos.z, z.pos.x, z.y + 1.3, z.pos.z) < 0.97) continue;
+    if (!sameRealm(P.pos.x, P.y, P.pos.z, z.pos.x, z.y, z.pos.z, z.alt !== undefined ? 28 : 12)) continue;
+    if (!losClear(P.pos.x, P.y + 1.5, P.pos.z, z.pos.x, z.y + 1.3, z.pos.z)) continue;
     out.push({ z, d, ang, score: d * 0.15 + Math.abs(ang) * 3 + (z.numY && !z.S?.dmg ? 5 : 0) });
   }
   return out;

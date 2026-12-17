@@ -2,7 +2,7 @@
 // comes too close, then lowers them, pulls its roots out of the earth and walks. Slow, heavy slams, a raking sweep, roots that burst up.
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
 import { scene, MATS, psx, TEX } from './gfx.js';
-import { W, groundH, forestAt, roadDist, treesNear, isWater, losClear } from './world.js';
+import { W, groundH, forestAt, roadDist, treesNear, isWater, losClear, sameRealm } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
 import { AS, makeGeo, makeRig, resetPose, step, shove, flat, splash, dust, FX, Deco, prims, lootCont, addCorpse, slain, markSlain, vn, ns, addWhite } from './monsters_lib.js';
@@ -107,10 +107,11 @@ export class Ent {
     let spd = 0, face = null;
     switch (this.state) {
       case 'dormant': {
-        if (pv && d < 16) { this.rustle -= dt; if (this.rustle <= 0) { this.rustle = 2 + Math.random() * 4; this.leafFall(3); if (d < 11) sfx.groan && sfx.groan(this.pos, false); } }
+        const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9);
+        if (pv && realmOk && d < 16) { this.rustle -= dt; if (this.rustle <= 0) { this.rustle = 2 + Math.random() * 4; this.leafFall(3); if (d < 11) sfx.groan && sfx.groan(this.pos, false); } }
         const sm = 1 + bonuses().stealthMul;
-        if (pv && (d < 3.5 * sm || (d < 6.5 * sm && !P.crouch))) this.wake();
-        for (const n of G.noise) if (G.t - n.t < 0.2 && flat(n.x, n.z, this.pos.x, this.pos.z) < n.r * 0.3 && d < 14) this.wake();
+        if (pv && realmOk && (d < 3.5 * sm || (d < 6.5 * sm && !P.crouch))) this.wake();
+        for (const n of G.noise) if (G.t - n.t < 0.2 && flat(n.x, n.z, this.pos.x, this.pos.z) < n.r * 0.3 && d < 14 && sameRealm(this.pos.x, this.y, this.pos.z, n.x, n.y ?? P.y, n.z, 8)) this.wake();
         return;
       }
       case 'waking': { this.wakeK = Math.min(1, this.stT / 2.6); face = toP; if (this.stT > 2.8) { this.state = 'chase'; this.stT = 0; this.cd = 0.5; } break; }
@@ -118,7 +119,7 @@ export class Ent {
       case 'chase': {
         if (!pv) { this.state = 'return'; break; }
         face = toP;
-        if (flat(this.pos.x, this.pos.z, this.home.x, this.home.z) > 38 || d > 40) { this.state = 'return'; this.stT = 0; break; }
+        if (flat(this.pos.x, this.pos.z, this.home.x, this.home.z) > 38 || d > 40 || !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 12)) { this.state = 'return'; this.stT = 0; break; }
         const ang = Math.abs(wrapA(toP - this.yaw));
         if (this.cd <= 0 && ang < 0.6) {
           if (d < 4.6) { this.attack(Math.random() < 0.55 ? 'slam' : 'sweep'); break; }
@@ -130,11 +131,11 @@ export class Ent {
       case 'return': {
         const hx = this.home.x - this.pos.x, hz = this.home.z - this.pos.z, hd = Math.hypot(hx, hz);
         face = Math.atan2(hx, hz); spd = 1.6; this.hp = Math.min(this.maxHp, this.hp + dt * 12);
-        if (pv && d < 12 && this.stT > 4) { this.state = 'chase'; this.stT = 0; }
+        if (pv && d < 12 && this.stT > 4 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 10)) { this.state = 'chase'; this.stT = 0; }
         if (hd < 1.5) { this.state = 'settle'; this.stT = 0; }
         break;
       }
-      case 'settle': { this.wakeK = Math.max(0, 1 - this.stT / 2.5); if (this.stT > 2.6) { this.state = 'dormant'; this.active = false; this.alert = false; for (const e of this.eyes) e.visible = false; if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false); } if (pv && d < 6) { this.state = 'chase'; this.wakeK = 1; } break; }
+      case 'settle': { this.wakeK = Math.max(0, 1 - this.stT / 2.5); if (this.stT > 2.6) { this.state = 'dormant'; this.active = false; this.alert = false; for (const e of this.eyes) e.visible = false; if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false); } if (pv && d < 6 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9)) { this.state = 'chase'; this.wakeK = 1; } break; }
       case 'slam': case 'sweep': case 'roots': this.doAttack(dt, d, toP); break;
     }
     if (face !== null) this.yaw = dampA(this.yaw, face, this.state === 'chase' ? 1.1 : 1.6, dt);
