@@ -187,7 +187,7 @@ class Beast {
     this.mesh = mesh; this.B = {}; bones.forEach((bn) => (this.B[bn.name] = bn)); this.rest = {}; bones.forEach((bn) => (this.rest[bn.name] = bn.position.clone()));
     this.bp = abs; this.root = new THREE.Group(); this.root.add(mesh); scene.add(this.root); this.scale = 1;
   }
-  dispose() { if (this._disposed) return; this._disposed = true; this.mesh.skeleton?.dispose(); scene.remove(this.root); }
+  dispose() { if (this._disposed) return; this._disposed = true; this.mesh?.skeleton?.dispose(); scene.remove(this.root); this.mesh = null; }
 }
 
 // ---------------- behaviour ----------------

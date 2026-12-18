@@ -51,8 +51,8 @@ export const STYLES = {
 };
 // each kind: size range [w0, w1, d0, d1], whether it can be entered, and what it is furnished as
 export const KINDS = {
-  cottage: { size: [6, 8, 5, 6.5], enter: 0.85 },
-  hovel: { size: [4.5, 5.5, 4, 4.8], enter: 0.9 },
+  cottage: { size: [6, 8, 5, 6.5], enter: 1 },
+  hovel: { size: [4.5, 5.5, 4, 4.8], enter: 1 },
   longhouse: { size: [12, 15, 6, 7], enter: 1 },
   tavern: { size: [12, 13, 9, 10], enter: 1 },
   forge: { size: [10, 11, 7, 8], enter: 1 },
@@ -251,12 +251,14 @@ function walls(F, o) {
 }
 // stacked logs over a wall line (the box wall behind them carries the collider), notched past the corners
 function logWall(F, r, x0, z0, x1, z1, y0, H, gap) {
-  const n = Math.round(H / 0.3), alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+  const n = Math.max(4, Math.round(H / 0.27)), step = H / n, rad = Math.min(0.15, step * 0.54);
+  const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+  const dir = Math.sign(alongX ? x1 - x0 : z1 - z0) || 1;
   for (let i = 0; i < n; i++) {
-    const y = y0 + 0.15 + i * 0.3, ext = 0.28, col = jit(r, [0.95, 0.85, 0.7, 1], 0.14);
-    const seg = (a, b) => (alongX ? rodL(F, 'bark', [a, y, z0], [b, y, z0], 0.16, col) : rodL(F, 'bark', [x0, y, a], [x0, y, b], 0.16, col));
-    const a = (alongX ? x0 : z0) - ext * Math.sign((alongX ? x1 - x0 : z1 - z0)), b = (alongX ? x1 : z1) + ext * Math.sign((alongX ? x1 - x0 : z1 - z0));
-    if (gap && y - 0.14 < gap[2]) { if (gap[0] > a + 0.05) seg(a, gap[0]); if (b > gap[1] + 0.05) seg(gap[1], b); } else seg(a, b);
+    const y = y0 + (i + 0.5) * step, ext = 0.16, col = jit(r, [0.95, 0.85, 0.7, 1], 0.14);
+    const seg = (a, b) => (alongX ? rodL(F, 'bark', [a, y, z0], [b, y, z0], rad, col) : rodL(F, 'bark', [x0, y, a], [x0, y, b], rad, col));
+    const a = (alongX ? x0 : z0) - ext * dir, b = (alongX ? x1 : z1) + ext * dir;
+    if (gap && y - rad < gap[2]) { if (gap[0] > a + 0.05) seg(a, gap[0]); if (b > gap[1] + 0.05) seg(gap[1], b); } else seg(a, b);
   }
 }
 // a window: dark pane, frame, sill and shutters, on face f (f: front, k: back, l/r: the sides) at p along it, height y
@@ -271,9 +273,9 @@ function windowOn(F, r, f, w, d, p, y, o = {}) {
   if (sh && r() < 0.85) for (const s of [-1, 1]) { if (o.broken && r() < 0.4) continue; box(p + s * (ww / 2 + 0.2), y + (o.broken && r() < 0.5 ? -0.08 : 0), off + 0.055, 0.38, wh + 0.05, 0.04, 'planks', shc); }
 }
 // half-timbering over the outside of one storey (posts, rails, braces), skipping the door
-function framing(F, w, d, y0, H, zf, dx, dw, door, col = [1, 1, 1, 1], sideDoor = null, zOff = 0) {
-  // tuck front top plate 8 cm under the eaves so front roof overhangs never clip through it; keep gable-side plates flush with the gable base
-  const bt = 0.16, hFront = H - 0.08, n = Math.max(2, Math.round(w / 1.8));
+function framing(F, w, d, y0, H, zf, dx, dw, door, col = [1, 1, 1, 1], sideDoor = null, zOff = 0, eaveDrop = 0.08) {
+  // tuck top plates & posts under the eaves on all four faces so sloping roof overhangs never clip through them
+  const bt = 0.16, hFront = Math.max(0.6, H - Math.max(0.08, eaveDrop)), hSide = Math.max(0.6, H - eaveDrop), n = Math.max(2, Math.round(w / 1.8));
   for (let i = 0; i <= n; i++) { const lx = -w / 2 + 0.08 + (w - 0.16) * i / n; if (door && Math.abs(lx - dx) < dw / 2 + 0.1) continue; lbox(F, 'timber', lx, y0 + hFront / 2, zf + 0.04, bt, hFront, 0.08, { col, skip: 'kbt' }); }
   lbox(F, 'timber', 0, y0 + hFront - bt / 2, zf + 0.032, w + 0.02, bt, 0.064, { col, skip: 'kb' });
   const hSegs = door ? [[-w / 2 - 0.01, dx - dw / 2 - 0.06], [dx + dw / 2 + 0.06, w / 2 + 0.01]] : [[-w / 2 - 0.01, w / 2 + 0.01]];
@@ -295,16 +297,17 @@ function framing(F, w, d, y0, H, zf, dx, dw, door, col = [1, 1, 1, 1], sideDoor 
     for (let i = 0; i <= m; i++) {
       const lz = zOff - d / 2 + 0.08 + (d - 0.16) * i / m;
       if (hasSD && Math.abs(lz - sz) < sdw / 2 + 0.1) continue;
-      lbox(F, 'timber', xx, y0 + H / 2, lz, 0.08, H, bt, { col, skip: 'tb' + (s > 0 ? 'l' : 'r') });
+      lbox(F, 'timber', xx, y0 + hSide / 2, lz, 0.08, hSide, bt, { col, skip: 'tb' + (s > 0 ? 'l' : 'r') });
     }
-    lbox(F, 'timber', xh, y0 + H - bt / 2, zOff, 0.064, bt, d - 0.01, { col, skip: 'b' + (s > 0 ? 'l' : 'r') });
+    lbox(F, 'timber', xh, y0 + hSide - bt / 2, zOff, 0.064, bt, d - 0.01, { col, skip: 'b' + (s > 0 ? 'l' : 'r') });
     const sSegs = hasSD ? [[zOff - d / 2, sz - sdw / 2 - 0.04], [sz + sdw / 2 + 0.04, zOff + d / 2]] : [[zOff - d / 2, zOff + d / 2]];
     for (const [a, b] of sSegs) { const a2 = a + 0.005, b2 = b - 0.005; if (b2 - a2 > 0.2) lbox(F, 'timber', xh, y0 + 0.08, (a2 + b2) / 2, 0.064, bt, b2 - a2, { col, skip: 't' + (s > 0 ? 'l' : 'r') }); }
   }
 }
 // corner quoins on a stone or plastered storey
-function quoins(F, r, w, d, y0, H, col) {
-  for (let y = y0 + 0.2, i = 0; y < y0 + H - 0.1; y += 0.42, i++) for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+function quoins(F, r, w, d, y0, H, col, eaveDrop = 0.08) {
+  const yMax = y0 + H - (0.18 + eaveDrop);
+  for (let y = y0 + 0.2, i = 0; y < yMax; y += 0.42, i++) for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
     const a = i % 2 ? 0.5 : 0.32, b = i % 2 ? 0.32 : 0.5, qc = jit(r, col, 0.08);
     lbox(F, 'stone', sx * (w / 2 + 0.07 - a / 2), y, sz * (d / 2 + 0.03), a, 0.36, 0.08, { col: qc });
     lbox(F, 'stone', sx * (w / 2 + 0.03), y, sz * (d / 2 + 0.03 - b / 2), 0.08, 0.36, b - 0.08, { col: qc });
@@ -636,6 +639,13 @@ function body(F, r, S, o) {
   }
   const canUp = enter && upN > 0 && w >= 5.2 && d >= 4.6;
   const sideTopPad0 = canUp && o.sideDoor ? { [o.sideDoor.side]: 0.02 } : null;
+  // precompute roof geometry & eave clearance so wall cladding and eaves fit cleanly on every style & aspect ratio
+  const wTop = upN ? w + 0.1 : w, dTop = d + J * upN, zTop = J * upN / 2, pitch = S.pitch * (o.pitch ?? 1);
+  const ri = o.roofIn || 0;
+  const roofSpan = Math.min(wTop - 2 * ri, dTop - 2 * ri);
+  const roofH = o.roofH ?? Math.min(roofSpan * 0.5 * pitch, 4.6);
+  const eaveSlope = roofH / Math.max(0.5, roofSpan * 0.5);
+  const topEaveDrop = ri ? 0 : Math.min(0.32, Math.max(0.10, eaveSlope * 0.095 + 0.04));
   // ground storey
   if (enter) {
     walls(F, { w, d, y0: fy, H: H1, mat: wm, col: wc, door: true, dx, dw, dh, frontTopPad: canUp && J ? 0.12 : 0.55, sideTopPad: sideTopPad0, skipTop: true });
@@ -652,15 +662,31 @@ function body(F, r, S, o) {
     }
   } else {
     lbox(F, wm, 0, fy + H1 / 2, 0, w, H1, d, { col: wc, skip: 'bt' });
-    lbox(F, 'planks', dx, fy + dh / 2, d / 2 + 0.03, dw - 0.2, dh - 0.05, 0.06, { col: [0.6, 0.46, 0.34, 1] });
+    // framed, timber-barred closed door clearly visible on every wall style (including log cabins)
+    const dz0 = d / 2 + (wall === 'logs' ? 0.08 : 0.04);
+    lbox(F, 'planks', dx, fy + dh / 2, dz0, dw - 0.18, dh - 0.06, 0.08, { col: [0.54, 0.40, 0.28, 1] });
+    for (const s of [-1, 1]) lbox(F, 'timber', dx + s * (dw / 2 - 0.05), fy + dh / 2, dz0 + 0.03, 0.12, dh + 0.04, 0.12, { col: [0.42, 0.32, 0.22, 1] });
+    lbox(F, 'timber', dx, fy + dh + 0.04, dz0 + 0.03, dw + 0.16, 0.12, 0.14, { col: [0.42, 0.32, 0.22, 1] });
+    for (const hy of [0.45, dh - 0.45]) lbox(F, 'timber', dx, fy + hy, dz0 + 0.05, dw - 0.24, 0.10, 0.05, { col: [0.36, 0.27, 0.19, 1] });
+    lbox(F, 'metal', dx + dw * 0.28, fy + dh * 0.48, dz0 + 0.06, 0.08, 0.16, 0.06, { col: [0.22, 0.22, 0.24, 1] });
     addCol(F.x, F.z, w / 2, d / 2, F.ry, gy - 2, fy + H1 + upN * H2 + 0.5);
   }
+  const gEave = upN ? 0 : topEaveDrop;
   B.detail = 'M';
-  if (wall === 'logs') { const t = 0.1; logWall(F, r, -w / 2 - t, d / 2 + t, w / 2 + t, d / 2 + t, fy, H1, enter ? [dx - dw / 2, dx + dw / 2, fy + dh] : null); logWall(F, r, -w / 2 - t, -d / 2 - t, w / 2 + t, -d / 2 - t, fy, H1); logWall(F, r, -w / 2 - t, -d / 2 - t, -w / 2 - t, d / 2 + t, fy, H1); logWall(F, r, w / 2 + t, -d / 2 - t, w / 2 + t, d / 2 + t, fy, H1); }
-  if (wall === 'plaster' && r() < S.timber) framing(F, w, d, fy, H1, d / 2, dx, dw, true);
-  if (wall === 'rubble' || wall === 'stone') quoins(F, r, w, d, fy, H1, [0.86, 0.84, 0.8, 1]);
-  if (S.patched) patches(F, r, w, d, fy, H1, 4 + Math.floor(r() * 4), enter ? [dx, dw, dh] : null);
-  if (wall === 'planks' && !S.patched) for (let x = -w / 2 + 0.6; x < w / 2 - 0.3; x += 1.2) for (const s of [1, -1]) if (!(s > 0 && Math.abs(x - dx) < dw / 2 + 0.1)) lbox(F, 'timber', x, fy + H1 / 2, s * (d / 2 + 0.03), 0.1, H1, 0.05, { col: [0.8, 0.75, 0.7, 1] });
+  if (wall === 'logs') {
+    const gap = [dx - dw / 2, dx + dw / 2, fy + dh];
+    logWall(F, r, -w / 2, d / 2, w / 2, d / 2, fy, H1, gap);
+    logWall(F, r, -w / 2, -d / 2, w / 2, -d / 2, fy, H1);
+    logWall(F, r, -w / 2, -d / 2, -w / 2, d / 2, fy, H1);
+    logWall(F, r, w / 2, -d / 2, w / 2, d / 2, fy, H1);
+  }
+  if (wall === 'plaster' && r() < S.timber) framing(F, w, d, fy, H1, d / 2, dx, dw, true, [1, 1, 1, 1], null, 0, gEave);
+  if (wall === 'rubble' || wall === 'stone') quoins(F, r, w, d, fy, H1, [0.86, 0.84, 0.8, 1], gEave);
+  if (S.patched) patches(F, r, w, d, fy, H1, 4 + Math.floor(r() * 4), [dx, dw, dh]);
+  if (wall === 'planks' && !S.patched) {
+    const bH = Math.max(0.6, H1 - gEave);
+    for (let x = -w / 2 + 0.6; x < w / 2 - 0.3; x += 1.2) for (const s of [1, -1]) if (!(s > 0 && Math.abs(x - dx) < dw / 2 + 0.1)) lbox(F, 'timber', x, fy + bH / 2, s * (d / 2 + 0.03), 0.1, bH, 0.05, { col: [0.8, 0.75, 0.7, 1] });
+  }
   B.detail = false;
   // upper storeys, each jettied out over the street (hollow & walkable when canUp is true)
   let top = fy + H1, groundStair = null;
@@ -684,25 +710,27 @@ function body(F, r, S, o) {
       lbox(F, um, 0, y0 + H2 / 2, zk, w + 0.1, H2, dk, { col: uc, skip: 't', fcol: k === 1 ? { b: shade(uc, 0.7) } : undefined });
     }
     if (J) { B.detail = 'M'; for (let x = -w / 2 + 0.3; x <= w / 2 - 0.2; x += 0.7) lbox(F, 'timber', x, y0 - 0.15, zk + dk / 2 - J / 2, 0.14, 0.12, J + 0.12, { col: [0.8, 0.75, 0.7, 1], skip: 't' }); lbox(F, 'timber', 0, y0 + 0.05, zk + dk / 2 + 0.045, w + 0.14, 0.16, 0.1); B.detail = false; }
-    if (up === 'plaster' && r() < S.timber + 0.1) { B.detail = 'M'; framing(F, w + 0.1, dk, y0, H2, zk + dk / 2, 0, 0, false, [1, 1, 1, 1], k === 1 ? o.sideDoor : null, zk); B.detail = false; }
+    if (up === 'plaster' && r() < S.timber + 0.1) { B.detail = 'M'; framing(F, w + 0.1, dk, y0, H2, zk + dk / 2, 0, 0, false, [1, 1, 1, 1], k === 1 ? o.sideDoor : null, zk, k === upN ? topEaveDrop : 0); B.detail = false; }
     top = y0 + H2;
   }
-  // the roof
-  const dTop = d + J * upN, zTop = J * upN / 2, pitch = S.pitch * (o.pitch ?? 1);
-  const roofH = o.roofH ?? Math.min(dTop * 0.5 * pitch, 4.6);
+  // the roof (lift over single-storey log walls with a matching eaves wall-plate band so logs & notched corners never clip sloping eaves)
   const gm = upN ? um : wm === 'planks' && wall === 'logs' ? 'planks' : wm, gc = upN ? uc : wc;
-  const ri = o.roofIn || 0;
-  roof(F, rm, gm, 0, zTop, top, w - 2 * ri, dTop - 2 * ri, roofH, shape, { gcol: gc, e: ri ? 0.1 : rm === 'thatch' ? 0.6 : 0.45 });
+  if (!upN && !ri && wall === 'logs') {
+    const roofLift = Math.ceil((eaveSlope * 0.175 + 0.04) * 50) / 50;
+    lbox(F, gm, 0, top + roofLift / 2, zTop, wTop, roofLift, dTop, { col: gc, skip: 'tb' });
+    top += roofLift;
+  }
+  roof(F, rm, gm, 0, zTop, top, wTop - 2 * ri, dTop - 2 * ri, roofH, shape, { gcol: gc, e: ri ? 0.1 : rm === 'thatch' ? 0.6 : 0.45 });
   if (ri) {   // a parapet with merlons round the roof, on a corbelled band
-    B.detail = 'M'; lbox(F, um, 0, top + 0.1, zTop, w + 0.3, 0.2, dTop + 0.3, { col: shade(uc, 0.9) });
-    for (const [lx, lz, len, ax] of [[0, zTop + dTop / 2, w + 0.3, 1], [0, zTop - dTop / 2, w + 0.3, 1], [w / 2, zTop, dTop - 0.3, 0], [-w / 2, zTop, dTop - 0.3, 0]]) {
+    B.detail = 'M'; lbox(F, um, 0, top + 0.1, zTop, wTop + 0.3, 0.2, dTop + 0.3, { col: shade(uc, 0.9) });
+    for (const [lx, lz, len, ax] of [[0, zTop + dTop / 2, wTop + 0.3, 1], [0, zTop - dTop / 2, wTop + 0.3, 1], [wTop / 2, zTop, dTop - 0.3, 0], [-wTop / 2, zTop, dTop - 0.3, 0]]) {
       lbox(F, um, lx, top + 0.45, lz, ax ? len : 0.3, 0.5, ax ? 0.3 : len, { col: uc });
       for (let t = -len / 2 + 0.35; t <= len / 2 - 0.35; t += 0.9) lbox(F, um, ax ? lx + t : lx, top + 0.95, ax ? lz : lz + t, ax ? 0.5 : 0.3, 0.5, ax ? 0.3 : 0.5, { col: uc });
     }
     B.detail = false;
   }
   // windows: either side of the door, on the sides, and across every upper storey
-  const winY = fy + Math.min(1.5, H1 * 0.5), small = wall === 'rubble' || o.small, ww = small ? 0.55 : 0.8, wh = small ? 0.7 : 0.9, sill = wall === 'logs' || S.patched ? 'planks' : 'stone', winOff = wall === 'logs' ? 0.255 : 0.055;
+  const winY = fy + Math.min(1.5, H1 * 0.5), small = wall === 'rubble' || o.small, ww = small ? 0.55 : 0.8, wh = small ? 0.7 : 0.9, sill = wall === 'logs' || S.patched ? 'planks' : 'stone', winOff = wall === 'logs' ? 0.155 : 0.055;
   B.detail = 'M';
   for (const s of [-1, 1]) { if (o.skipFrontWinSide === s) continue; const p = s * (w / 2 - 1.2); if (Math.abs(p - dx) > dw / 2 + 0.95 && w > 4.8) windowOn(F, r, 'f', w, d, p, winY, { ww, wh, sill, off: winOff, broken: S.patched }); }
   if (o.skipSideWin !== 'l' && o.skipSideWin !== 'both' && r() < 0.8) windowOn(F, r, 'l', w, d, 0, winY, { ww, wh, sill, off: winOff, broken: S.patched });
@@ -716,8 +744,8 @@ function body(F, r, S, o) {
       windowOn(F, r, 'f', w, 2 * zf, p, wy, { ww: 0.7, wh: 0.85, sill: 'planks', shut: r() < 0.5 });
     }
   }
-  // dormers on the front slope
-  if (S.dormer && r() < S.dormer && shape !== 'hip' && w > 5.5 && roofH > 2.2) for (const p of w > 7.5 ? [-w / 4, w / 4] : [0]) dormer(F, r, p, zTop, top, dTop, roofH, rm, gc, um);
+  // dormers on the front slope (only when the roof slope actually faces front, i.e. wTop >= dTop!)
+  if (S.dormer && r() < S.dormer && shape !== 'hip' && wTop >= dTop - 0.01 && w > 5.5 && roofH > 2.2) for (const p of w > 7.5 ? [-w / 4, w / 4] : [0]) dormer(F, r, p, zTop, top, dTop, roofH, rm, gc, um);
   B.detail = false;
   // smoke: a stone stack on one side (kept clear of climbable upper rooms & stairwells), or a hole in the thatch
   if (o.chimney ?? r() < S.chimney) {
@@ -787,16 +815,16 @@ const BUILD = {
     if (r() < 0.45 && h.w > 4.8) {
       const winY = h.fy + Math.min(1.5, b.H1 * 0.5);
       B.detail = 'M';
-      for (const s of [-1, 1]) { const p = s * (h.w / 2 - 1.2); if (Math.abs(p - dx) > 1.7) flowerBox(F, r, p, winY - 0.54, h.d / 2 + (S.wall === 'logs' ? 0.36 : 0.17), 0.8); }
+      for (const s of [-1, 1]) { const p = s * (h.w / 2 - 1.2); if (Math.abs(p - dx) > 1.7) flowerBox(F, r, p, winY - 0.54, h.d / 2 + (S.wall === 'logs' ? 0.26 : 0.17), 0.8); }
       B.detail = false;
     }
-    if (floors === 1 && !hasPorch && b.shape === 'gable' && h.w >= 6.5 && b.roofH > 1.8 && r() < 0.35) {
+    if (floors === 1 && !hasPorch && b.shape === 'gable' && h.w >= h.d - 0.01 && h.w >= 6.5 && b.roofH > 1.8 && r() < 0.35) {
       const gx = dx > 0 ? -h.w * 0.25 : h.w * 0.25, gw = 2.2, gd = h.d * 0.48;
       B.detail = 'M';
-      lbox(F, b.wm, gx, b.top + 0.45, h.d / 2 - gd / 2 + 0.15, gw, 0.9, gd, { col: b.wc, skip: 't' });
-      const G = frame(...F.P(gx, h.d / 2 - gd / 2 + 0.15), F.ry + Math.PI / 2);
-      roof(G, b.rm, b.wm, 0, 0, b.top + 0.9, gd + 0.4, gw, 1.05, 'gable', { gcol: b.wc, e: 0.2 });
-      windowOn(F, r, 'f', gw, h.d + 0.3, gx, b.top + 0.48, { ww: 0.55, wh: 0.65, sill: 'planks', shut: false });
+      lbox(F, b.wm, gx, b.top + 0.32, h.d / 2 - gd / 2, gw, 1.16, gd, { col: b.wc, skip: 't' });
+      const G = frame(...F.P(gx, h.d / 2 - gd / 2), F.ry + Math.PI / 2);
+      roof(G, b.rm, b.wm, 0, 0, b.top + 0.9, gd + 0.3, gw, 1.05, 'gable', { gcol: b.wc, e: 0.2 });
+      windowOn(F, r, 'f', gw, h.d, gx, b.top + 0.48, { ww: 0.55, wh: 0.65, sill: 'planks', shut: false });
       B.detail = false;
     }
     return b;
@@ -828,8 +856,8 @@ const BUILD = {
       addContainer(F, w / 2 - 1.0, fy + 0.4, -d / 2 + 0.8, 'sack', 'farm'); lbox(F, 'white', w / 2 - 1.0, fy + 0.35, -d / 2 + 0.8, 0.7, 0.7, 0.5, { col: [0.7, 0.62, 0.48, 0.2] });
       { const [gx, gz] = F.P(hx + 1.6, 0.4); groundLoot(gx, fy, gz, h.loot, 0.6); }
     }
-    // the byre door at the far end
-    B.detail = 'M'; lbox(F, 'planks', w / 2 + 0.04, fy + 1.0, 0, 0.06, 2.0, 1.8, { col: [0.55, 0.42, 0.3, 1] }); B.detail = false;
+    // the byre door at the far end (clear of log walls)
+    B.detail = 'M'; lbox(F, 'planks', w / 2 + (S.wall === 'logs' ? 0.15 : 0.04), fy + 1.0, 0, 0.06, 2.0, 1.8, { col: [0.55, 0.42, 0.3, 1] }); B.detail = false;
     if (r() < 0.6) fence(F, r, w, d, h.gy, S.fence === 'stone' ? 'drystone' : S.fence, dx);
     return b;
   },
@@ -845,7 +873,7 @@ function boat(F, lx, y, lz, len = 3.6, rot = 0) {
 }
 function staddle(F, lx, lz, gy, top) {
   const [x, z] = F.P(lx, lz), bot = Math.min(gy, terrainH(x, z)) - 0.5, h = top - bot;
-  B.cyl('stone', x, bot, z, 0.16, h - 0.05, 6, { col: [0.75, 0.74, 0.7, 1], r2: 0.11 }); B.cyl('stone', x, top - 0.16, z, 0.34, 0.12, 8, { col: [0.78, 0.77, 0.72, 1], top: true });
+  B.cyl('stone', x, bot, z, 0.16, h - 0.05, 6, { col: [0.75, 0.74, 0.7, 1], r2: 0.11 }); B.cyl('stone', x, top - 0.16, z, 0.34, 0.12, 8, { col: [0.78, 0.77, 0.72, 1], top: true, bot: true });
   addCol(x, z, 0.2, 0.2, 0, bot, top);
 }
 // solid low-riser stone steps descending from a raised floor/doorstep edge (local lz, top fy) out along +z down to real terrain
@@ -941,10 +969,10 @@ Object.assign(BUILD, {
   forge(F, r, S, h, o) {
     const { w, d, gy } = h, hw = Math.round(w * 0.55 * 2) / 2, sw = w - hw, G = frame(...F.P(-sw / 2, 0), F.ry), fy = gy + 0.3;
     const b = body(G, r, S, { ...h, w: hw, door: [0, 1.5, 2.25], kind: 'house', loot: 'smith', floors: 1, chimney: false, rm: o.roof, shape: 'gable' });
-    // the smithy: posts, a lean roof off the house wall, a cobbled floor
-    const sx0 = w / 2 - sw, sx1 = w / 2, yT = fy + b.H1 - 0.1, yL = fy + 2.45;
+    // the smithy: posts, a lean roof tucked cleanly under the house eaves, a cobbled floor
+    const sx0 = w / 2 - sw, sx1 = w / 2, yT = b.top - 0.14, yL = fy + 2.45;
     for (const [lx, lz] of [[sx1 - 0.15, d / 2 - 0.15], [sx1 - 0.15, -d / 2 + 0.15], [sx1 - 0.15, 0]]) lbox(F, 'timber', lx, (fy + yL) / 2, lz, 0.22, yL - fy, 0.22, {}, true);
-    const Gs = frame(...F.P(0, 0), F.ry + Math.PI / 2); slope(Gs, b.rm === 'thatch' ? 'shingles' : b.rm, -d / 2 - 0.4, d / 2 + 0.4, sx0, yT + 0.4, sx1 + 0.45, yL - 0.15);
+    const Gs = frame(...F.P(0, 0), F.ry + Math.PI / 2); slope(Gs, b.rm === 'thatch' ? 'shingles' : b.rm, -d / 2 - 0.4, d / 2 + 0.4, sx0 - 0.1, yT, sx1 + 0.45, yL - 0.15);
     lbox(F, 'cobble', (sx0 + sx1) / 2, fy - 0.02, 0, sw - 0.1, 0.04, d - 0.2, { skip: 'b', col: [0.7, 0.7, 0.68, 1] });
     { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', (sx0 + sx1) / 2 + 0.12, pBot + pH / 2, 0, sw, pH, d + 0.24, { col: [0.75, 0.74, 0.7, 1] }, true); }
     const [fx, fz] = F.P((sx0 + sx1) / 2, 0); addFloor(fx, fz, sw / 2, d / 2, F.ry, fy);
@@ -970,7 +998,7 @@ Object.assign(BUILD, {
     }
     { const [gx, gz] = F.P(sx1 - 0.6, 0.0), m = new THREE.Matrix4().makeRotationY(F.ry).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2)); m.setPosition(gx, fy + 0.6, gz); B.geo('stone', new THREE.CylinderGeometry(0.4, 0.4, 0.12, 10), m, [0.8, 0.78, 0.72, 1]); lbox(F, 'timber', sx1 - 0.6, fy + 0.3, 0, 0.5, 0.6, 0.08); }
     B.detail = false;
-    lbox(F, 'timber', sx1 - 0.25, fy + 1.0, -1.2, 0.2, 2.0, 1.8, { col: [0.6, 0.5, 0.4, 0.2] }, true); addContainer(F, sx1 - 0.6, fy + 1.0, -1.2, 'rack', 'smith');
+    lbox(F, 'timber', sx1 - 0.25, fy + 1.0, -1.2, 0.2, 2.0, 1.8, { col: [0.6, 0.5, 0.4, 1] }, true); addContainer(F, sx1 - 0.6, fy + 1.0, -1.2, 'rack', 'smith');
     pCrate(F, sx0 + 0.6, d / 2 - 0.6, fy, 'smith'); groundLoot(...P3(F, ax + 0.2, fy, az + 0.5), 'smith', 0.7);
     hangSign(F, sx0 + 0.4, fy + 2.3, d / 2 - 0.1, 'smith');
     { const [bx, bz] = F.P((sx0 + sx1) * 0.5, d / 2 + 1.15); W.spawns.push({ x: bx, z: bz, y: terrainH(bx, bz), zone: 'blacksmith', next: 0, guaranteed: true }); }
@@ -999,7 +1027,7 @@ Object.assign(BUILD, {
       walls(F, { w: w + 0.1, d: dk, zOff: zk, y0: top, H: H2, mat: 'plaster', col: pc, solid: true, skipTop: true });
       lbox(F, 'plaster', 0, top - 0.035, zPrev + dPrev / 2 + 0.225, w + 0.06, 0.06, 0.45, { col: [0.55, 0.46, 0.38, 1] });
       furnishUpstairs(F, r, w, dk, zk, top, st.hole, 'guild', 'market');
-      B.detail = 'M'; framing(F, w + 0.1, dk, top, H2, zk + dk / 2, 0, 0, false, [1, 1, 1, 1], null, zk);
+      B.detail = 'M'; framing(F, w + 0.1, dk, top, H2, zk + dk / 2, 0, 0, false, [1, 1, 1, 1], null, zk, k === upN ? 0.14 : 0);
       for (let x = -w / 2 + 0.3; x <= w / 2 - 0.2; x += 0.7) lbox(F, 'timber', x, top - 0.06, zk + dk / 2 - 0.22, 0.14, 0.14, 0.57, { col: [0.8, 0.75, 0.7, 1] });
       for (const p of [-w / 3, 0, w / 3]) windowOn(F, r, 'f', w, 2 * (zk + dk / 2), p, top + 1.35, { ww: 0.9, wh: 1.0, sill: 'planks', shut: false });
       B.detail = false; top += H2;
@@ -1008,11 +1036,11 @@ Object.assign(BUILD, {
     lbox(F, 'stone', 0, top + 1, 0.45, w + 0.1, 2, d + 0.9, { skip: 'tbfklr' }, true, 'ceil');
     { const ir = { x: F.x, z: F.z, hx: w / 2, hz: (d + 0.9) / 2, c: Math.cos(F.ry), s: Math.sin(F.ry), y1: top }; ir.ex = Math.abs(ir.hx * ir.c) + Math.abs(ir.hz * ir.s); ir.ez = Math.abs(ir.hx * ir.s) + Math.abs(ir.hz * ir.c); W.indoor.push(ir); }
     const dTop = d + 0.9, roofH = Math.min(dTop * 0.5 * 1.05, 4.6);
-    roof(F, rm, 'plaster', 0, 0.45, top, w, dTop, roofH, 'gable', { gcol: pc });
+    roof(F, rm, 'plaster', 0, 0.45, top, w + 0.1, dTop, roofH, 'gable', { gcol: pc });
     B.detail = 'M'; for (const p of [-w / 3, 0, w / 3]) dormer(F, r, p, 0.45, top, dTop, roofH, rm, pc, 'plaster');
     // the bell turret
     const tb = top + roofH - 0.6; lbox(F, 'planks', 0, tb + 0.9, 0.45, 1.2, 1.8, 1.2, { col: [0.6, 0.48, 0.36, 1] }); lbox(F, 'white', 0, tb + 1.1, 0.45, 1.24, 0.6, 0.5, { col: DARK }); lbox(F, 'white', 0, tb + 1.1, 0.45, 0.5, 0.6, 1.24, { col: DARK });
-    { const [tx, tz] = F.P(0, 0.45); B.cone(rm, tx, tb + 1.8, tz, 1.05, 2.2, 4, { col: ROOFC[rm] }); W.bells.push([tx, tz]); }
+    { const [tx, tz] = F.P(0, 0.45); B.cone(rm, tx, tb + 1.7, tz, 1.05, 2.3, 4, { col: ROOFC[rm], rot: F.ry }); W.bells.push([tx, tz]); }
     B.detail = false;
     // market tables under the arcade (kept clear of the left-side stairs)
     pTable(F, 0.3, 0, fy, 0, 'market'); pTable(F, w / 4 + 0.6, 0, fy, 0, 'market'); pChest(F, 0.6, -d / 2 + 1.1, fy, 0, 'market');
@@ -1097,7 +1125,7 @@ Object.assign(BUILD, {
       B.cyl('stone', mx, fy, mz, 0.84, 0.38, 12, { top: true, col: [0.80, 0.78, 0.73, 1] });
       B.cyl('stone', mx, fy + 0.39, mz, 0.78, 0.28, 12, { top: true, col: [0.72, 0.70, 0.65, 1] });
       B.cyl('timber', mx, fy + 0.66, mz, 0.14, 2.35, 8, { col: [0.54, 0.42, 0.30, 1] });
-      B.cyl('timber', mx, fy + 2.45, mz, 0.56, 0.18, 10, { top: true, col: [0.48, 0.36, 0.26, 1] });
+      B.cyl('timber', mx, fy + 2.45, mz, 0.56, 0.18, 10, { top: true, bot: true, col: [0.48, 0.36, 0.26, 1] });
       lbox(F, 'planks', w / 4 - 0.15, fy + 1.18, -0.3, 0.76, 0.62, 0.76, { col: [0.64, 0.50, 0.36, 1] });
       addCol(mx, mz, 0.85, 0.85, 0, fy, fy + 1.5);
       for (let i = 0; i < 4; i++) {
@@ -1118,7 +1146,7 @@ Object.assign(BUILD, {
     const gyTop = fy + 4.2 + b.roofH;
     B.detail = 'M';
     lbox(F, 'stone', 0, gyTop + 0.55, d / 2 - 0.2, 1.1, 1.5, 0.5, { col: STONE }); lbox(F, 'white', 0, gyTop + 0.65, d / 2 - 0.2, 0.55, 0.75, 0.52, { col: DARK });
-    { const [bx, bz] = F.P(0, d / 2 - 0.2); B.cone('stone', bx, gyTop + 1.3, bz, 0.7, 0.7, 4, { col: STONE }); B.cone('white', bx, gyTop + 0.45, bz, 0.22, 0.32, 7, { col: [0.35, 0.3, 0.22, 1] }); W.bells.push([bx, bz]); }
+    { const [bx, bz] = F.P(0, d / 2 - 0.2); B.cone('stone', bx, gyTop + 1.22, bz, 0.9, 0.78, 4, { col: STONE, rot: F.ry }); B.cone('white', bx, gyTop + 0.45, bz, 0.22, 0.32, 7, { col: [0.35, 0.3, 0.22, 1] }); W.bells.push([bx, bz]); }
     for (const s of [-1, 1]) for (const z of [-d / 4, d / 4 - 0.6]) lbox(F, 'stone', s * (w / 2 + 0.25), fy + 1.4, z, 0.5, 2.8, 0.7, { col: STONE }, true);   // buttresses are solid
     for (const s of [-1, 1]) for (const z of [-d / 2 + 2.2, 0, d / 2 - 2.6]) windowOn(F, r, s < 0 ? 'l' : 'r', w, d, s < 0 ? z : -z, fy + 2.3, { ww: 0.45, wh: 1.5, shut: false });
     lbox(F, 'white', 0, fy + 3.6, d / 2 + 0.04, 0.8, 0.8, 0.04, { col: DARK });
@@ -1135,7 +1163,7 @@ Object.assign(BUILD, {
     for (const s of [-1, 1]) for (const z of [-d / 2 + 2, d / 2 - 2.5]) windowOn(F, r, s < 0 ? 'l' : 'r', w, d, s < 0 ? z : -z, fy + 2.6, { ww: 0.35, wh: 0.9, shut: false, sill: 'planks' });
     const st = fy + H1 + b.roofH, [sx, sz] = F.P(0, d / 2 - 1.2);
     lbox(F, 'planks', 0, st + 0.6, d / 2 - 1.2, 1.1, 1.8, 1.1, { col: [0.5, 0.38, 0.28, 1] }); lbox(F, 'white', 0, st + 0.9, d / 2 - 1.2, 1.14, 0.5, 0.4, { col: DARK });
-    B.cone('shingles', sx, st + 1.5, sz, 0.85, 3.2, 4, { col: ROOFC.shingles }); W.bells.push([sx, sz]);
+    B.cone('shingles', sx, st + 1.4, sz, 0.95, 3.3, 4, { col: ROOFC.shingles, rot: F.ry }); W.bells.push([sx, sz]);
     B.detail = false;
     if (h.enter) chapelInside(F, w, d, fy, 'church');
     return b;
@@ -1156,7 +1184,8 @@ Object.assign(BUILD, {
     // the deck, its rail (open straight in front of the door for the stairs!) and the steps down
     const railZ = d / 2 + dk - 0.04, sx = 0, stairW = 1.36, gapHalf = stairW * 0.5 + 0.08;
     lbox(F, 'planks', 0, fy - 0.1, d / 2 + dk / 2, w + 0.2, 0.16, dk, { col: [0.65, 0.54, 0.42, 1] });
-    { const [px, pz] = F.P(0, d / 2 + dk / 2); addFloor(px, pz, w / 2 + 0.1, dk / 2, F.ry, fy); }
+    // Overlap interior floor (-0.25m inward) and top stair tread (+0.08m outward) so there is zero fall-through seam at the doorway
+    { const [px, pz] = F.P(0, d / 2 + dk / 2 - 0.08); addFloor(px, pz, w / 2 + 0.1, dk / 2 + 0.18, F.ry, fy); }
     B.detail = 'M';
     // Side deck railings (-X and +X), butted cleanly against the front corner posts
     const srLen = (railZ - 0.045) - d / 2, srZ = d / 2 + srLen / 2;
@@ -1455,10 +1484,10 @@ Object.assign(BUILD, {
     const WF = frame(...F.P(wingX, wingZ), F.ry);
     B.detail = 'M';
     if (b.wm === 'plaster') {
-      framing(WF, wingW, wingD, fy, 3.1, wingD / 2, 0, 0, false);
-      if (wingFloors === 2) framing(WF, wingW, wingD, fy + 3.1, 2.4, wingD / 2, 0, 0, false);
+      framing(WF, wingW, wingD, fy, 3.1, wingD / 2, 0, 0, false, [1, 1, 1, 1], null, 0, wingFloors === 1 ? 0.16 : 0);
+      if (wingFloors === 2) framing(WF, wingW, wingD, fy + 3.1, 2.4, wingD / 2, 0, 0, false, [1, 1, 1, 1], null, 0, 0.16);
     } else if (b.wm === 'stone' || b.wm === 'mossstone') {
-      quoins(WF, r, wingW, wingD, fy, wingH, [0.86, 0.84, 0.8, 1]);
+      quoins(WF, r, wingW, wingD, fy, wingH, [0.86, 0.84, 0.8, 1], 0.16);
     }
     windowOn(WF, r, 'f', wingW, wingD, 0, fy + 1.55, { ww: 0.8, wh: 0.9, sill: 'stone' });
     windowOn(WF, r, side > 0 ? 'l' : 'r', wingW, wingD, 0, fy + 1.55, { ww: 0.75, wh: 0.88, sill: 'stone' });
@@ -1519,7 +1548,7 @@ Object.assign(BUILD, {
     const b = body(F, r, AS, { ...h, enter: true, floors, H1, H2, door: [0, 1.5, 2.2], noFurnish: true, upKind: 'alms', loot: 'clothes', stairSide: 1, chimney: false, smokeHole: false, pitch: 1.25, shape: o.shape || (r() < 0.65 ? 'gable' : 'halfhip'), rm: o.roof });
     B.detail = 'M';
     // twin roof dormers on the front slope
-    if (b.shape !== 'hip') for (const p of [-w * 0.26, w * 0.26]) dormer(F, r, p, b.zTop, b.top, b.dTop, b.roofH, b.rm, b.uc, b.um);
+    if (b.shape !== 'hip' && w >= b.dTop - 0.01) for (const p of [-w * 0.26, w * 0.26]) dormer(F, r, p, b.zTop, b.top, b.dTop, b.roofH, b.rm, b.uc, b.um);
     B.detail = false;
     chimney(F, 0, -d / 2 + 0.75, floors > 1 ? b.top - 0.15 : fy + H1 - 0.4, b.top + b.roofH * 0.72 + 1.1, 'stone');
     // front bench and rainwater barrel under the eaves (grounded to local terrain)
@@ -1727,7 +1756,7 @@ Object.assign(BUILD, {
     B.detail = 'M';
     for (const s of [-1, 1]) {
       const gx = s * (w / 2 + 0.04);
-      lbox(F, 'timber', gx, b.top + 0.08, 0, 0.12, 0.18, d + 0.1, { col: [0.48, 0.36, 0.26, 1] });
+      lbox(F, 'timber', gx, b.top + 0.08, 0, 0.12, 0.18, d - 0.14, { col: [0.48, 0.36, 0.26, 1] });
       lbox(F, 'timber', gx, b.top + b.roofH * 0.5, 0, 0.1, b.roofH, 0.16, { col: [0.48, 0.36, 0.26, 1] });
       for (const sz of [-1, 1]) rodL(F, 'timber', [gx, b.top + 0.14, sz * d * 0.32], [gx, b.top + b.roofH * 0.65, 0], 0.06, [0.48, 0.36, 0.26, 1]);
     }

@@ -763,17 +763,21 @@ export class Builder {
   cyl(mat, cx, cy, cz, r, h, sides = 8, o = {}) {
     const col = o.col || [1, 1, 1, 1], uvs = o.uvs || 2, r2 = o.r2 ?? r;
     const circ = 2 * Math.PI * r;
+    const rot = -(o.rot ?? 0) + (o.phase ?? (sides === 4 ? Math.PI / 4 : 0));
+    const botA = col[3] > 1 ? col[3] : Math.min(col[3] ?? 1, 0.45);
+    const botCol = o.botCol || [col[0] * 0.48, col[1] * 0.48, col[2] * 0.48, botA];
     for (let i = 0; i < sides; i++) {
-      const a0 = i / sides * Math.PI * 2, a1 = (i + 1) / sides * Math.PI * 2;
+      const a0 = rot + i / sides * Math.PI * 2, a1 = rot + (i + 1) / sides * Math.PI * 2;
       const p0 = [cx + Math.cos(a0) * r, cy, cz + Math.sin(a0) * r], p1 = [cx + Math.cos(a1) * r, cy, cz + Math.sin(a1) * r];
       const p2 = [cx + Math.cos(a1) * r2, cy + h, cz + Math.sin(a1) * r2], p3 = [cx + Math.cos(a0) * r2, cy + h, cz + Math.sin(a0) * r2];
       const am = (a0 + a1) / 2, ny = h ? (r - r2) / h : 0, nl = Math.hypot(1, ny);
       const n = [Math.cos(am) / nl, ny / nl, Math.sin(am) / nl];
       this.quad(mat, p0, p1, p2, p3, [i / sides * circ / uvs, 0], [(i + 1) / sides * circ / uvs, h / uvs], n, col, 1, Math.max(1, Math.round(h / (o.seg || 4))));
       if (o.top && r2 > 0) this.tri(o.topMat || mat, [cx, cy + h, cz], p3, p2, [0.5, 0.5], [0.5 + Math.cos(a0) * 0.5, 0.5 + Math.sin(a0) * 0.5], [0.5 + Math.cos(a1) * 0.5, 0.5 + Math.sin(a1) * 0.5], col, [0, 1, 0]);
+      if (o.bot && r > 0) this.tri(o.botMat || mat, [cx, cy, cz], p0, p1, [0, 0], [Math.cos(a0) * r / uvs, Math.sin(a0) * r / uvs], [Math.cos(a1) * r / uvs, Math.sin(a1) * r / uvs], botCol, [0, -1, 0]);
     }
   }
-  cone(mat, cx, cy, cz, r, h, sides = 8, o = {}) { this.cyl(mat, cx, cy, cz, r, h, sides, { ...o, r2: 0.0001 }); }
+  cone(mat, cx, cy, cz, r, h, sides = 8, o = {}) { this.cyl(mat, cx, cy, cz, r, h, sides, { bot: true, ...o, r2: 0.0001 }); }
   geo(mat, geometry, matrix, col = [1, 1, 1, 1]) {
     const gg = geometry.index ? geometry.toNonIndexed() : geometry.clone();
     gg.applyMatrix4(matrix); if (!gg.attributes.normal || geometry.userData.flat) gg.computeVertexNormals();

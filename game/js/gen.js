@@ -1451,7 +1451,8 @@ export function cityWalls(cx, cz, S, Hh, y, cols, big) {
   const tr = big ? 6 : 4.6, th = Hh + 6;
   for (const [tx, tz] of [[-S, -S], [S, -S], [-S, S], [S, S], [-S, 0.5 * S], [S, -0.5 * S], [0.5 * S, -S], [-0.5 * S, S]]) {
     const r2 = Math.abs(tx) === Math.abs(tz) ? tr : tr * 0.75;
-    B.cyl('stone', cx + tx, y - 2, cz + tz, r2, th + 2 - (r2 < tr ? 2 : 0), 10, { col, uvs: 3 }); B.cone('tiles', cx + tx, y + th - (r2 < tr ? 2 : 0), cz + tz, r2 + 1, r2 * 1.1, 10, { col: [0.85, 0.8, 0.8, 1] });
+    const topY = y + th - (r2 < tr ? 2 : 0);
+    B.cyl('stone', cx + tx, y - 2, cz + tz, r2, topY - (y - 2), 10, { col, uvs: 3 }); B.cone('tiles', cx + tx, topY - 0.30, cz + tz, r2 + 1, r2 * 1.1 + 0.30, 10, { col: [0.85, 0.8, 0.8, 1] });
     addCol(cx + tx, cz + tz, r2 * 0.87, r2 * 0.87, 0, y - 3, y + th); addCol(cx + tx, cz + tz, r2 * 0.87, r2 * 0.87, Math.PI / 4, y - 3, y + th);
   }
   const gate = (gx, gz, alongX, ry) => {
@@ -1528,7 +1529,7 @@ function townHall(x, z, y, cols) {
   const h = house({ x, z, w: 16, d: 12, ry: 0, floors: 3, H1: 4, enter: true, kind: 'hall', loot: 'market', wall: 'stone', wall2: 'plaster', roof: 'tiles', doorX: 0, dw: 2.2, timber: true, flowers: 0.6, gable: 'side' });
   const { F, fy, top } = h;
   lbox(F, 'stone', -5.5, (top + fy) / 2 + 4, -8.0, 4, top - fy + 8, 4, { col: [0.78, 0.76, 0.72, 1], uvs: 3 }, true);
-  const [tx, tz] = F.P(-5.5, -8.0); B.cone('tiles', tx, top + 7.5, tz, 3.3, 5, 4, { col: [0.6, 0.35, 0.3, 1] });
+  const [tx, tz] = F.P(-5.5, -8.0); B.cone('tiles', tx, top + 7.35, tz, 3.3, 5.15, 4, { col: [0.6, 0.35, 0.3, 1], rot: F.ry });
   lbox(F, 'white', -5.5, top + 5.4, -5.97, 1.6, 1.6, 0.06, { col: [0.9, 0.86, 0.74, 1] });
   lbox(F, 'white', -5.5, top + 5.7, -5.93, 0.08, 0.6, 0.02, { col: DARK });
   lbox(F, 'white', -5.3, top + 5.4, -5.91, 0.45, 0.08, 0.02, { col: DARK });
@@ -2272,7 +2273,7 @@ function* castle(s) {
   // Helper: solid projecting flanking/corner drum tower
   const solidTower = (tx, tz, r, H) => {
     B.cyl('mossstone', tx, y - 3, tz, r, H + 3, 12, { col, uvs: 3 });
-    B.cone('slate', tx, y + H, tz, r + 0.95, r * 1.4, 12, { col: [0.52, 0.48, 0.50, 1] });
+    B.cone('slate', tx, y + H - 0.35, tz, r + 0.95, r * 1.4 + 0.35, 12, { col: [0.52, 0.48, 0.50, 1] });
     addCol(tx, tz, r * 0.72, r * 0.72, 0, y - 3, y + H);
     addCol(tx, tz, r * 0.72, r * 0.72, Math.PI / 4, y - 3, y + H);
   };
@@ -2639,7 +2640,7 @@ function* castle(s) {
   // Keep 4 Corner Turrets (r = 2.6, H = 20) + Crenellated Keep Battlement Roof Parapet!
   for (const [tx, tz] of [[-kHw, -kHd], [kHw, -kHd], [-kHw, kHd], [kHw, kHd]]) {
     B.cyl('mossstone', kx + tx, y - 1, kz + tz, 2.6, 20, 10, { col, uvs: 3 });
-    B.cone('slate', kx + tx, y + 19, kz + tz, 3.25, 4.8, 10, { col: [0.48, 0.44, 0.46, 1] });
+    B.cone('slate', kx + tx, y + 18.75, kz + tz, 3.25, 5.05, 10, { col: [0.48, 0.44, 0.46, 1] });
     addCol(kx + tx, kz + tz, 2.25, 2.25, 0, y - 1, y + 19);
   }
   // Crenellated parapet around Keep Battlement Roof (fy2)

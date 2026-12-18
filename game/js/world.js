@@ -993,13 +993,16 @@ export function house(o) {
     lbox(F, wm, 0, wy, 0, w, H1, d, { col: ext, skip: 'b' });
     if (upN) for (let k = 1; k <= upN; k++) upper(k);
     else lbox(F, 'planks', 0, fy + H1 + 0.1, 0, w, 0.2, d, { col: [0.6, 0.5, 0.4, 1], skip: 't' });
-    lbox(F, 'planks', dx, fy + 1.1, d / 2 + 0.03, 1.3, 2.2, 0.06, { col: [0.65, 0.5, 0.38, 1] });
+    lbox(F, 'planks', dx, fy + 1.1, d / 2 + 0.04, 1.3, 2.2, 0.08, { col: [0.56, 0.42, 0.30, 1] });
+    for (const s of [-1, 1]) lbox(F, 'timber', dx + s * 0.68, fy + 1.1, d / 2 + 0.06, 0.12, 2.24, 0.12, { col: [0.42, 0.32, 0.22, 1] });
+    lbox(F, 'timber', dx, fy + 2.24, d / 2 + 0.06, 1.52, 0.12, 0.14, { col: [0.42, 0.32, 0.22, 1] });
     addCol(x, z, w / 2, d / 2, ry, gy - 2, top + roofH);
   }
-  // roof
+  // roof (match upper-storey width w + 0.1 when upN > 0 so side eaves never clip upper walls)
+  const wTop = upN ? w + 0.1 : w;
   const [rx, rz] = F.P(0, zTop), rcol = rm === 'thatch' ? [0.9, 0.85, 0.8, 1] : rm === 'slate' ? [0.9, 0.92, 0.95, 1] : [0.95, 0.9, 0.9, 1];
-  if (front) B.roof(rm, wm2, rx, top, rz, dTop, w, roofH, ry + Math.PI / 2, { oh: 0.5, col: rcol, gcol: ext2 });
-  else B.roof(rm, wm2, rx, top, rz, w, dTop, roofH, ry, { oh: 0.55, col: rcol, gcol: ext2 });
+  if (front) B.roof(rm, wm2, rx, top, rz, dTop, wTop, roofH, ry + Math.PI / 2, { oh: 0.5, col: rcol, gcol: ext2 });
+  else B.roof(rm, wm2, rx, top, rz, wTop, dTop, roofH, ry, { oh: 0.55, col: rcol, gcol: ext2 });
   // half timbering
   B.detail = 'M';
   if (o.timber ?? R() < 0.75) {
@@ -1038,22 +1041,25 @@ export function house(o) {
 const FLOWERS = [[0.85, 0.2, 0.22, 1], [0.95, 0.8, 0.25, 1], [0.6, 0.35, 0.75, 1], [0.95, 0.95, 0.9, 1], [0.95, 0.5, 0.6, 1]];
 function beams(F, w, storeys, fy, dx, dw) {
   const col = [1, 1, 1, 1], bt = 0.16, pr = 0.04;
-  for (const [y0, hh, dd, zo] of storeys) {
-    const zf = zo + dd / 2 + pr, zr = zo + dd / 2 + 0.034, n = Math.max(2, Math.round(w / 2.1));
+  for (let si = 0; si < storeys.length; si++) {
+    const [y0, hh0, dd, zo] = storeys[si];
+    const isTop = si === storeys.length - 1, hh = isTop ? Math.max(0.6, hh0 - 0.14) : hh0;
+    const wCur = y0 === fy ? w : w + 0.1;
+    const zf = zo + dd / 2 + pr, zr = zo + dd / 2 + 0.034, n = Math.max(2, Math.round(wCur / 2.1));
     for (let i = 0; i <= n; i++) {
-      const lx = -w / 2 + 0.08 + (w - 0.16) * i / n;
+      const lx = -wCur / 2 + 0.08 + (wCur - 0.16) * i / n;
       if (y0 === fy && Math.abs(lx - dx) < dw / 2 + 0.12) continue;
       lbox(F, 'timber', lx, y0 + hh / 2, zf, bt, hh, 0.08, { col, skip: 'kbt' });
     }
-    lbox(F, 'timber', 0, y0 + hh - 0.08, zr, w + 0.02, bt, 0.068, { col, skip: 'kb' });
-    const bSegs = y0 === fy ? [[-w / 2 - 0.01, dx - dw / 2 - 0.06], [dx + dw / 2 + 0.06, w / 2 + 0.01]] : [[-w / 2 - 0.01, w / 2 + 0.01]];
+    lbox(F, 'timber', 0, y0 + hh - 0.08, zr, wCur + 0.02, bt, 0.068, { col, skip: 'kb' });
+    const bSegs = y0 === fy ? [[-wCur / 2 - 0.01, dx - dw / 2 - 0.06], [dx + dw / 2 + 0.06, wCur / 2 + 0.01]] : [[-wCur / 2 - 0.01, wCur / 2 + 0.01]];
     for (const [a, b] of bSegs) if (b - a > 0.2) lbox(F, 'timber', (a + b) / 2, y0 + 0.08, zr, b - a, bt, 0.068, { col, skip: 'kt' });
     for (const sx of [-1, 1]) {
-      const m = Math.max(1, Math.round(dd / 2.2)), xx = sx * (w / 2 + pr), xr = sx * (w / 2 + 0.034);
+      const m = Math.max(1, Math.round(dd / 2.2)), xx = sx * (wCur / 2 + pr), xr = sx * (wCur / 2 + 0.034);
       for (let i = 0; i <= m; i++) lbox(F, 'timber', xx, y0 + hh / 2, zo - dd / 2 + 0.08 + (dd - 0.16) * i / m, 0.08, hh, bt, { col, skip: 'tb' });
       lbox(F, 'timber', xr, y0 + hh - 0.08, zo, 0.068, bt, dd - 0.012, { col, skip: 'b' });
       // diagonal brace
-      const xb = sx * (w / 2 + pr + 0.03), za = zo - dd / 2 + 0.3, zb = zo - 0.15, [nx, nz] = rotY(sx, 0, F.c, F.s);
+      const xb = sx * (wCur / 2 + pr + 0.03), za = zo - dd / 2 + 0.3, zb = zo - 0.15, [nx, nz] = rotY(sx, 0, F.c, F.s);
       const P3 = (lz, y) => { const [X, Z] = F.P(xb, lz); return [X, y, Z]; };
       B.quad('timber', P3(za, y0 + 0.15), P3(za + 0.22, y0 + 0.15), P3(zb + 0.22, y0 + hh - 0.16), P3(zb, y0 + hh - 0.16), [0, 0], [0.2, 1], [nx, 0, nz], col);
     }
@@ -1169,7 +1175,7 @@ export function church(cx, cz, o = {}) {
   const tw = o.tw ?? 7, th = o.th ?? 20, tz = -d / 2 - tw / 2;
   lbox(F, 'stone', 0, fy + th / 2, tz, tw, th, tw, { col: ext, uvs: 3 }, true);
   for (const sg of [-1, 1]) { lbox(F, 'white', sg * (tw / 2 + 0.03), fy + th - 3.5, tz, 0.06, 2.6, 1.6, { col: DARK }); lbox(F, 'white', 0, fy + th - 3.5, tz + sg * (tw / 2 + 0.03), 1.6, 2.6, 0.06, { col: DARK }); }
-  const [bx, bz] = F.P(0, tz); B.cone('tiles', bx, fy + th, bz, tw * 0.74, tw * 1.15, 4, { col: [0.75, 0.72, 0.72, 1] });
+  const [bx, bz] = F.P(0, tz); B.cone('tiles', bx, fy + th - 0.25, bz, tw * 0.78, tw * 1.15 + 0.25, 4, { col: [0.75, 0.72, 0.72, 1], rot: ry });
   B.detail = true;
   const pw = w * 0.3, px = w * 0.217;
   for (let lz = -d / 2 + 6.5; lz < d / 2 - 3; lz += 2.2) for (const sx of [-1, 1]) {
@@ -1196,7 +1202,7 @@ export function church(cx, cz, o = {}) {
 }
 export function brazier(x, z, y) {
   B.cyl('white', x, y, z, 0.12, 1.1, 5, { col: [0.15, 0.14, 0.14, 1] });
-  B.cyl('white', x, y + 1.1, z, 0.25, 0.35, 6, { col: [0.2, 0.18, 0.17, 1], r2: 0.45 });
+  B.cyl('white', x, y + 1.1, z, 0.25, 0.35, 6, { col: [0.2, 0.18, 0.17, 1], r2: 0.45, bot: true });
   B.box('emis', x, y + 1.5, z, 0.5, 0.3, 0.5, 0, { col: [1, 0.5, 0.12, 1] });
   addCol(x, z, 0.35, 0.35, 0, y, y + 1.6);
   W.braziers.push(addLight(x, y + 2, z, 0xff8a35, 11, 1.2)); addFire(x, y + 1.1, z, 'brazier');
@@ -1415,10 +1421,9 @@ export function windmill(x, z) {
       }
     }
   }
-  // roof cap dropped 0.25 m over the stone rim with a flush downward soffit at the exact same height (no eave gap)
+  // roof cap dropped 0.25 m over the stone rim with a flush downward soffit (no eave gap)
   const capY = topY - 0.25;
-  B.cone('thatch', x, capY, z, 3.55, 3.45, N);
-  B.geo('thatch', new THREE.CircleGeometry(3.55, N).rotateX(Math.PI / 2), new THREE.Matrix4().makeTranslation(x, capY, z), [0.64, 0.58, 0.48, 1]);
+  B.cone('thatch', x, capY, z, 3.55, 3.45, N, { botCol: [0.64, 0.58, 0.48, 0.55] });
   addCol(x, z, 3.4, 3.4, 0, capY, capY + 2.0, 'ceil');
   // timber windshaft housing projecting from the cap toward +Z so the hub never floats
   const hubY = topY - 0.85;
@@ -1456,7 +1461,7 @@ export function windmill(x, z) {
   // central oak drive shaft + upper crown gear
   B.cyl('timber', x, fy0, z, 0.22, topY - fy0 - 0.3, 8, { col: [0.58, 0.45, 0.32, 0.2] });
   addCol(x, z, 0.26, 0.26, 0, fy0, topY - 0.3);
-  B.cyl('timber', x, hubY - 0.18, z, 0.92, 0.24, 10, { top: true, col: [0.64, 0.5, 0.36, 0.2] });
+  B.cyl('timber', x, hubY - 0.18, z, 0.92, 0.24, 10, { top: true, bot: true, col: [0.64, 0.5, 0.36, 0.2] });
   // circular pie-wedge floor deck with an open stairwell sector [openDeg0..openDeg1] (angle 0 = +Z, 90 = +X, 180 = -Z)
   const millDeck = (fy, rOut, openDeg0, openDeg1) => {
     const S = 18, stepD = 360 / S, rIn = 0.18, thick = 0.14;
@@ -1737,7 +1742,7 @@ export function watchtower(x, z, name = 'Greywatch') {
     for (const [bx, bz, hasLight] of brPos) {
       const brX = x + bx, brZ = z + bz;
       B.cyl('metal', brX, by, brZ, 0.12, 1.0, 6, { col: [0.22, 0.2, 0.2, 0.18] });
-      B.cyl('metal', brX, by + 1.0, brZ, 0.24, 0.34, 6, { col: [0.26, 0.23, 0.22, 0.18], r2: 0.42 });
+      B.cyl('metal', brX, by + 1.0, brZ, 0.24, 0.34, 6, { col: [0.26, 0.23, 0.22, 0.18], r2: 0.42, bot: true });
       B.box('emis', brX, by + 1.38, brZ, 0.46, 0.26, 0.46, 0, { col: [1, 0.52, 0.14, 1] });
       addCol(brX, brZ, 0.34, 0.34, 0, by, by + 1.5);
       if (hasLight) W.braziers.push(addLight(brX, by + 2.35, brZ, 0xff9b45, 15, 1.38));
@@ -1815,7 +1820,7 @@ export function shrine(x, z) {
 }
 export function chapel(x, z, ry) {
   const r = house({ x, z, w: 7, d: 11, ry, enter: true, wall: 'stone', roof: 'tiles', H1: 4.2, kind: 'house', loot: 'church', doorX: 0 });
-  const [bx, bz] = r.F.P(0, -5.5); B.box('stone', bx, r.fy + 6, bz, 2.4, 3, 2.4, ry); B.cone('tiles', bx, r.fy + 7.5, bz, 2, 3, 4);
+  const [bx, bz] = r.F.P(0, -5.5); B.box('stone', bx, r.fy + 6, bz, 2.4, 3, 2.4, ry); B.cone('tiles', bx, r.fy + 7.38, bz, 2, 3.12, 4, { rot: ry });
 }
 
 // ======================= bridges (any angle; sloped deck & rails with grounded pilings) =======================
