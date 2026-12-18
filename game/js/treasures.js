@@ -1,17 +1,21 @@
 // Hidden wilderness treasure stashes (subtle tied burlap/leather pouches) and readable town clue notes
 // pointing to nearby castles, mini-bosses (watchtower undercrofts, cave grottos, ancient ents), and stashes.
 // Registers itself in G.mods alongside monsters.js.
-import { THREE, G, WATER, rng, clamp, msg } from './core.js';
+import { THREE, G, WATER, rng, msg } from './core.js';
 import { scene, MATS, Builder } from './gfx.js';
-import { W, terrainH, groundH, isWater, roadDist, treesNear, explore } from './world.js';
+import { W, terrainH, surfaceH, groundH, isWater, roadDist, treesNear, explore, ckeyXZ } from './world.js';
 import { REGION, exactWaterDist, forestAt, seedOf, hs } from './terra.js';
-import { regionPlan, caveEntrances } from './gen.js';
+import { regionPlan, caveEntrances, caveSpot, mineEntrances, MINE_NAMES } from './gen.js';
 import { ITEMS, rollItem, addTo } from './items.js';
 import { P } from './player.js';
-import { slain, markSlain } from './monsters_lib.js';
+import { slain, markSlain, readSlainStore } from './monsters_lib.js';
 
 const STASH_COUNT = 18;
 const CAVE_NAMES = ['Gloomhollow Cave', 'Mossfang Cavern', 'Barrow Grotto', 'Dampstone Den', 'Bramble Hollow', 'Sootmouth Cave', 'Gravelmaw Cavern', 'Coldvein Grotto'];
+function caveName(i, j, c) {
+  const cx0 = c.x0 ?? c.x, cz0 = c.z0 ?? c.z;
+  return CAVE_NAMES[Math.floor(hs(i * 5 + Math.round(cx0 * 0.03), j * 5 + Math.round(cz0 * 0.03), 131) * CAVE_NAMES.length) % CAVE_NAMES.length];
+}
 const STASH_CLUES = {
   ruin: (n) => `tucked beneath fallen masonry at ${n}`,
   stones: (n) => `wedged behind a mossy monolith at ${n}`,
@@ -122,35 +126,40 @@ export function planStashes(force = false) {
   state.seed = seed;
   state.stashes = [];
   const ox = W.home?.[0] ?? 0, oz = W.home?.[1] ?? 0;
-  const r = rng(seedOf(Math.floor(ox / REGION), Math.floor(oz / REGION), 409) ^ Math.imul(seed, 2654435761));
-  const sites = collectNearbySites(ox, oz, 1);
+  const ri0 = Math.floor(ox / REGION), rj0 = Math.floor(oz / REGION);
+  const r = rng(seedOf(ri0, rj0, 409) ^ Math.imul(seed, 2654435761));
+  // Deterministic 3x3 region sites around home (independent of streaming order or road planning)
+  const sites = [];
+  for (let j = rj0 - 1; j <= rj0 + 1; j++) {
+    for (let i = ri0 - 1; i <= ri0 + 1; i++) {
+      for (const s of regionPlan(i, j).sites || []) sites.push(s);
+    }
+  }
   const majorSites = sites.filter((s) => ['city', 'town', 'castle', 'abbey', 'village'].includes(s.kind));
   const stashes = [];
 
-  const validSpot = (x, z, minWater = 2.4, minRoad = 7.5) => {
-    if (isWater(x, z)) return false;
-    const h = terrainH(x, z);
+  const validSpot = (x, z, minWater = 2.4) => {
+    const h = surfaceH(x, z);
     if (!Number.isFinite(h) || h < WATER + 0.25) return false;
     if (exactWaterDist(x, z) < minWater) return false;
-    if (roadDist(x, z) < minRoad) return false;
     if (majorSites.some((s) => Math.hypot(s.x - x, s.z - z) < (s.S || s.r || 45) + 14)) return false;
     if (stashes.some((q) => Math.hypot(q.x - x, q.z - z) < 55)) return false;
     return true;
   };
 
   const pushStash = (x, z, spotKind, siteName = '') => {
-    const idx = stashes.length;
+    const slot = stashes.length;
     const clueFn = STASH_CLUES[spotKind] || STASH_CLUES.tree;
     const ry = r() * Math.PI * 2;
     stashes.push({
-      id: `stash_${seed}_${idx}`,
-      idx,
-      seed: (seed ^ Math.imul(idx + 17, 1597334677)) >>> 0,
+      id: `stash_${seed}_${slot}`,
+      idx: slot,
+      seed: (seed ^ Math.imul(slot + 17, 1597334677)) >>> 0,
       x,
       z,
-      y: terrainH(x, z),
+      y: surfaceH(x, z),
       ry,
-      variant: idx % POUCH_PALETTES.length,
+      variant: slot % POUCH_PALETTES.length,
       spotKind,
       siteName,
       clue: clueFn(siteName),
@@ -172,7 +181,7 @@ export function planStashes(force = false) {
       const a = r() * Math.PI * 2;
       const rad = kind === 'ruin' ? 4.5 + r() * 7.5 : kind === 'camp' ? 9 + r() * 8 : 5 + r() * 8.5;
       const x = s.x + Math.cos(a) * rad, z = s.z + Math.sin(a) * rad;
-      if (validSpot(x, z, 2.5, 6.5)) { pushStash(x, z, kind, s.name || 'the old stones'); break; }
+      if (validSpot(x, z, 2.5)) { pushStash(x, z, kind, s.name || 'the old stones'); break; }
     }
   }
 
@@ -181,7 +190,7 @@ export function planStashes(force = false) {
     const a = r() * Math.PI * 2, dist = 75 + r() * 440;
     const x = ox + Math.cos(a) * dist, z = oz + Math.sin(a) * dist;
     const wd = exactWaterDist(x, z);
-    if (wd >= 2.6 && wd <= 9.5 && validSpot(x, z, 2.5, 9)) {
+    if (wd >= 2.6 && wd <= 9.5 && validSpot(x, z, 2.5)) {
       pushStash(x, z, 'bank');
     }
   }
@@ -191,7 +200,7 @@ export function planStashes(force = false) {
     const a = r() * Math.PI * 2, dist = 65 + r() * 480;
     const x = ox + Math.cos(a) * dist, z = oz + Math.sin(a) * dist;
     const wantForest = tries < 240 ? 0.44 : 0.25;
-    if (forestAt(x, z) >= wantForest && validSpot(x, z, 6.0, 9.5)) {
+    if (forestAt(x, z) >= wantForest && validSpot(x, z, 6.0)) {
       pushStash(x, z, 'tree');
     }
   }
@@ -200,7 +209,7 @@ export function planStashes(force = false) {
   for (let tries = 0; tries < 200 && stashes.length < STASH_COUNT; tries++) {
     const a = r() * Math.PI * 2, dist = 65 + r() * 460;
     const x = ox + Math.cos(a) * dist, z = oz + Math.sin(a) * dist;
-    if (validSpot(x, z, 3.0, 9.5)) pushStash(x, z, 'tree');
+    if (validSpot(x, z, 3.0)) pushStash(x, z, 'tree');
   }
 
   state.stashes = stashes;
@@ -240,10 +249,12 @@ function snapStashToTree(st) {
       st.x = nx; st.z = nz;
       st.y = groundH(nx, nz);
       st.snapped = true;
-      // keep any map pin synced with the snapped tree root
+      // keep any map pin & compass marker synced with the snapped tree root
+      let movedPin = false;
       for (const pin of G.notePins || []) {
-        if (pin.stashId === st.id) { pin.x = nx; pin.z = nz; }
+        if (pin.stashId === st.id) { pin.x = nx; pin.z = nz; movedPin = true; }
       }
+      if (movedPin) G.syncCompass?.();
       return;
     }
   }
@@ -256,7 +267,20 @@ function ensureStashActive(st) {
   snapStashToTree(st);
   const y = groundH(st.x, st.z);
   st.y = Number.isFinite(y) ? y : terrainH(st.x, st.z);
-  if (!st.cont) st.cont = makeStashLoot(st.seed);
+  if (!st.cont) {
+    const saved = W.loot?.[st.id];
+    if (Array.isArray(saved)) {
+      if (saved.length === 0) { markStashLooted(st); return; }
+      st.cont = { w: 6, h: 6, items: saved };
+    } else {
+      st.cont = makeStashLoot(st.seed);
+    }
+  }
+  // Bind partial stash contents into W.loot so saving after taking some items never allows infinite farming
+  if (W.loot) {
+    W.loot[st.id] = st.cont.items;
+    if (W.lootAt) W.lootAt[st.id] = ckeyXZ(st.x, st.z);
+  }
   if (!st.mesh) {
     const mat = MATS.white || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
     const mesh = new THREE.Mesh(makePouchGeo(st.variant), mat);
@@ -287,9 +311,12 @@ function ensureStashActive(st) {
   }
 }
 
-function markStashLooted(st) {
+function markStashLooted(st, silent = false) {
   if (!G.lootedStashes) G.lootedStashes = new Set();
   G.lootedStashes.add(st.id);
+  if (W.loot) delete W.loot[st.id];
+  if (W.lootAt) delete W.lootAt[st.id];
+  st.cont = null;
   if (st.corpse) {
     const i = G.corpses.indexOf(st.corpse);
     if (i >= 0) G.corpses.splice(i, 1);
@@ -300,8 +327,10 @@ function markStashLooted(st) {
     G.notePins = G.notePins.filter((p) => p.stashId !== st.id);
     if (G.notePins.length !== before) G.syncCompass?.();
   }
-  msg('Hidden stash emptied!', '#d8c47a');
-  G.saveGame?.();
+  if (!silent) {
+    msg('Hidden stash emptied!', '#d8c47a');
+    G.saveGame?.();
+  }
 }
 
 // ---------------- town note clue resolution ----------------
@@ -343,7 +372,8 @@ function syncSlainBossPins() {
     const dead = isPinSlain(p);
     if (!!p.slain !== dead) { p.slain = dead; changed = true; }
   }
-  // 2) Ensure any already-slain castle or mini-boss landmark stays visible on the map (including saves from before this fix)
+  // 2) Ensure any already-slain castle or mini-boss landmark stays visible on the map
+  //    Inspect already-planned W.plan.sites first, then ONLY plan the exact region of any remaining slain ID in readSlainStore().dead
   const have = new Set(G.notePins.map((p) => p.id));
   const addSlain = (pin) => {
     if (have.has(pin.id)) return;
@@ -352,37 +382,74 @@ function syncSlainBossPins() {
     explore(pin.x, pin.z, 95);
     changed = true;
   };
-  const origins = [];
-  if (W.home) origins.push([W.home[0], W.home[1]]);
-  if (P.pos && (!W.home || Math.hypot(P.pos.x - W.home[0], P.pos.z - W.home[1]) > 180)) origins.push([P.pos.x, P.pos.z]);
-  const visitedRegions = new Set();
   const checkSite = (s) => {
     if (s.kind === 'castle') {
       const id = 'castle:' + s.id;
       if (G.deadCastles?.has(s.id) || slain(id)) addSlain({ id, kind: 'castle', siteId: s.id, name: s.name || 'Castle Keep', x: s.x, z: s.z });
+      const mid = 'mb:marshal:' + s.id;
+      if (slain(mid)) addSlain({ id: mid, kind: 'miniboss', sub: 'marshal', siteId: s.id, name: (s.name || 'Castle') + ' Undercroft', x: s.x, z: s.z });
     } else if (s.kind === 'watch') {
       const id = 'mb:watch:' + s.id;
       if (slain(id)) addSlain({ id, kind: 'miniboss', sub: 'watchtower', name: (s.name || 'Watchtower') + ' Undercroft', x: s.x, z: s.z });
+    } else if (s.kind === 'cave' && s.cave) {
+      const id = 'mb:cave:' + s.id;
+      if (slain(id)) {
+        const ri = s.region?.ri ?? Math.floor((s.cave.x0 ?? s.x) / REGION);
+        const rj = s.region?.rj ?? Math.floor((s.cave.z0 ?? s.z) / REGION);
+        const sp = s.cave._spot ?? caveSpot(s.cave);
+        addSlain({ id, kind: 'miniboss', sub: 'cave', name: caveName(ri, rj, s.cave), x: sp?.x ?? s.x, z: sp?.z ?? s.z });
+      }
+    } else if (s.kind === 'mine') {
+      const id = 'mb:foreman:' + s.id;
+      if (slain(id)) addSlain({ id, kind: 'miniboss', sub: 'foreman', name: (s.name || 'Mine') + ' — Pit Foreman', x: s.x, z: s.z });
     }
   };
   for (const s of W.plan?.sites || []) checkSite(s);
-  for (const [ox, oz] of origins) {
-    const ri0 = Math.floor(ox / REGION), rj0 = Math.floor(oz / REGION);
-    for (let j = rj0 - 3; j <= rj0 + 3; j++) {
-      for (let i = ri0 - 3; i <= ri0 + 3; i++) {
-        const rk = i + ',' + j;
-        if (visitedRegions.has(rk)) continue;
-        visitedRegions.add(rk);
-        for (const s of regionPlan(i, j).sites || []) checkSite(s);
-        if (Math.max(Math.abs(i - ri0), Math.abs(j - rj0)) <= 2) {
-          for (const c of caveEntrances(i, j)) {
-            const id = 'mb:cave:' + c.id;
-            if (slain(id)) {
-              const cname = CAVE_NAMES[Math.floor(hs(i * 5 + Math.round(c.x * 0.03), j * 5 + Math.round(c.z * 0.03), 131) * CAVE_NAMES.length) % CAVE_NAMES.length];
-              addSlain({ id, kind: 'miniboss', sub: 'cave', name: cname, x: c.x, z: c.z });
-            }
-          }
-        }
+
+  // Collect exact (ri, rj) regions only for slain boss IDs whose pin wasn't already resolved from W.plan.sites
+  const needSiteRegions = new Set();
+  const needCaveRegions = new Set();
+  const needMineRegions = new Set();
+  const parseRegion = (str) => {
+    const m = String(str || '').match(/(-?\d+),(-?\d+):/);
+    return m ? `${m[1]},${m[2]}` : null;
+  };
+  for (const cid of G.deadCastles || []) {
+    if (have.has('castle:' + cid)) continue;
+    const rk = parseRegion(cid);
+    if (rk) needSiteRegions.add(rk);
+  }
+  const deadMap = readSlainStore().dead || {};
+  for (const id of Object.keys(deadMap)) {
+    if (!deadMap[id] || have.has(id)) continue;
+    const rk = parseRegion(id);
+    if (!rk) continue;
+    if (id.startsWith('castle:') || id.startsWith('mb:watch:') || id.startsWith('mb:marshal:')) needSiteRegions.add(rk);
+    else if (id.startsWith('mb:cave:')) needCaveRegions.add(rk);
+    else if (id.startsWith('mb:foreman:')) needMineRegions.add(rk);
+  }
+  for (const rk of needSiteRegions) {
+    const [ri, rj] = rk.split(',').map(Number);
+    for (const s of regionPlan(ri, rj).sites || []) checkSite(s);
+  }
+  for (const rk of needCaveRegions) {
+    const [ri, rj] = rk.split(',').map(Number);
+    for (const c of caveEntrances(ri, rj)) {
+      const id = 'mb:cave:' + c.id;
+      if (!have.has(id) && slain(id)) {
+        const sp = c._spot ?? caveSpot(c);
+        addSlain({ id, kind: 'miniboss', sub: 'cave', name: caveName(ri, rj, c), x: sp?.x ?? c.x, z: sp?.z ?? c.z });
+      }
+    }
+  }
+  for (const rk of needMineRegions) {
+    const [ri, rj] = rk.split(',').map(Number);
+    for (const m of mineEntrances(ri, rj)) {
+      const id = 'mb:foreman:' + m.id;
+      if (!have.has(id) && slain(id)) {
+        const mx0 = m.x0 ?? m.x, mz0 = m.z0 ?? m.z;
+        const mName = MINE_NAMES[Math.floor(hs(ri * 3 + Math.round(mx0 * 0.01), rj * 3 + Math.round(mz0 * 0.01), 217) * MINE_NAMES.length) % MINE_NAMES.length];
+        addSlain({ id, kind: 'miniboss', sub: 'foreman', name: mName + ' — Pit Foreman', x: m.x, z: m.z });
       }
     }
   }
@@ -443,8 +510,9 @@ function findMinibossTarget(ox, oz, markedIds) {
           if (s.kind === 'watch') push('mb:watch:' + s.id, (s.name || 'Watchtower') + ' Undercroft', s.x, s.z, 'watchtower');
         }
         for (const c of caveEntrances(i, j)) {
-          const cname = CAVE_NAMES[Math.floor(hs(i * 5 + Math.round(c.x * 0.03), j * 5 + Math.round(c.z * 0.03), 131) * CAVE_NAMES.length) % CAVE_NAMES.length];
-          push('mb:cave:' + c.id, cname, c.x, c.z, 'cave');
+          const sp = caveSpot(c);
+          if (!sp) continue;
+          push('mb:cave:' + c.id, caveName(i, j, c), sp.x, sp.z, 'cave');
         }
       }
     }
@@ -489,8 +557,13 @@ export function resolveNote(it) {
 
   // If this specific note item was already read, re-focus its bound target rather than revealing new ones
   if (it.notePin) {
-    if (it.notePin.stashId && G.lootedStashes.has(it.notePin.stashId)) {
-      return { pin: it.notePin, alreadyLooted: true };
+    if (it.notePin.stashId) {
+      if (G.lootedStashes.has(it.notePin.stashId)) {
+        return { pin: it.notePin, alreadyLooted: true };
+      }
+      planStashes();
+      const live = state.stashes.find((st) => st.id === it.notePin.stashId);
+      if (live) { it.notePin.x = live.x; it.notePin.z = live.z; }
     }
     const dead = isPinSlain(it.notePin);
     const pin = addOrFindNotePin({ ...it.notePin, slain: dead });
@@ -534,7 +607,11 @@ G.readNote = (it) => {
   if (pin.kind === 'castle') {
     msg(`Scout's Dispatch: ${pin.name} marked on your map and compass!`, '#e8a254');
   } else if (pin.kind === 'miniboss') {
-    const desc = pin.sub === 'watchtower' ? 'A warded tower undercroft' : pin.sub === 'cave' ? 'A dangerous cave grotto' : 'A towering forest terror';
+    const desc = pin.sub === 'watchtower' ? 'A warded tower undercroft'
+      : pin.sub === 'cave' ? 'A dangerous cave grotto'
+      : pin.sub === 'marshal' ? 'A deep castle undercroft'
+      : pin.sub === 'foreman' ? 'A subterranean mine hall'
+      : 'A towering forest terror';
     msg(`Bounty Rumour: ${desc} — ${pin.name} marked on your map!`, '#f0b85a');
   } else {
     msg(`Smuggler's Note: A stash ${pin.clue} — marked on your map!`, '#7ad68c');
@@ -559,36 +636,87 @@ G.clearBossMarker = (info = {}) => {
       changed = true;
     }
   }
-  // 2) Record persistent slain IDs for watchtower/cave/castle/ent mini-bosses & bosses so future unread notes skip them
-  if (info.pinId) markSlain(info.pinId);
-  if (info.castleId) markSlain('castle:' + info.castleId);
-  if (info.caveId) markSlain('mb:cave:' + info.caveId);
-  if (info.zone === 'basement_boss' && Number.isFinite(info.x) && Number.isFinite(info.z)) {
-    for (const s of collectNearbySites(info.x, info.z, 1)) {
-      if (s.kind === 'watch' && Math.hypot(s.x - info.x, s.z - info.z) < 65) markSlain('mb:watch:' + s.id);
-    }
+  // 2) Record persistent slain IDs for watchtower/cave/castle/marshal/foreman/ent mini-bosses & bosses so future unread notes skip them
+  const isMarshal = info.type === 'marshal' || info.zone === 'castle_marshal';
+  const isForeman = info.zone === 'mine_foreman' || info.type === 'foreman';
+  let hasExplicitId = !!info.kind;
+  if (info.bossId) { markSlain(info.bossId); hasExplicitId = true; }
+  if (info.pinId) { markSlain(info.pinId); hasExplicitId = true; }
+  if (info.castleId) {
+    markSlain((isMarshal ? 'mb:marshal:' : 'castle:') + info.castleId);
+    hasExplicitId = true;
   }
-  if (info.type === 'marshal' && Number.isFinite(info.x) && Number.isFinite(info.z)) {
-    for (const s of collectNearbySites(info.x, info.z, 1)) {
-      if (s.kind === 'castle' && Math.hypot(s.x - info.x, s.z - info.z) < 120) markSlain('castle:' + s.id);
+  if (info.caveId) { markSlain('mb:cave:' + info.caveId); hasExplicitId = true; }
+  if (info.mineId) {
+    if (isForeman) markSlain('mb:foreman:' + info.mineId);
+    hasExplicitId = true;
+  }
+  // Proximity site lookup ONLY when no explicit ID was supplied — match at most the SINGLE closest site!
+  if (!hasExplicitId && Number.isFinite(info.x) && Number.isFinite(info.z)) {
+    const closestSite = (kind, maxD) => {
+      let best = null, bd = maxD;
+      for (const s of collectNearbySites(info.x, info.z, 1)) {
+        if (s.kind !== kind) continue;
+        const d = Math.hypot(s.x - info.x, s.z - info.z);
+        if (d < bd) { bd = d; best = s; }
+      }
+      return best;
+    };
+    if (info.zone === 'basement_boss') {
+      const s = closestSite('watch', 65);
+      if (s) markSlain('mb:watch:' + s.id);
+    } else if (isMarshal) {
+      const s = closestSite('castle', 120);
+      if (s) markSlain('mb:marshal:' + s.id);
+    } else if (isForeman) {
+      const s = closestSite('mine', 220);
+      if (s) markSlain('mb:foreman:' + s.id);
+    } else if (info.zone === 'cave_boss') {
+      const s = closestSite('cave', 220);
+      if (s) markSlain('mb:cave:' + s.id);
     }
   }
   // 3) Unified castle & mini-boss pin handling: mark matching pins slain (NEVER delete them from the map!)
   if (Array.isArray(G.notePins) && G.notePins.length) {
+    let matchedAny = false;
     for (const p of G.notePins) {
       if (p.kind === 'treasure') continue;
       let match = isPinSlain(p);
+      if (!match && info.bossId && p.id === info.bossId) match = true;
       if (!match && info.pinId && p.id === info.pinId) match = true;
-      if (!match && info.castleId && p.kind === 'castle' && (p.siteId === info.castleId || p.id === 'castle:' + info.castleId)) match = true;
-      if (!match && info.caveId && p.id === 'mb:cave:' + info.caveId) match = true;
-      if (!match && Number.isFinite(info.x) && Number.isFinite(info.z)) {
-        const d = Math.hypot(p.x - info.x, p.z - info.z);
-        if (info.zone === 'basement_boss' && p.sub === 'watchtower' && d < 65) { markSlain(p.id); match = true; }
-        else if (info.zone === 'cave_boss' && p.sub === 'cave' && d < 220) { markSlain(p.id); match = true; }
-        else if (info.type === 'marshal' && p.kind === 'castle' && d < 110) { markSlain(p.id); match = true; }
-        else if (p.kind === 'miniboss' && d < 45) { markSlain(p.id); match = true; }
+      if (!match && info.castleId) {
+        if (isMarshal) {
+          if (p.id === 'mb:marshal:' + info.castleId) match = true;
+        } else if (p.kind === 'castle' && (p.siteId === info.castleId || p.id === 'castle:' + info.castleId)) {
+          match = true;
+        }
       }
-      if (match && !p.slain) { p.slain = true; changed = true; }
+      if (!match && info.caveId && p.id === 'mb:cave:' + info.caveId) match = true;
+      if (!match && info.mineId && isForeman && p.id === 'mb:foreman:' + info.mineId) match = true;
+      if (match) {
+        matchedAny = true;
+        if (!p.slain) { p.slain = true; changed = true; }
+      }
+    }
+    // Broad proximity fallback ONLY when no explicit ID was supplied, matching at most the SINGLE closest eligible pin
+    if (!hasExplicitId && !matchedAny && Number.isFinite(info.x) && Number.isFinite(info.z)) {
+      let bestPin = null, bestD = Infinity;
+      for (const p of G.notePins) {
+        if (p.kind === 'treasure' || p.slain) continue;
+        const d = Math.hypot(p.x - info.x, p.z - info.z);
+        let ok = false;
+        if (info.zone === 'basement_boss') ok = p.sub === 'watchtower' && d < 65;
+        else if (info.zone === 'cave_boss') ok = p.sub === 'cave' && d < 220;
+        else if (isMarshal) ok = p.sub === 'marshal' && d < 120;
+        else if (isForeman) ok = p.sub === 'foreman' && d < 180;
+        else ok = p.kind === 'miniboss' && d < 45;
+        if (ok && d < bestD) { bestD = d; bestPin = p; }
+      }
+      if (bestPin) {
+        markSlain(bestPin.id);
+        bestPin.slain = true;
+        changed = true;
+      }
     }
   }
   // 4) Backfill the cleared landmark pin even if the player slew the boss without having read a note first
@@ -607,6 +735,13 @@ const mod = {
   populate: () => {
     planStashes();
     if (!G.lootedStashes) G.lootedStashes = new Set();
+    // Reconcile any stash saved with an empty W.loot entry
+    for (const st of state.stashes) {
+      const saved = W.loot?.[st.id];
+      if (!G.lootedStashes.has(st.id) && Array.isArray(saved) && saved.length === 0) {
+        markStashLooted(st, true);
+      }
+    }
     // remove emptied treasure stashes and sync all slain boss/mini-boss landmarks onto the map
     if (syncSlainBossPins()) G.syncCompass?.();
     const px = P.pos?.x ?? 0, pz = P.pos?.z ?? 0;
@@ -652,6 +787,13 @@ const mod = {
   },
   clear: () => {
     clearVisuals();
+    for (const st of state.stashes) {
+      st.cont = null;
+      if (W.loot) delete W.loot[st.id];
+      if (W.lootAt) delete W.lootAt[st.id];
+    }
+    state.stashes = [];
+    state.seed = -1;
   },
 };
 

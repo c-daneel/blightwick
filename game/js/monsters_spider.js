@@ -1,13 +1,34 @@
 // Spiders: small hunters that come out of the dark woods and ruins in packs, and a giant brood-mother in a webbed lair.
 // Eight legs, each a two-bone IK chain planted on the terrain with an alternating-tetrapod gait (L1 R2 L3 R4 / R1 L2 R3 L4).
-import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
-import { scene, addLight } from './gfx.js';
-import { W, groundH, terrainH, rawH, surfaceH, rayCast, caveRay, inCaveAt, losClear, sameRealm, forestAt, roadDist, treesNear, isWater, holeAt, addCol, addFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, addShortcutPair } from './world.js';
+import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng, claimBossBar, releaseBossBar } from './core.js';
+import { scene, addLight, MATS, psx, TEX } from './gfx.js';
+import { W, groundH, terrainH, rawH, surfaceH, moveCircle, rayCast, caveRay, inCaveAt, losClear, sameRealm, forestAt, roadDist, treesNear, isWater, holeAt, addCol, removeCol, addFloor, removeFloor, addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, occMark, occAt, clearMark, addShortcutPair, dropOwner, useCtx, OWN, B, R, CY, STYLE, OWNG } from './world.js';
 import { Cave } from './caves.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
-import { AS, makeGeo, makeRig, ik2, step, shove, flat, splash, dust, FX, webPlayer, orbWeb, WEBMAT, SHEETMAT, Deco, prims, lootCont, addCorpse, slain, markSlain, night, vn, ns, addWhite, MAT } from './monsters_lib.js';
-import { MATS, psx, TEX } from './gfx.js';
+import { AS, makeGeo, makeRig, ik2, step, shove, flat, splash, dust, FX, webPlayer, clearWeb, orbWeb, WEBMAT, SHEETMAT, Deco, prims, lootCont, addCorpse, slain, markSlain, night, vn, addWhite } from './monsters_lib.js';
+const _sref = { x: 0, z: 0 };
+function spiderFloor(s, x, z, refY = s.y) {
+  if (s.inCave) {
+    const fy = S.cave?.floorAt(x, z, refY + 1.0);
+    return fy !== null && fy !== undefined ? fy : refY;
+  }
+  return groundH(x, z, refY);
+}
+function broodmotherLoot() {
+  return lootCont([
+    { t: 'widowfang', q: 1 },
+    { t: 'silkcloak', q: 1 },
+    { t: 'ring_widow', q: 1 },
+    { t: 'neck_gossamer', p: 0.7 },
+    { table: 'silkwood', n: 3 },
+    { t: 'poultice', q: 4 },
+    { t: 'herbs', q: 5 },
+    { t: 'bandage', q: 5 },
+    { t: 'oil', q: 2 },
+    { t: 'wine', q: 2 },
+  ], (W.seed ^ 0x51d) >>> 0, 7, 7);
+}
 
 const GEO = {};
 const ICHOR = [0.55, 0.6, 0.38];
@@ -70,8 +91,8 @@ export class Spider {
     this.home = home; this.monster = true;
     this.rig = makeRig(giant ? 'spider' : 'spiderS', geo(kind), scale);
     this.name = giant ? 'The Brood-Mother' : spitter ? 'Silk-Spitter Weaver' : lairGuard ? 'Brood-Guard Spider' : kind === 'black' ? 'Black spider' : kind === 'pale' ? 'Pale spider' : 'Wolf spider';
-    this.pos = new THREE.Vector3(x, 0, z);
-    this.y = initY !== null ? initY : groundH(x, z);
+    this.y = initY !== null ? initY : spiderFloor(this, x, z, home?.y ?? 0);
+    this.pos = new THREE.Vector3(x, this.y, z);
     this.yaw = Math.random() * 6.28;
     this.vx = 0; this.vz = 0; this.vy = 0; this.air = false; this.ay = 0;
     this.hp = this.maxHp = giant ? 2350 : spitter ? Math.round(145 + scale * 280) : lairGuard ? Math.round(160 + scale * 320) : 14 + scale * 20;
@@ -87,20 +108,20 @@ export class Spider {
   }
   placeFeet() {
     const m = this.rig.mesh; m.position.set(this.pos.x, this.y, this.pos.z); m.rotation.set(0, this.yaw, 0); m.updateMatrixWorld(true);
-    for (const l of this.legs) { _w.copy(l.L.foot).applyMatrix4(m.matrixWorld); _w.y = groundH(_w.x, _w.z, this.y); l.plant.copy(_w); l.cur.copy(_w); l.stepping = false; }
+    for (const l of this.legs) { _w.copy(l.L.foot).applyMatrix4(m.matrixWorld); _w.y = spiderFloor(this, _w.x, _w.z, this.y); l.plant.copy(_w); l.cur.copy(_w); l.stepping = false; }
   }
   get scale() { return this.rig.scale; }
 
   takeHit(dmg, poise, from, o = {}) {
     if (this.dead || G.t === this.lastHit) return; this.lastHit = G.t;
-    if (this.giant && !this.active) this.wake();
     const effArm = (this.armor || 0) * (1 - clamp(o.ap || 0, 0, 1));
     dmg = Math.max(1, dmg * (1 - effArm));
     this.hp -= dmg; G.spawnDmg?.(this, dmg, { crit: o.back || o.head || o.crit, label: o.crit ? 'Crit' : '' });
     splash(this.pos.x, this.y + 0.5 * this.scale / 0.3 * (this.giant ? 0.3 : 1), this.pos.z, this.giant ? 14 : 7, ICHOR, 3, this.giant ? 0.1 : 0.06);
     sfx.flesh(o.heavy);
-    this.alert = true; if (this.grp) this.grp.alert = true;
     if (this.hp <= 0) { this.die(from); return; }
+    if (this.giant && !this.active) this.wake();
+    this.alert = true; if (this.grp) this.grp.alert = true;
     // Brood-Mother Phase 2 (< 55% HP): frenzy, faster combos, 3-way web volleys, and brood reinforcement
     if (this.giant && !this.p2 && this.hp < this.maxHp * 0.55) {
       this.p2 = true;
@@ -113,10 +134,16 @@ export class Spider {
         const liveG = S.spiders.filter((s) => s.silkWood && !s.dead && flat(s.pos.x, s.pos.z, this.pos.x, this.pos.z) < 28).length;
         const addN = Math.max(0, 3 - liveG);
         for (let k = 0; k < addN; k++) {
-          const a = Math.random() * 6.28, dd = 4 + Math.random() * 4.5;
-          const sx = this.pos.x + Math.cos(a) * dd, sz = this.pos.z + Math.sin(a) * dd;
-          if (!this.inCave && isWater(sx, sz)) continue;
-          const sy = this.inCave ? (S.cave?.floorAt(sx, sz, this.y + 1.2) ?? this.y) : groundH(sx, sz);
+          let sx = this.pos.x, sz = this.pos.z, sy = this.y, ok = false;
+          for (let tr = 0; tr < 8; tr++) {
+            const a = Math.random() * 6.28, dd = 4 + Math.random() * 4.5;
+            const tx = this.pos.x + Math.cos(a) * dd, tz = this.pos.z + Math.sin(a) * dd;
+            if (!this.inCave && isWater(tx, tz)) continue;
+            const ty = this.inCave ? (S.cave?.floorAt(tx, tz, this.y + 1.2) ?? null) : groundH(tx, tz);
+            if (this.inCave && (ty === null || (S.cave && S.cave.sdf(tx, ty + 0.8, tz) >= -0.5))) continue;
+            sx = tx; sz = tz; sy = ty; ok = true; break;
+          }
+          if (!ok) continue;
           const spKind = k === 0 ? 'pale' : 'black';
           const sp = new Spider(sx, sz, spKind, 0.44 + Math.random() * 0.08, { ...lairNest, inCave: this.inCave }, sy);
           sp.grp = this.grp; sp.alert = true; lairNest.alive.push(sp); S.spiders.push(sp);
@@ -139,27 +166,17 @@ export class Spider {
   }
   wake() {
     if (this.active || this.dead) return; this.active = true; this.alert = true; this.state = 'chase'; this.stT = 0; this.cd = 1.4;
-    sfx.zalert(this.pos); sfx.bossMusic(true); msg('The Brood-Mother descends', '#c9b27a'); G.bossBar = this;
+    sfx.zalert(this.pos); msg('The Brood-Mother descends', '#c9b27a'); claimBossBar(this, { music: true, prio: 3 });
     if (this.grp) this.grp.alert = true;
   }
   die(from) {
-    this.dead = true; this.state = 'dead'; this.stT = 0; this.vx = this.vz = 0; this.hp = 0;
+    this.dead = true; this.active = false; this.alert = false; this.state = 'dead'; this.stT = 0; this.vx = this.vz = 0; this.hp = 0;
     sfx.zdie(this.pos); splash(this.pos.x, this.y + 0.3, this.pos.z, this.giant ? 30 : 10, ICHOR, 4);
     if (this.giant) {
-      sfx.bossMusic(false); sfx.victory(); msg('The Brood-Mother is slain — her silk hoard lies open', '#e0c070'); G.showVictory?.('The Brood-Mother', 1000); if (G.bossBar === this) G.bossBar = null; markSlain('broodmother'); G.clearBossMarker?.({ kind: 'spider', x: this.pos.x, z: this.pos.z });
-      const cont = lootCont([
-        { t: 'widowfang', q: 1 },
-        { t: 'silkcloak', q: 1 },
-        { t: 'ring_widow', q: 1 },
-        { t: 'neck_gossamer', p: 0.7 },
-        { table: 'silkwood', n: 3 },
-        { t: 'poultice', q: 4 },
-        { t: 'herbs', q: 5 },
-        { t: 'bandage', q: 5 },
-        { t: 'oil', q: 2 },
-        { t: 'wine', q: 2 },
-      ], (W.seed ^ 0x51d) >>> 0, 7, 7);
-      this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, "Brood-Mother's Silk Hoard", cont, this.rig, true);
+      releaseBossBar(this); sfx.victory(); msg('The Brood-Mother is slain — her silk hoard lies open', '#e0c070'); G.showVictory?.('The Brood-Mother', 1000); markSlain('broodmother'); G.clearBossMarker?.({ kind: 'spider', x: this.pos.x, z: this.pos.z });
+      const cont = broodmotherLoot();
+      G.corpses = G.corpses.filter((k) => k.id !== 'boss:broodmother');
+      this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, "Brood-Mother's Silk Hoard", cont, this.rig, true, 'boss:broodmother');
       S.giantCont = { x: this.pos.x, y: this.y, z: this.pos.z, cont };
     } else if (this.silkWood && (this.inCave || Math.random() < 0.62)) {
       const seed = (((Math.round(this.pos.x * 13) ^ Math.round(this.pos.z * 31) ^ (G.t * 97 | 0)) >>> 0) || 1);
@@ -177,7 +194,7 @@ export class Spider {
 
   // ---------------- brains ----------------
   think(dt) {
-    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz), sc = this.scale;
+    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz);
     let tx = 0, tz = 0, spd = 0, face = null;
     const toP = Math.atan2(dx, dz), pv = !P.dead && G.mode === 'play';
     if (this.state === 'dead') return;
@@ -193,11 +210,12 @@ export class Spider {
         this.alert = true; if (this.grp) this.grp.alert = true; if (!this.giant) sfx.zip && sfx.zip(this.pos);
       }
     }
-    if (this.grp && this.grp.alert && !this.alert && realmOk && d < 36 && dyP < 7 && this.state !== 'return' && (!this.giant || losClear(this.pos.x, this.y + 1.4, this.pos.z, P.pos.x, P.y + 1, P.pos.z))) this.alert = true;
-    if (this.giant && this.alert && !this.active) this.wake();
-    if (!pv && this.alert && this.state !== 'stagger') {
+    if (pv && this.grp && this.grp.alert && !this.alert && realmOk && d < 36 && dyP < 7 && this.state !== 'return' && (!this.giant || losClear(this.pos.x, this.y + 1.4, this.pos.z, P.pos.x, P.y + 1, P.pos.z))) this.alert = true;
+    if (this.giant && this.alert && !this.active && pv) this.wake();
+    if (!pv && (this.alert || (this.grp && this.grp.alert)) && this.state !== 'stagger') {
       this.alert = false; this.state = 'idle'; this.stT = 0; this.launched = false; this.landed = false; this.combo = 0;
-      if (this.giant) { this.active = false; if (this.grp) this.grp.alert = false; if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false); }
+      if (this.grp) this.grp.alert = false;
+      if (this.giant) { this.active = false; releaseBossBar(this); }
     }
     this.stT += dt; this.cd -= dt; this.spitCd = (this.spitCd || 0) - dt;
     switch (this.state) {
@@ -222,11 +240,17 @@ export class Spider {
           if (this.home && ((dHome > leash && d > 12) || dHome > hardLeash || (d > 48 && dHome > 14) || !realmOk)) { this.state = 'return'; this.stT = 0; break; }
           if (this.cd <= 0) {
             if (d < 4.8) { this.attack(Math.random() < 0.55 ? 'bite' : 'stomp'); break; }
-            if (d < 16 && Math.random() < (this.p2 ? 0.80 : 0.72)) { this.attack('pounce'); break; }
+            if (d < 16 && Math.random() < dt * (this.p2 ? 2.4 : 1.8)) { this.attack('pounce'); break; }
             if (d < 28 && this.spitCd <= 0 && Math.random() < dt * 0.65) { this.spitCd = this.p2 ? 9.5 + Math.random() * 4.5 : 13 + Math.random() * 5; this.attack('spit'); break; }
           }
           tx = dx; tz = dz; spd = d > 2.8 ? this.spd : 0;
         } else {
+          const dHome = this.home ? flat(this.pos.x, this.pos.z, this.home.x, this.home.z) : 0;
+          if (!realmOk || d > 42 || dHome > (this.inCave ? 28 : 48)) {
+            this.alert = false; if (this.grp) this.grp.alert = false;
+            this.state = 'idle'; this.stT = 0; this.goal = this.home ? [this.home.x, this.home.z] : null; this.burst = 2.0;
+            break;
+          }
           const wary = !this.silkWood && P.torchLit && d < 6;
           const want = wary ? 3.1 : (this.spitter && this.spitCd <= 0) ? 6.5 : 0.55 + this.rad;
           if (!wary && d < 1.25 + this.rad && this.cd <= 0) { this.attack('bite'); break; }
@@ -250,16 +274,18 @@ export class Spider {
         // Settle cleanly at lair (wider radius so dense Silk Wood trees near home never snag her)
         if (dHome < 4.5 || (this.stT > 14 && d > 22 && dHome < 12)) {
           this.state = 'idle'; this.stT = 0; this.alert = false; this.active = false;
+          if (this.hp >= this.maxHp * 0.55) { this.p2 = false; this.spd = 5.8; }
           if (this.grp) this.grp.alert = false;
-          if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false);
+          releaseBossBar(this);
           break;
         }
         // Failsafe if player fled far away and a tree/rock snags her path back to the lair
         if (this.stT > 18 && d > 45) {
-          this.pos.x = h.x; this.pos.z = h.z; this.y = h.y ?? groundH(h.x, h.z, this.y); this.placeFeet();
+          this.pos.x = h.x; this.pos.z = h.z; this.y = spiderFloor(this, h.x, h.z, h.y ?? this.y); this.pos.y = this.y; this.placeFeet();
+          this.hp = this.maxHp; this.p2 = false; this.spd = 5.8;
           this.state = 'idle'; this.stT = 0; this.alert = false; this.active = false;
           if (this.grp) this.grp.alert = false;
-          if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false);
+          releaseBossBar(this);
           break;
         }
         // Re-engage cleanly once player comes back in range (only when inside leash or player walks right up to her)
@@ -327,7 +353,7 @@ export class Spider {
         else { this.raiseK = damp(this.raiseK, -0.2, 22, dt); this.rearK = damp(this.rearK, 0, 12, dt); }
         if (!this.hitDone && t > 0.84) {
           this.hitDone = true; const px = this.pos.x + fx * 1.8 * sc, pz = this.pos.z + fz * 1.8 * sc; dust(px, this.y, pz, 12, 1.5); G.shock?.(px, this.y, pz); CAM.shake = Math.max(CAM.shake, 0.34); sfx.slam();
-          if (flat(P.pos.x, P.pos.z, px, pz) < 3.2) hurtPlayer(this.p2 ? 50 : 46, this.pos, { heavy: true, bleed: 0.28 });
+          if (flat(P.pos.x, P.pos.z, px, pz) < 3.2 && Math.abs(P.y - this.y) < 2.2) hurtPlayer(this.p2 ? 50 : 46, this.pos, { heavy: true, bleed: 0.28 });
         }
         if (t > 1.5) { this.state = 'chase'; this.stT = 0; this.cd = this.p2 ? 0.65 + Math.random() * 0.6 : 0.85 + Math.random() * 0.8; }
         break;
@@ -349,7 +375,7 @@ export class Spider {
         }
         if (this.landed) {
           this.landed = false; this.launched = false;
-          if (!this.hitDone) { this.hitDone = true; if (flat(P.pos.x, P.pos.z, this.pos.x, this.pos.z) < this.rad + (g ? 1.9 : this.silkWood ? 1.0 : 0.8)) hurtPlayer(g ? (this.p2 ? 56 : 52) : this.silkWood ? 28 : 8, this.pos, { heavy: g || this.silkWood, bleed: g ? 0.35 : this.silkWood ? 0.2 : 0 }); if (g) { dust(this.pos.x, this.y, this.pos.z, 12, 2.2); G.shock?.(this.pos.x, this.y, this.pos.z); CAM.shake = Math.max(CAM.shake, 0.36); sfx.slam(); } }
+          if (!this.hitDone) { this.hitDone = true; if (flat(P.pos.x, P.pos.z, this.pos.x, this.pos.z) < this.rad + (g ? 1.9 : this.silkWood ? 1.0 : 0.8) && Math.abs(P.y - this.y) < 2.2) hurtPlayer(g ? (this.p2 ? 56 : 52) : this.silkWood ? 28 : 8, this.pos, { heavy: g || this.silkWood, bleed: g ? 0.35 : this.silkWood ? 0.2 : 0 }); if (g) { dust(this.pos.x, this.y, this.pos.z, 12, 2.2); G.shock?.(this.pos.x, this.y, this.pos.z); CAM.shake = Math.max(CAM.shake, 0.36); sfx.slam(); } }
           this.state = g ? 'recover' : 'back'; this.stT = 0; this.stDur = this.p2 ? 0.45 : 0.6; this.cd = g ? (this.p2 ? 0.85 : 1.05) : 1.25;
         } else if (t > (g ? 2.4 : 1.6)) {
           // safety timeout so pounce/leap can never hang if terrain or lag interrupts landing
@@ -384,19 +410,37 @@ export class Spider {
     if (this.dead) { this.stT += dt; this.curl = Math.min(1, this.curl + dt * 2.2); this.vx = this.vz = 0; }
     // move
     if (this.air) {
+      const ox = this.pos.x, oz = this.pos.z;
+      const colRad = this.giant ? 1.0 : 0.3 * this.scale / 0.3, colH = this.giant ? 2.0 : 0.8;
       this.vy -= 9.8 * dt; this.pos.x += this.vx * dt; this.pos.z += this.vz * dt; this.ay += this.vy * dt;
+      _sref.x = ox; _sref.z = oz;
+      moveCircle(this.pos, colRad, this.y + Math.max(0, this.ay), colH, _sref);
+      if (this.inCave && S.cave) {
+        if (S.cave.sdf(this.pos.x, this.y + Math.max(0.5, this.ay + 0.6), this.pos.z) > -0.25) {
+          this.pos.x = ox; this.pos.z = oz; this.vx *= -0.2; this.vz *= -0.2;
+        }
+        if (this.ay > 0 && S.cave.sdf(this.pos.x, this.y + this.ay + colH * 0.7, this.pos.z) > -0.15) {
+          this.ay = Math.max(0, this.ay - Math.max(0, this.vy * dt));
+          if (this.vy > 0) this.vy = 0;
+        }
+      }
       this.tuck = damp(this.tuck, 1, 10, dt);
-      const gy = groundH(this.pos.x, this.pos.z, this.y);
-      if (this.y + this.ay <= gy && this.vy < 0) {
+      const gy = spiderFloor(this, this.pos.x, this.pos.z, this.y);
+      if (this.y + this.ay <= gy && this.vy <= 0) {
         this.air = false; this.ay = 0; this.vy = 0; this.y = gy;
         if (this.state === 'pounce' || this.state === 'leap') this.landed = true;
         this.vx *= 0.2; this.vz *= 0.2; this.placeFeetSoft();
       }
     } else {
       this.tuck = damp(this.tuck, 0, 8, dt);
-      if (Math.abs(this.vx) + Math.abs(this.vz) > 0.01) step(this, this.vx, this.vz, dt, this.giant ? 1.0 : 0.3 * this.scale / 0.3, this.giant ? 2 : 0.8);
-      this.y = damp(this.y, groundH(this.pos.x, this.pos.z, this.y), 14, dt);
+      if (Math.abs(this.vx) + Math.abs(this.vz) > 0.01) {
+        const ox = this.pos.x, oz = this.pos.z;
+        step(this, this.vx, this.vz, dt, this.giant ? 1.0 : 0.3 * this.scale / 0.3, this.giant ? 2 : 0.8);
+        if (this.inCave && S.cave && S.cave.sdf(this.pos.x, this.y + 0.8, this.pos.z) > -0.2) { this.pos.x = ox; this.pos.z = oz; }
+      }
+      this.y = damp(this.y, spiderFloor(this, this.pos.x, this.pos.z, this.y), 14, dt);
     }
+    this.pos.y = this.y;
     if (far) return;
     this.animate(dt);
   }
@@ -425,7 +469,7 @@ export class Spider {
     const thr = (this.giant ? 0.55 : 0.5) * sc, stepDur = clamp((this.giant ? 0.32 : 0.16) / (1 + spd / (6 * sc)), 0.07, 0.32);
     const busy = [false, false]; for (const l of this.legs) if (l.stepping) busy[l.L.group] = true;
     for (const l of this.legs) {
-      _w.copy(l.L.foot).applyMatrix4(mw); _w.x += this.vx * lead; _w.z += this.vz * lead; _w.y = groundH(_w.x, _w.z, this.y);
+      _w.copy(l.L.foot).applyMatrix4(mw); _w.x += this.vx * lead; _w.z += this.vz * lead; _w.y = spiderFloor(this, _w.x, _w.z, this.y);
       if (this.air || dead > 0) { l.cur.copy(_w); continue; }
       if (!l.stepping) {
         const dd = l.plant.distanceTo(_w);
@@ -483,22 +527,33 @@ function updateShots(dt) {
     const ax = s.p.x, ay = s.p.y, az = s.p.z;
     s.v.y -= 9.8 * dt; s.p.addScaledVector(s.v, dt); s.m.position.copy(s.p); s.m.scale.setScalar(1 + Math.sin(s.t * 30) * 0.15);
     if (Math.random() < 0.6) FX.bits.emit(s.p.x, s.p.y, s.p.z, 0, -0.2, 0, 0.4, 0.06, 0.03, [0.9, 0.9, 0.85], null, 0.8).fl = -999;
-    const dx = P.pos.x - s.p.x, dz = P.pos.z - s.p.z, dy = P.y + 0.9 - s.p.y;
+    const inC = inCaveAt(ax, az, ay - 0.6);
+    let wf = rayCast(ax, ay, az, s.p.x, s.p.y, s.p.z);
+    if (LIVE_CAVES.length && (inC || ay < terrainH(ax, az) - 0.5)) {
+      const cf = caveRay(ax, ay, az, s.p.x, s.p.y, s.p.z, 0.05);
+      if (cf < wf) wf = cf;
+    }
     let done = false;
-    if (dx * dx + dz * dz + dy * dy < 0.85 * 0.85) {
-      const r = hurtPlayer(s.dmg || 4, s.src, { bleed: 0, infect: (s.dmg || 4) >= 12 ? 0.12 : 0 });
-      if (r === 'hit' || r === 'break') { webPlayer(3.2); msg('Webbed! Roll to tear free', '#d8d8c8'); }
-      done = true;
+    if (!P.dead) {
+      const segD = Math.hypot(s.p.x - ax, s.p.y - ay, s.p.z - az);
+      const steps = Math.max(1, Math.ceil(segD / 0.2));
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps;
+        if (u > wf) break;
+        const px = lerp(ax, s.p.x, u), py = lerp(ay, s.p.y, u), pz = lerp(az, s.p.z, u);
+        const dx = P.pos.x - px, dz = P.pos.z - pz, dy = P.y + 0.9 - py;
+        if (dx * dx + dz * dz + dy * dy < 0.85 * 0.85) {
+          s.p.set(px, py, pz);
+          const r = hurtPlayer(s.dmg || 4, s.src, { bleed: 0, infect: (s.dmg || 4) >= 12 ? 0.12 : 0 });
+          if (r === 'hit' || r === 'break') { webPlayer(3.2); msg('Webbed! Roll to tear free', '#d8d8c8'); }
+          done = true;
+          break;
+        }
+      }
     }
     if (!done) {
-      const inC = inCaveAt(ax, az, ay - 0.6);
-      let f = rayCast(ax, ay, az, s.p.x, s.p.y, s.p.z);
-      if (LIVE_CAVES.length && (inC || ay < terrainH(ax, az) - 0.5)) {
-        const cf = caveRay(ax, ay, az, s.p.x, s.p.y, s.p.z, 0.05);
-        if (cf < f) f = cf;
-      }
-      if (f < 1) {
-        s.p.set(lerp(ax, s.p.x, f), lerp(ay, s.p.y, f), lerp(az, s.p.z, f));
+      if (wf < 1) {
+        s.p.set(lerp(ax, s.p.x, wf), lerp(ay, s.p.y, wf), lerp(az, s.p.z, wf));
         done = true;
       } else {
         const gy = groundH(s.p.x, s.p.z, s.p.y);
@@ -608,9 +663,27 @@ export function planSpiders() {
   }
 }
 
+function markOcc(x0, z0, x1, z1) {
+  if (!S.occOwner) S.occOwner = {};
+  const prev = { B, R, CY, own: OWN, style: STYLE, group: OWNG };
+  useCtx({ B, R, CY, own: S.occOwner, style: STYLE, group: OWNG });
+  occMark(x0, z0, x1, z1);
+  useCtx(prev);
+}
+
 function cleanupLairAssets() {
-  for (const m of S.deco) { scene.remove(m); m.geometry?.dispose?.(); }
-  S.deco.length = 0; S.conts.length = 0;
+  for (const m of S.deco) {
+    scene.remove(m);
+    m.traverse((o) => { if (o.isMesh && !o.userData.sharedGeo) o.geometry?.dispose?.(); });
+  }
+  S.deco.length = 0;
+  if (S.conts.length) {
+    const ids = new Set(S.conts.map((c) => c.id).filter(Boolean));
+    const conts = new Set(S.conts.map((c) => c.cont));
+    G.corpses = G.corpses.filter((k) => !conts.has(k.cont) && (!k.id || !ids.has(k.id)));
+    S.conts.length = 0;
+  }
+  if (S.occOwner) { dropOwner(S.occOwner); S.occOwner = null; }
   if (S.caveHole) { removeTerrainHole(S.caveHole); S.caveHole = null; }
   if (S.cave) {
     const i = LIVE_CAVES.indexOf(S.cave); if (i >= 0) LIVE_CAVES.splice(i, 1);
@@ -619,9 +692,9 @@ function cleanupLairAssets() {
   }
   for (const l of S.lights) { const i = G.lights.indexOf(l); if (i >= 0) G.lights.splice(i, 1); }
   S.lights.length = 0;
-  for (const c of S.cols) { const i = W.cols.indexOf(c); if (i >= 0) W.cols.splice(i, 1); }
+  for (const c of S.cols) removeCol(c);
   S.cols.length = 0;
-  for (const f of S.floors) { const i = W.floors.indexOf(f); if (i >= 0) W.floors.splice(i, 1); }
+  for (const f of S.floors) removeFloor(f);
   S.floors.length = 0;
   for (const sp of S.spawns) { const i = W.spawns.indexOf(sp); if (i >= 0) W.spawns.splice(i, 1); }
   S.spawns.length = 0;
@@ -629,7 +702,7 @@ function cleanupLairAssets() {
 }
 
 // Physical 3D iron-bound loot chest placed in shacks, ruins & Spider Cave larder
-function addSilkChest(dec, x, y, z, ry, name, seed, bonusGear = false) {
+function addSilkChest(dec, x, y, z, ry, name, seed, bonusGear = false, id = null) {
   const pr = prims();
   const c = Math.cos(ry), s = Math.sin(ry);
   const put = (geo, lx, ly, lz, sx, sy, sz, col, tile) => {
@@ -643,7 +716,7 @@ function addSilkChest(dec, x, y, z, ry, name, seed, bonusGear = false) {
     ? [{ table: 'silkwood', n: 4 }, { t: 'poultice', q: 2 }, { t: 'oil', q: 2 }]
     : [{ table: 'silkwood', n: 2 }, { table: 'silkwood', n: 1, p: 0.7 }, { t: 'herbs', q: 2, p: 0.6 }];
   const cont = lootCont(spec, seed >>> 0, 6, 5);
-  S.conts.push({ x, y, z, cont, name });
+  S.conts.push({ x, y, z, cont, name, id });
 }
 
 // Egg-sac cluster (luminous pale-olive pulsing silk pods)
@@ -657,7 +730,7 @@ function eggCluster(dec, x, y, z, r, n = 4) {
 }
 
 // Dilapidated woodcutter/trapper shack draped in spider-silk with an open walkable doorway & Silk Wood chest inside
-function buildDilapidatedShack(dec, grp, x, z, ry, r, seed) {
+function buildDilapidatedShack(dec, grp, x, z, ry, r, seed, idx = 0) {
   const pr = prims();
   const cs = Math.cos(ry), sn = Math.sin(ry);
   const W2 = 2.5, D2 = 2.1, H = 2.65;
@@ -703,7 +776,7 @@ function buildDilapidatedShack(dec, grp, x, z, ry, r, seed) {
   orbWeb(grp, w1[0], w1[1], w1[2], w2[0], w2[1], w2[2], SHEETMAT);
   // Loot chest tucked against the back wall + egg sacs & bone scraps
   const ch = pt(-0.6, 0.12, -D2 + 0.65);
-  addSilkChest(dec, ch[0], ch[1], ch[2], ry, 'Abandoned Trapper Chest', seed, false);
+  addSilkChest(dec, ch[0], ch[1], ch[2], ry, 'Abandoned Trapper Chest', seed, false, 'silk:shack:' + idx);
   const eg = pt(1.5, 0.12, -D2 + 0.7);
   eggCluster(dec, eg[0], eg[1], eg[2], r, 4);
   // Eerie faint pale-green/amber porch lantern light so shacks beckon through the dark Silk Wood
@@ -713,13 +786,20 @@ function buildDilapidatedShack(dec, grp, x, z, ry, r, seed) {
   const sp = pt(0.5, 0, D2 + 2.8);
   const spObj = { x: sp[0], z: sp[2], y: groundH(sp[0], sp[2]), zone: 'silkwood', next: 0, indoor: false };
   W.spawns.push(spObj); S.spawns.push(spObj);
-  occMark(x - 4.2, z - 4.2, x + 4.2, z + 4.2);
+  markOcc(x - 4.2, z - 4.2, x + 4.2, z + 4.2);
+  clearMark(x, z, 5.5);
 }
 
 // Overgrown crumbling stone archway ruin draped in webs with a mossy relic coffer
-function buildSilkRuin(dec, grp, x, z, ry, r, seed) {
-  const pr = prims(), y = groundH(x, z);
+function buildSilkRuin(dec, grp, x, z, ry, r, seed, idx = 0) {
+  const pr = prims();
   const cs = Math.cos(ry), sn = Math.sin(ry);
+  let y = -1e9, lo = 1e9;
+  for (const [lx, lz] of [[0, 0], [-2.7, -2.4], [2.7, -2.4], [2.7, 2.4], [-2.7, 2.4]]) {
+    const th = groundH(x + lx * cs + lz * sn, z - lx * sn + lz * cs);
+    if (th > y) y = th;
+    if (th < lo) lo = th;
+  }
   const pt = (lx, ly, lz) => [x + lx * cs + lz * sn, y + ly, z - lx * sn + lz * cs];
   const box = (lx, ly, lz, sx, sy, sz, col, tile, rx = 0, rz = 0, colW = false) => {
     const p = pt(lx, ly, lz);
@@ -727,6 +807,9 @@ function buildSilkRuin(dec, grp, x, z, ry, r, seed) {
     if (colW) S.cols.push(addCol(p[0], p[2], sx * 0.5, sz * 0.5, ry, y - 1, y + sy + 1));
   };
   const st = [0.50, 0.54, 0.48], dk = [0.42, 0.45, 0.40];
+  // Solid stone foundation skirt buried below lowest corner so ruins never float on slopes
+  const fH = Math.max(0.8, (y + 0.02) - (lo - 0.8));
+  box(0, 0.02 - fH * 0.5, 0, 5.6, fH, 5.0, dk, 21);
   // Mossy flagstone plinth
   box(0, 0.08, 0, 5.4, 0.22, 4.8, dk, 21);
   S.floors.push(addFloor(x, z, 2.7, 2.4, ry, y + 0.18));
@@ -747,13 +830,14 @@ function buildSilkRuin(dec, grp, x, z, ry, r, seed) {
   orbWeb(grp, b1[0], b1[1], b1[2], b2[0], b2[1], b2[2]);
   // Central mossy stone coffer with Silk Wood loot + egg sacs
   const ch = pt(0, 0.18, -0.4);
-  addSilkChest(dec, ch[0], ch[1], ch[2], ry, 'Web-Choked Ruin Coffer', seed, false);
+  addSilkChest(dec, ch[0], ch[1], ch[2], ry, 'Web-Choked Ruin Coffer', seed, false, 'silk:ruin:' + idx);
   const eg = pt(-1.2, 0.18, -1.0);
   eggCluster(dec, eg[0], eg[1], eg[2], r, 4);
   const sp = pt(0, 0, 3.0);
   const spObj = { x: sp[0], z: sp[2], y: groundH(sp[0], sp[2]), zone: 'silkwood', next: 0, indoor: false };
   W.spawns.push(spObj); S.spawns.push(spObj);
-  occMark(x - 3.8, z - 3.8, x + 3.8, z + 3.8);
+  markOcc(x - 3.8, z - 3.8, x + 3.8, z + 3.8);
+  clearMark(x, z, 5.0);
 }
 
 export function dressSpiders() {
@@ -816,7 +900,7 @@ export function dressSpiders() {
         return cave.floorAt(x, z, y + 0.5) ?? cave.floorAt(x, z, y - 1.2) ?? cave.floorAt(x, z, y - 2.6) ?? y;
       },
     });
-    occMark(hx0 - 5, hz0 - 5, hx1 + 5, hz1 + 5);
+    markOcc(hx0 - 5, hz0 - 5, hx1 + 5, hz1 + 5);
     for (const l of cave.lights) S.lights.push(addLight(l.x, l.y, l.z, l.color, l.range, l.int, false));
 
     // Seamless mossy-boulder outcrop arch + left/right cut-lip boulders + slope scree following the actual descending approach spine
@@ -874,7 +958,8 @@ export function dressSpiders() {
       addRock(bx, rawH(bx, bz) - sc * 0.22, bz, sc * 1.25, sc * 0.72, sc, r() * 6.28, false);
     }
     const om = m.r + 4.0;
-    occMark(Math.min(hx0, Px) - om, Math.min(hz0, Pz) - om, Math.max(hx1, Px) + om, Math.max(hz1, Pz) + om);
+    markOcc(Math.min(hx0, Px) - om, Math.min(hz0, Pz) - om, Math.max(hx1, Px) + om, Math.max(hz1, Pz) + om);
+    clearMark(Px, Pz, om);
     // Hanging silk cobwebs framing the upper arch lintel (keeping the cavern doorway clearly visible) + eerie emerald entry glow
     const mlX = Px, mlZ = Pz, mlY = archP.y - archP.r * 0.55;
     orbWeb(grp, mlX - archP.px * 2.8, mlY + 3.6, mlZ - archP.pz * 2.8, mlX + archP.px * 2.8, mlY + 2.8, mlZ + archP.pz * 2.8, SHEETMAT);
@@ -899,15 +984,17 @@ export function dressSpiders() {
       const cx = a.x + 2.8, cz = a.z - 2.2, cy = cave.floorAt(cx, cz, a.y + 0.8) ?? a.y;
       cocoon(dec, cx, cy + 2.3, cz, r, true);
       const cc = lootCont([{ table: 'silkwood', n: 2 }, { t: 'poultice', q: 2 }], (W.seed ^ 0x4a7e) >>> 0, 5, 4);
-      S.conts.push({ x: cx, y: cy, z: cz, cont: cc, name: 'Cavern Silk Cocoon' });
+      S.conts.push({ x: cx, y: cy, z: cz, cont: cc, name: 'Cavern Silk Cocoon', id: 'silk:cocoon:ante' });
       // Register subterranean cave guard nest
       S.nests = S.nests.filter((n) => n.kind !== 'cave');
       S.nests.push({ x: a.x, y: a.y, z: a.z, kind: 'cave', inCave: true, n: 4, alive: [], next: 0, killed: 0, sp: 0 });
     }
+    let larderIdx = 0;
     for (const sp of cave.spots) {
       if (sp.kind !== 'loot') continue;
       const cy = cave.floorAt(sp.x, sp.z, sp.y + 0.8) ?? sp.y;
-      addSilkChest(dec, sp.x, cy, sp.z, r() * 6.28, 'Silk-Bound Larder Chest', (W.seed ^ 0x1a4d) >>> 0, true);
+      addSilkChest(dec, sp.x, cy, sp.z, r() * 6.28, 'Silk-Bound Larder Chest', (W.seed ^ (0x1a4d + larderIdx * 313)) >>> 0, true, 'silk:larder:' + larderIdx);
+      larderIdx++;
       eggCluster(dec, sp.x + 1.8, cy, sp.z + 1.2, r, 4);
       S.lights.push(addLight(sp.x, cy + 2.0, sp.z, 0xb8e07c, 11, 0.55, true));
     }
@@ -930,7 +1017,7 @@ export function dressSpiders() {
           const hy = cave.floorAt(hx, hz, b.y + 1.0) ?? b.y;
           cocoon(dec, hx, hy + 2.6, hz, r, true);
           const cc = lootCont([{ table: 'silkwood', n: 2 }, { t: 'poultice', q: 1, p: 0.7 }], (W.seed ^ (i * 1337 + 71)) >>> 0, 5, 4);
-          S.conts.push({ x: hx, y: hy, z: hz, cont: cc, name: 'Hollow Silk Cocoon' });
+          S.conts.push({ x: hx, y: hy, z: hz, cont: cc, name: 'Hollow Silk Cocoon', id: 'silk:cocoon:' + i });
         }
       }
       for (let i = 0; i < 16; i++) {
@@ -1004,7 +1091,7 @@ export function dressSpiders() {
       const a = r() * 6.28, x = t.x + Math.cos(a) * 0.95, z = t.z + Math.sin(a) * 0.95;
       cocoon(dec, x, t.y + 1.7 + r() * 1.5, z, r, true);
       const c = lootCont([{ table: 'silkwood', n: 2 }, { t: 'poultice', p: 0.6 }, { t: 'oil', p: 0.45 }], (W.seed ^ (i * 977)) >>> 0, 5, 4);
-      S.conts.push({ x, y: groundH(x, z), z, cont: c, name: 'Silk-wrapped body' });
+      S.conts.push({ x, y: groundH(x, z), z, cont: c, name: 'Silk-wrapped body', id: 'silk:body:' + i });
     }
     // Ground cocoons, egg clusters & bone piles scattered around the Silk Wood (never inside the cave entrance hole!)
     for (let i = 0; i < 6; i++) { const a = r() * 6.28, d = 6 + r() * 24, x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d; if (!isWater(x, z) && !holeAt(x, z)) cocoon(dec, x, groundH(x, z), z, r, false); }
@@ -1029,11 +1116,11 @@ export function dressSpiders() {
     };
     for (let i = 0; i < 3; i++) {
       const pt2 = trySpot(22, 52);
-      if (pt2) buildDilapidatedShack(dec, grp, pt2[0], pt2[1], r() * 6.283, r, (W.seed ^ (0x3a10 + i * 211)) >>> 0);
+      if (pt2) buildDilapidatedShack(dec, grp, pt2[0], pt2[1], r() * 6.283, r, (W.seed ^ (0x3a10 + i * 211)) >>> 0, i);
     }
     for (let i = 0; i < 2; i++) {
       const pt2 = trySpot(20, 48);
-      if (pt2) buildSilkRuin(dec, grp, pt2[0], pt2[1], r() * 6.283, r, (W.seed ^ (0x5c20 + i * 317)) >>> 0);
+      if (pt2) buildSilkRuin(dec, grp, pt2[0], pt2[1], r() * 6.283, r, (W.seed ^ (0x5c20 + i * 317)) >>> 0, i);
     }
   }
   const mesh = dec.build(MATS.A); S.deco.push(mesh);
@@ -1055,7 +1142,8 @@ function boneAt(dec, x, y, z, r) {
 function bone(dec, x, z, r) { boneAt(dec, x, groundH(x, z), z, r); }
 
 export function populateSpiders() {
-  for (const n of S.nests) { n.alive.length = 0; n.next = 0; n.killed = 0; }
+  if (S.spiders.length) clearSpiders();
+  for (const n of S.nests) { n.alive.length = 0; n.next = 0; n.killed = 0; n.grp = null; }
   if (S.lair && !slain('broodmother')) {
     const bs = S.cave?.bossSpot;
     const gx = bs ? bs.x : S.lair.x, gz = bs ? bs.z : S.lair.z, gy = bs ? bs.y : null;
@@ -1064,15 +1152,31 @@ export function populateSpiders() {
     g.grp = { alert: false }; S.giant = g; S.spiders.push(g);
     const caveNest = S.nests.find((n) => n.kind === 'cave'); if (caveNest) caveNest.grp = g.grp;
   }
-  const conts = [...S.conts]; if (S.giantCont && slain('broodmother')) conts.push({ ...S.giantCont, name: "Brood-Mother's remains" });
-  for (const c of conts) { G.corpses = G.corpses.filter((k) => k.cont !== c.cont); addCorpse(c.x, c.y, c.z, c.name, c.cont, null, true); }
+  const conts = [...S.conts];
+  if (S.lair && slain('broodmother')) {
+    const bs = S.cave?.bossSpot;
+    const hx = S.giantCont ? S.giantCont.x : (bs ? bs.x : S.lair.x);
+    const hz = S.giantCont ? S.giantCont.z : (bs ? bs.z : S.lair.z);
+    const hy = S.giantCont ? S.giantCont.y : (bs ? bs.y : groundH(hx, hz));
+    const cont = S.giantCont ? S.giantCont.cont : broodmotherLoot();
+    S.giantCont = { x: hx, y: hy, z: hz, cont };
+    conts.push({ x: hx, y: hy, z: hz, cont, name: "Brood-Mother's Silk Hoard", id: 'boss:broodmother' });
+  }
+  for (const c of conts) {
+    G.corpses = G.corpses.filter((k) => k.cont !== c.cont && (!c.id || k.id !== c.id));
+    addCorpse(c.x, c.y, c.z, c.name, c.cont, null, true, c.id || null);
+  }
 }
 export function clearSpiders() {
-  for (const s of S.spiders) if (!s.corpse) s.dispose();
+  for (const s of S.spiders) {
+    if (s.giant) releaseBossBar(s);
+    if (!s.corpse || s.corpse.rig !== s.rig) s.dispose();
+  }
+  if (S.giant) releaseBossBar(S.giant);
   S.spiders.length = 0; S.giant = null;
   for (const s of shots) scene.remove(s.m); shots.length = 0;
   for (const p of patches) scene.remove(p.m); patches.length = 0;
-  if (G.bossBar && G.bossBar.kind === 'giant') G.bossBar = null;
+  clearWeb();
 }
 
 let thinkT = 0;
@@ -1080,7 +1184,7 @@ export function updateSpiders(dt) {
   thinkT -= dt;
   if (thinkT <= 0) {
     thinkT = 0.5;
-    const small = S.spiders.filter((s) => !s.giant && !s.dead).length;
+    let small = S.spiders.filter((s) => !s.giant && !s.dead).length;
     for (const n of S.nests) {
       const d = flat(P.pos.x, P.pos.z, n.x, n.z);
       n.alive = n.alive.filter((s) => S.spiders.includes(s));
@@ -1090,13 +1194,14 @@ export function updateSpiders(dt) {
         const r = rng(((n.x * 13 + n.z * 7) ^ (n.sp++ * 7919)) >>> 0);
         const isSW = n.kind === 'lair' || n.kind === 'silkwood' || n.kind === 'cave';
         const grp = n.grp || { alert: false };
-        for (let i = 0; i < n.n; i++) {
+        for (let i = 0; i < n.n && small < 28; i++) {
           const a = r() * 6.28, dd = 1 + r() * (n.kind === 'cave' ? 4 : 5), x = n.x + Math.cos(a) * dd, z = n.z + Math.sin(a) * dd;
           if (!n.inCave && isWater(x, z)) continue;
           const kind = isSW ? (i % 3 === 0 ? 'pale' : 'black') : n.kind === 'ruin' ? 'pale' : KINDS[Math.floor(r() * KINDS.length)];
           const sc = isSW ? (0.42 + r() * 0.12) : (0.24 + r() * 0.1);
           const initY = n.inCave ? (S.cave?.floorAt(x, z, (n.y ?? 0) + 1.0) ?? n.y) : null;
-          const s = new Spider(x, z, kind, sc, n, initY); s.grp = grp; n.alive.push(s); S.spiders.push(s);
+          if (n.inCave && S.cave && S.cave.sdf(x, (initY ?? n.y ?? 0) + 0.6, z) >= -0.35) continue;
+          const s = new Spider(x, z, kind, sc, n, initY); s.grp = grp; n.alive.push(s); S.spiders.push(s); small++;
         }
         n.killed = 0;
       }
@@ -1111,13 +1216,21 @@ export function updateSpiders(dt) {
     if (s.gone || (s.dead && !s.giant && s.stT > 25)) { s.dispose(); S.spiders.splice(i, 1); continue; }
     s.update(dt);
   }
-  // little ones keep a little apart
+  // little ones keep a little apart (staying inside colliders and cave walls)
   const sm = S.spiders;
+  const nudge = (e, dx, dz) => {
+    const ox = e.pos.x, oz = e.pos.z;
+    e.pos.x += dx; e.pos.z += dz;
+    _sref.x = ox; _sref.z = oz;
+    moveCircle(e.pos, 0.3 * e.scale / 0.3, e.y, 0.8, _sref);
+    if (e.inCave && S.cave && S.cave.sdf(e.pos.x, e.y + 0.6, e.pos.z) > -0.2) { e.pos.x = ox; e.pos.z = oz; }
+  };
   for (let i = 0; i < sm.length; i++) for (let j = i + 1; j < sm.length; j++) {
-    const a = sm[i], b = sm[j]; if (a.dead || b.dead) continue; const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), m = (a.rad + b.rad) * 0.6;
-    if (d < m && d > 1e-3) { const k = (m - d) / d * 0.5; if (!a.giant) { a.pos.x -= dx * k; a.pos.z -= dz * k; } if (!b.giant) { b.pos.x += dx * k; b.pos.z += dz * k; } }
+    const a = sm[i], b = sm[j]; if (a.dead || b.dead || a.inCave !== b.inCave || Math.abs(a.y - b.y) > 2.2) continue;
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), m = (a.rad + b.rad) * 0.6;
+    if (d < m && d > 1e-3) { const k = (m - d) / d * 0.5; if (!a.giant) nudge(a, -dx * k, -dz * k); if (!b.giant) nudge(b, dx * k, dz * k); }
   }
-  const g = S.giant; if (g && !g.dead && !g.air) shove(g.pos.x, g.pos.z, 0.8 * g.scale);
+  const g = S.giant; if (g && !g.dead && !g.air) shove(g.pos.x, g.pos.z, 0.8 * g.scale, g.y);
   updateShots(dt);
 }
 export function spiderTargets(out) { for (const s of S.spiders) if (!s.dead && s.rig.mesh.visible) out.push(s); }

@@ -1,10 +1,11 @@
 // Clothes built onto each body: skirts and hems lofted around the hips and thighs, padded or mail
 // shells offset from the torso, belts, collars, hood capelets, boot shafts, pauldrons and knee cops.
 // Every piece is fitted to the body it is worn on by sampling that body's own cross-sections.
-import { BI, REG, CAPE, setOutfitBuilder } from './rig.js';
-import { ITEMS } from './items.js';
+import { smooth } from './core.js';
+import { BI, REG, DET, CAPE, CAPE_T, CLOAKS, MALE_SHAPE, armorSpec } from './rig_defs.js';
+import { setOutfitBuilder } from './rig.js';
 
-const DET = { cloth: 1, quilt: 2, mail: 3, leather: 4, plate: 5, brass: 6, rope: 7, rivets: 8 };
+export { CLOAKS, CAPE_T };
 const TORSO = new Set([BI.hips, BI.spine, BI.chest]);
 const LEGS = new Set([BI.hips, BI.lTh, BI.rTh, BI.lSh, BI.rSh]);
 // the seat: skin round the top of the thighs that a coat covers
@@ -279,7 +280,6 @@ function neckBand(pc, body, h, t0, t1, reg, det) {
 
 // a partial skirt: an arc of cloth (front panel, back panel, cape) hung between two heights.
 // th0..th1 are angles about the body axis (0 = straight ahead); weights follow chest, spine, hips and thighs by height
-const ALLB = new Set([BI.hips, BI.spine, BI.chest, BI.lTh, BI.rTh]);
 function drape(pc, body, top, hem, th0, th1, o = {}) {
   const off = o.off ?? 0.03, flare = o.flare ?? 0.04, n = Math.max(4, Math.round((top - hem) / 0.06)), rings = [];
   let last = null;
@@ -320,33 +320,19 @@ function drape(pc, body, top, hem, th0, th1, o = {}) {
 // cape bones (rig.js CAPE) whose top row rides the chest and whose lower rows cape.js moves as cloth every frame, so it flows,
 // and it stays one piece of the outfit: no extra draw call. It is cut over whatever else is worn (a top's padding and collar, a
 // hood's cape, a tabard, a skirt's flare) and under any bag, which sits on it (cloakStandoff).
-// hem: its height behind; flare: how much wider than the shoulders it is at the hem; collar: band | fur | cowl | trim;
-// clasp: iron | brass; det: the cloth's surface; trim: a border in the second colour
-export const CLOAKS = {
-  woolcloak: { hem: 0.42, flare: 0.14, collar: 'band', clasp: 'iron' },
-  wrapcloak: { hem: 0.34, flare: 0.24, wMul: 1.16, collar: 'wrap', clasp: 'iron', wrap: true },
-  oilcloak: { hem: 0.4, flare: 0.08, collar: 'band', clasp: 'iron', det: DET.leather },
-  hoodedcloak: { hem: 0.25, flare: 0.2, collar: 'cowl', clasp: 'iron' },
-  furcloak: { hem: 0.33, flare: 0.16, collar: 'fur', clasp: 'brass' },
-  noblecloak: { hem: 0.2, flare: 0.22, collar: 'trim', clasp: 'brass', trim: true },
-  silkcloak: { hem: 0.22, flare: 0.24, collar: 'trim', clasp: 'iron', trim: true },
-};
 // the dead used to wear eq.back = { t: 'cloak' }; the ragged cloak is gone (an old one is worn as a travelling cloak)
 const cloakOf = (eq) => { const t = eq.cloak?.t || (eq.back?.t === 'cloak' ? 'woolcloak' : null); return t && !CLOAKS[t] ? 'woolcloak' : t; };
 const ckLerp = (tab, y) => { if (y >= tab[0][0]) return tab[0][1]; for (let k = 1; k < tab.length; k++) if (y >= tab[k][0]) { const [y0, a] = tab[k - 1], [y1, b] = tab[k]; return b + (a - b) * (y - y1) / (y0 - y1); } return tab[tab.length - 1][1]; };
-const ckStep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-// the skirts of tops as skirt() cuts them: [hem, flare, offset]
-const CK_SKIRT = { ragtunic: [0.78, 0.02, 0.012], tunic: [0.72, 0.03, 0.012], robe: [0.14, 0.115, 0.02], gambeson: [0.6, 0.03, 0.017], jerkin: [0.82, 0.03, 0.013], mail: [0.62, 0.03, 0.014], brigandine: [0.66, 0.03, 0.018], chainshirt: [0.74, 0.03, 0.013], lightplate: [0.72, 0.03, 0.018], heavyplate: [0.64, 0.035, 0.022], chitinplate: [0.68, 0.032, 0.018], deepplate: [0.62, 0.036, 0.023] };
 // how far a cloak stands off the skin at height y, over what is worn under it (before its own flare)
 function cloakPad(eq, y) {
-  const bt = eq.body?.t, ov = eq.over?.t;
+  const bt = eq.body?.t, as = armorSpec(bt), ov = eq.over?.t;
   let p = y > 1.57 ? 0.013 : y > 1.5 ? 0.03 - (y - 1.5) / 0.07 * 0.017 : 0.03;
   // a top's shell fades out cleanly at the neck so the collar stays snug around the throat
-  const neckFade = ckStep(1.615, 1.545, y);
-  if (y > 0.98) p += ({ gambeson: 0.016, mail: 0.012, chainshirt: 0.011, jerkin: 0.01, brigandine: 0.018, lightplate: 0.018, heavyplate: 0.023, chitinplate: 0.019, deepplate: 0.024, robe: 0.004 }[bt] || 0) * neckFade;
-  if (y > 1.52 && y < 1.6) p += ({ gambeson: 0.006, mail: 0.005, chainshirt: 0.005, jerkin: 0.004, brigandine: 0.004, lightplate: 0.005, heavyplate: 0.007, chitinplate: 0.006, deepplate: 0.008, robe: 0.004 }[bt] || 0);
+  const neckFade = smooth(1.615, 1.545, y);
+  if (y > 0.98) p += as.cloakTorso * neckFade;
+  if (y > 1.52 && y < 1.6) p += as.cloakNeck;
   // a skirt below the belt
-  const sk = CK_SKIRT[bt]; if (sk && y < 1.04) { const t = Math.min(1, (1.03 - y) / (1.03 - sk[0])); p += sk[2] + sk[1] * t * t + 0.008; }
+  const sk = as.skirt; if (sk && y < 1.04) { const t = Math.min(1, (1.03 - y) / (1.03 - sk[0])); p += sk[2] + sk[1] * t * t + 0.008; }
   // a hood's cape over the shoulders (only built when no cloak is worn; with a cloak, cloakMantle covers the shoulders cleanly!)
   if (eq.head?.t === 'hood' && !cloakOf(eq)) p += ckLerp([[1.62, 0.004], [1.535, 0.011], [1.41, 0.012], [1.34, 0]], y);
   if (ov === 'tabard' || ov === 'surcoat') { const hem = ov === 'surcoat' ? 0.42 : 0.6, t = Math.min(1, Math.max(0, (1.5 - y) / (1.5 - hem))); p += 0.028 + 0.045 * t * t; }
@@ -354,11 +340,11 @@ function cloakPad(eq, y) {
 }
 // outer-shoulder armor clearance (brigandine / plate pauldrons / surcoat shoulders): applies ONLY on the sides (sin^2.5), never at the throat or front chest
 function pauldronPad(eq, y, th) {
-  const bt = eq.body?.t, ov = eq.over?.t;
+  const as = armorSpec(eq.body?.t), ov = eq.over?.t;
   const side = Math.pow(Math.abs(Math.sin(th)), 2.5);
   let p = 0;
-  if (bt === 'brigandine' || bt === 'lightplate' || bt === 'chitinplate') p += ckLerp([[1.575, 0], [1.535, 0.034], [1.475, 0.044], [1.4, 0.022], [1.35, 0]], y) * side;
-  if (bt === 'heavyplate' || bt === 'deepplate') p += ckLerp([[1.585, 0], [1.54, 0.044], [1.475, 0.056], [1.39, 0.028], [1.34, 0]], y) * side;
+  if (as.pauldron === 1) p += ckLerp([[1.575, 0], [1.535, 0.034], [1.475, 0.044], [1.4, 0.022], [1.35, 0]], y) * side;
+  else if (as.pauldron >= 2) p += ckLerp([[1.585, 0], [1.54, 0.044], [1.475, 0.056], [1.39, 0.028], [1.34, 0]], y) * side;
   if (ov === 'surcoat') p += ckLerp([[1.56, 0], [1.5, 0.02], [1.44, 0]], y) * side;
   return p;
 }
@@ -366,18 +352,14 @@ function pauldronPad(eq, y, th) {
 export function cloakStandoff(eq) { return cloakOf(eq) ? cloakPad(eq, 1.36) + 2 * CAPE_T + 0.004 : 0; }
 // how far the clothes under it stand off the back there (a bag's straps lie on them)
 export function garmentPad(eq) { return Math.max(0, cloakPad({ ...eq, cloak: null, back: null }, 1.45) - 0.03); }
-export const CAPE_T = 0.007;   // half the cape's thickness
 // skin-conforming cloak shoulder mantle: cut directly from the body's own triangles (like shell/neckBand) so it shares
 // the exact bone weights of the shirt underneath and NEVER clips through shoulders or raised arms on any body build/sex
 function cloakMantle(pc, body, C, eq) {
   const P = body.pos, B = body.neckP || P, S = body.si, W = body.sw, I = body.index;
   const w8 = W instanceof Uint8Array ? 1 / 255 : 1, nk = body.neck;
   const MANT = new Set([BI.chest, BI.spine, BI.lUA, BI.rUA]);
-  const bt = eq.body?.t;
-  const hasCollar = ['gambeson', 'mail', 'chainshirt', 'jerkin', 'robe', 'lightplate', 'heavyplate', 'chitinplate', 'deepplate'].includes(bt);
-  const hasPauldron = ['brigandine', 'lightplate', 'heavyplate', 'chitinplate', 'deepplate'].includes(bt);
-  const heavyPauldron = bt === 'heavyplate' || bt === 'deepplate';
-  const shirtT = { gambeson: 0.015, mail: 0.011, chainshirt: 0.01, jerkin: 0.01, brigandine: 0.018, lightplate: 0.018, heavyplate: 0.022, chitinplate: 0.018, deepplate: 0.023, robe: 0.005, tunic: 0.004, ragtunic: 0.004 }[bt] || 0.004;
+  const as = armorSpec(eq.body?.t);
+  const hasCollar = as.collar, hasPauldron = as.pauldron > 0, heavyPauldron = as.pauldron >= 2, shirtT = as.shirtT;
   // top neckline boundary (same chin-safe funnel as neckBand, 2.2 cm up the neck)
   let up = null;
   if (nk && body.neckF) {
@@ -415,8 +397,8 @@ function cloakMantle(pc, body, C, eq) {
   const offAt = (c) => {
     const py = c.p[1];
     let o = shirtT + 0.013;
-    if (hasCollar && py > 1.55) o += 0.008 * smoothstep(1.54, 1.59, py);
-    if (eq.head?.t === 'hood') o += 0.008 * smoothstep(1.61, 1.50, py);
+    if (hasCollar && py > 1.55) o += 0.008 * smooth(1.54, 1.59, py);
+    if (eq.head?.t === 'hood') o += 0.008 * smooth(1.61, 1.50, py);
     return o;
   };
   for (let k = 0; k < I.length; k += 3) {
@@ -465,7 +447,7 @@ function cloakGarment(pc, body, t, eq, rig) {
   // fur collar, thrown-back hood cowl, and wrapcloak front flaps
   const weights = skinNear(body, new Set([BI.chest, BI.spine, BI.lUA, BI.rUA]), 0.1);
   const top = R[0];
-  const back = (th) => ckStep(70 * D, 150 * D, Math.abs(th - Math.PI) < Math.PI ? Math.PI - Math.abs(th - Math.PI) : 0);
+  const back = (th) => smooth(70 * D, 150 * D, Math.abs(th - Math.PI) < Math.PI ? Math.PI - Math.abs(th - Math.PI) : 0);
   if (C.collar === 'fur') {
     // a roll of fur round the neck and over the tops of the shoulders, ragged at its foot
     const rows = [[1.622, 0.008, 0], [1.608, 0.024, 0.16], [1.586, 0.032, 0.38], [1.56, 0.028, 0.58], [1.535, 0.014, 0.75]].map(([y, o, k], j) => {
@@ -663,7 +645,6 @@ function clothGrid(pc, grid, reg, det, weights, ao, cz, us = 1, vs = 1) {
     if (n[0] * p[0] + n[2] * (p[2] - cz) < 0) n = n.map((x) => -x);
     const l = Math.hypot(...n) || 1; return n.map((x) => x / l);
   };
-  let u = new Float32Array(I);
   const V = (j, i, rg) => {
     const k = j * I + i + ':' + rg; if (ids.has(k)) return ids.get(k);
     const p = grid[j][i], id = pc.v([p[0], p[1], p[2]], [p[3] * 0.18 * us, p[1] * vs], ao(j), rg, det, weights(p[0], p[1], p[2]), nrm(j, i));
@@ -804,7 +785,7 @@ function shoe(pc, body, o, bone, thigh, side) {
   });
   // the rings of the upper, then the round ends: the toe box narrowing and lowering onto the sole, the heel narrowing upright
   // (the toe box a little lower than the toes' knuckles)
-  const up = sm.map((q) => ({ z: q.z, u: q.u, cx: q.cx, a: q.a + pad, h: Math.max(0.03, (q.top + pad * 0.8 - yb) * (1 - 0.1 * smoothstep(0.7, 1, q.u))) }));
+  const up = sm.map((q) => ({ z: q.z, u: q.u, cx: q.cx, a: q.a + pad, h: Math.max(0.03, (q.top + pad * 0.8 - yb) * (1 - 0.1 * smooth(0.7, 1, q.u))) }));
   const t0 = up[0], t1 = up[up.length - 1];
   for (const [t, fw, fh] of [[0.45, 0.88, 0.99], [0.8, 0.58, 0.95]]) up.unshift({ z: t0.z - pad * t, u: -t * pad / len, cx: t0.cx, a: t0.a * fw, h: t0.h * fh });
   for (const [t, fw, fh] of [[0.3, 0.95, 0.92], [0.6, 0.8, 0.76], [0.82, 0.57, 0.54]]) up.push({ z: t1.z + o.toe * t, u: 1 + t * o.toe / len, cx: t1.cx, a: t1.a * fw, h: t1.h * fh });
@@ -819,7 +800,7 @@ function shoe(pc, body, o, bone, thigh, side) {
   // the welt, and under it the sole (cut away under the arch behind the heel); round ends a little past the upper's
   const ends = (rs) => { const f = rs[0], l = rs[rs.length - 1]; return [{ ...f, z: f.z - 0.004, a: f.a * 0.5 }, ...rs, { ...l, z: l.z + 0.004, a: l.a * 0.5 }]; };
   const wide = ends(up.map((q) => ({ ...q, a: q.a + 0.004 })));
-  const arch = (u) => (u <= HB ? 0 : o.heel * Math.min(1, (u - HB) / 0.02) * (1 - smoothstep(0.47, 0.63, u)));
+  const arch = (u) => (u <= HB ? 0 : o.heel * Math.min(1, (u - HB) / 0.02) * (1 - smooth(0.47, 0.63, u)));
   tube(pc, wide.map((q) => ring(q, q.a - 0.001, yb - 0.001, yb + 0.006, 8, 8, 0.5, 12)), REG.cuff, DET.rope, foot, () => 0.9, [0.002, 0.002]);
   const soles = wide.map((q) => ring(q, q.a, yb - o.sole + arch(q.u), yb - 0.0005, 8, 8, 0.5, 12));
   tube(pc, soles, REG.feet, DET_SOLE, foot, () => 0.8, [0.002, 0.002]);
@@ -846,7 +827,7 @@ function shoe(pc, body, o, bone, thigh, side) {
   for (const y of [0.12, 0.09, yb + 0.05, yb + 0.028]) if (y < tb - o.rim - 0.005) hs.push(y);
   const legW = skinNear(body, new Set([bone, thigh]), 0.04);
   const shaft = (q, y, off) => { const r = []; for (let i = 0; i < M; i++) { const th = Math.PI + i / M * Math.PI * 2, rr = q.rad[i] + off(y); r.push([q.cx + rr * Math.sin(th), typeof y === 'function' ? y(i) : y, q.cz + rr * Math.cos(th)]); } return r; };
-  const tapered = (y) => pad * (y < 0.09 ? 0.4 + 0.6 * smoothstep(yb + 0.028, 0.09, y) : 1);
+  const tapered = (y) => pad * (y < 0.09 ? 0.4 + 0.6 * smooth(yb + 0.028, 0.09, y) : 1);
   const rings = [shaft(top, (i) => tb + (tf - tb) * slant(i) - o.rim + 0.004, () => pad)];
   for (const y of hs) { const q = hull(y); if (q) rings.push(shaft(q, y, tapered)); }
   tube(pc, rings, REG.feet, sd, (p) => legW(p[0], p[1], p[2]), () => 0.95, [false, false]);
@@ -858,19 +839,14 @@ function shoe(pc, body, o, bone, thigh, side) {
   const hideTop = tb - 0.02, under = (v) => P[v * 3] * side > 0 && P[v * 3 + 1] < hideTop && (S[v * 4] === bone || S[v * 4] === thigh);
   for (let k = 0; k < I.length; k += 3) if (under(I[k]) && under(I[k + 1]) && under(I[k + 2])) pc.hide.add(k / 3);
 }
-const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-
 // skin-conforming hood shoulder capelet: cut directly from the body's own triangles (using canonical B = neckP
 // and body.neckF so it hugs both male and female shoulders/neck seamlessly with exact body weights and zero floating!)
 function hoodCapelet(pc, body, eq) {
   const B = body.neckP || body.pos, S = body.si, W = body.sw, I = body.index;
   const w8 = W instanceof Uint8Array ? 1 / 255 : 1, nk = body.neck;
   const MANT = new Set([BI.chest, BI.spine, BI.lUA, BI.rUA, BI.head]);
-  const bt = eq.body?.t;
-  const hasCollar = ['gambeson', 'mail', 'chainshirt', 'jerkin', 'robe', 'lightplate', 'heavyplate', 'chitinplate', 'deepplate'].includes(bt);
-  const hasPauldron = ['brigandine', 'lightplate', 'heavyplate', 'chitinplate', 'deepplate'].includes(bt);
-  const heavyPauldron = bt === 'heavyplate' || bt === 'deepplate';
-  const shirtT = { gambeson: 0.015, mail: 0.011, chainshirt: 0.01, jerkin: 0.01, brigandine: 0.018, lightplate: 0.018, heavyplate: 0.022, chitinplate: 0.018, deepplate: 0.023, robe: 0.005, tunic: 0.004, ragtunic: 0.004 }[bt] || 0.004;
+  const as = armorSpec(eq.body?.t);
+  const hasCollar = as.collar, hasPauldron = as.pauldron > 0, heavyPauldron = as.pauldron >= 2, shirtT = as.shirtT;
   // top neckline climbs snugly into the hood's lower neck collar so there is zero dark gap around the throat or nape
   let up = null;
   if (nk && body.neckF) {
@@ -902,7 +878,7 @@ function hoodCapelet(pc, body, eq) {
   const offAt = (c) => {
     const py = c.p[1];
     let o = shirtT + 0.011;
-    if (hasCollar && py > 1.54) o += 0.005 * smoothstep(1.53, 1.59, py);
+    if (hasCollar && py > 1.54) o += 0.005 * smooth(1.53, 1.59, py);
     return o;
   };
   for (let k = 0; k < I.length; k += 3) {
@@ -924,7 +900,7 @@ function hoodCapelet(pc, body, eq) {
 export function outfitPieces(rig, eq, cols = {}) {
   const body = rig.body, sp = rig.spec.bones, sh = Math.abs(sp[BI.lUA][2][0]), thx = Math.abs(sp[BI.lTh][2][0]);
   // outfitPieces runs in canonical M_LAND heights before rig.js maps to male/female landmarks, so shDy is purely MALE_SHAPE.shDrop
-  const shDy = (rig.look?.sex === 'f' || rig.look?.kind) ? 0 : -0.022;
+  const shDy = (rig.look?.sex === 'f' || rig.look?.kind) ? 0 : MALE_SHAPE.shDrop;
   const pc = new Piece();
   const belt = (rope) => {
     const s = band(pc, body, 0.985, 1.04, 0.024, BI.hips, TORSO_W, rope ? REG.rope : REG.leather, rope ? DET.rope : DET.leather, 0.8);
@@ -995,7 +971,6 @@ export function outfitPieces(rig, eq, cols = {}) {
   if (lt === 'chausses') for (const s of [1, -1]) dome(pc, [s * thx, 0.485, 0.04], [0.045, 0.05, 0.026], s > 0 ? BI.lSh : BI.rSh, REG.leather, DET.leather, 1.4, 'z');
   if (SHOE[eq.feet?.t]) footwear(pc, body, SHOE[eq.feet.t]);
   if (eq.over?.t) overGarment(pc, body, eq.over.t, sh);
-  if (eq.back?.t) overGarment(pc, body, eq.back.t, sh);
   if (eq.head?.t === 'hood' && !cloakOf(eq)) hoodCapelet(pc, body, eq);
   // a cloak over it all (under any bag)
   if (cloakOf(eq)) cloakGarment(pc, body, cloakOf(eq), eq, rig);
@@ -1006,7 +981,3 @@ export function outfitPieces(rig, eq, cols = {}) {
   return out;
 }
 setOutfitBuilder(outfitPieces);
-
-// legacy names (nothing builds boxes any more)
-export function outfitBoxes() {}
-export function outfitParts() { return []; }

@@ -24,10 +24,10 @@
 // addFloor, occMark, terrainH, forestAt, riverDist, addContainer, groundLoot, pChest/pCrate/pBarrel/pTable/pBed, furnish,
 // addFire and DARK; a chunked world can hand building() any frame-local ground via the y argument.
 import { THREE, clamp, rotY, pick, WATER } from './core.js';
-import { addLight, scene, Builder } from './gfx.js';
+import { addLight, Builder } from './gfx.js';
 import {
-  W, B, R, T, frame, lbox, addCol, addFloor, occMark, terrainH, forestAt, riverDist, addContainer, groundLoot,
-  pChest, pCrate, pBarrel, pTable, pBed, furnish, addFire, DARK, ownScene,
+  W, B, R, OWN, frame, lbox, addCol, addFloor, occMark, terrainH, forestAt, exactWaterDist, addContainer, groundLoot,
+  pChest, pCrate, pBarrel, pTable, pBed, furnish, addFire, DARK, ownScene, onSiteUnload,
 } from './world.js';
 
 // (world.js and gen.js import this module in a cycle: nothing from world.js may be touched before a building is made)
@@ -67,7 +67,7 @@ export const KINDS = {
   stilthouse: { size: [6, 7.5, 7.2, 8.2], enter: 1 },   // depth includes the deck
   boathouse: { size: [5, 6, 8, 9.5], enter: 1 },
   bakery: { size: [8.5, 9.5, 7, 8], enter: 1 },
-  apothecary: { size: [7, 8, 7.5, 8.5], enter: 1 },
+  apothecary: { size: [7, 8, 8.5, 9.5], enter: 1 },
   warehouse: { size: [11, 12.5, 8, 9], enter: 1 },
   rowhouse: { size: [5.5, 6.8, 8, 9.5], enter: 0.75 },
   courtyardhouse: { size: [9.5, 11, 9, 10.5], enter: 1 },
@@ -79,9 +79,6 @@ export const KINDS = {
 // what a settlement is made of: weighted kinds, the first few placed once each where they fit
 export const SETS = {
   village: { once: ['tavern', 'forge', 'bakery', 'apothecary', 'granary', 'longhouse'], mix: [['cottage', 5.5], ['hovel', 1.8], ['longhouse', 1.2], ['timbered', 1.0], ['alms', 0.7], ['courtyardhouse', 0.5]] },
-  town: { once: ['guildhall', 'towerhouse', 'bakery', 'apothecary', 'warehouse'], mix: [['rowhouse', 4.5], ['timbered', 4.0], ['courtyardhouse', 1.2], ['alms', 0.9], ['towerhouse', 0.7], ['cottage', 0.8]] },
-  farm: { once: [], mix: [['cottage', 3], ['longhouse', 2]] },
-  hamlet: { once: [], mix: [['cottage', 3], ['hovel', 2], ['longhouse', 1], ['alms', 0.5], ['bakery', 0.35]] },
 };
 // how a style changes the mix: marsh villages stand on stilts by the water, mountain ones build towers
 const STYLE_MIX = {
@@ -103,8 +100,8 @@ export function footprint(kind, style, r = R) {
   const s = (KINDS[kind] || KINDS.cottage).size;
   return [Math.round((s[0] + r() * (s[1] - s[0])) * 2) / 2, Math.round((s[2] + r() * (s[3] - s[2])) * 2) / 2];
 }
-// how far to open water: river banks (riverDist gives the centre line and the width) and lakes
-export function waterDist(x, z) { const o = riverDist(x, z); let d = o.d - o.w / 2; for (const l of T.lakes || []) d = Math.min(d, Math.hypot(l.x - x, l.z - z) - l.r); return d; }
+// how far to open water: delegates to terra.js exactWaterDist (handles streamed regions' rivers & lakes)
+export function waterDist(x, z) { return exactWaterDist(x, z); }
 export function styleAt(x, z, hint) {
   if (hint === 'town') return 'town';
   if (waterDist(x, z) < 72) return 'marsh';
@@ -200,14 +197,26 @@ function slope(F, mat, x0, x1, z0, y0, z1, y1, col) {
 // one storey of four walls round a w x d room, base y0, height H. The front (+z) has a door gap at dx when door is set.
 // Solid walls get colliders; inside faces are shaded like the houses in world.js.
 function walls(F, o) {
-  const { w, d, y0, H, t = 0.3, mat, col, solid = true, door, dx = 0, dw = 1.6, dh = 2.3, front = true, sideDoor = null, zOff = 0, topPad = 0.55, sideTopPad = null, skipTop = false } = o;
+  const { w, d, y0, H, t = 0.3, mat, col, solid = true, door, dx = 0, dw = 1.6, dh = 2.3, front = true, backDoor = null, sideDoor = null, zOff = 0, topPad = 0.55, sideTopPad = null, skipTop = false } = o;
   const inn = [col[0] * 0.78, col[1] * 0.78, col[2] * 0.78, 0.14], wy = y0 + H / 2, sk = skipTop ? 't' : '';
   // full-height exterior wall colliders bridge floor/ceiling seams and overlap corners solidly so jumping near corners or ceilings can never slip out
   const wbox = (lx, lz, sx, sz, fc, colSx = sx, colSz = sz, tPad = topPad, colLz = lz) => {
     lbox(F, mat, lx, wy, lz, sx, H, sz, { fcol: fc, col, skip: sk });
     if (solid) { const [wx, wz] = F.P(lx, colLz); addCol(wx, wz, colSx / 2, colSz / 2, F.ry, y0 - 0.2, y0 + H + tPad, 'wall'); }
   };
-  wbox(0, zOff - d / 2 + t / 2, w, t, { f: inn });
+  if (backDoor) {
+    const bdx = backDoor.x ?? 0, bdw = backDoor.dw ?? 1.5, bdh = backDoor.dh ?? 2.2;
+    const bz = zOff - d / 2 + t / 2;
+    const L1 = bdx - bdw / 2 + w / 2, L2 = w / 2 - bdx - bdw / 2;
+    if (L1 > 0.05) wbox(-w / 2 + L1 / 2, bz, L1, t, { f: inn });
+    if (L2 > 0.05) wbox(w / 2 - L2 / 2, bz, L2, t, { f: inn });
+    if (H > bdh + 0.05) {
+      lbox(F, mat, bdx, y0 + bdh + (H - bdh) / 2, bz, bdw, H - bdh, t, { fcol: { f: inn, b: inn }, col, skip: sk });
+      if (solid) { const [wx, wz] = F.P(bdx, bz); addCol(wx, wz, bdw / 2, t / 2, F.ry, y0 + bdh, y0 + H + topPad, 'ceil'); }
+    }
+  } else {
+    wbox(0, zOff - d / 2 + t / 2, w, t, { f: inn });
+  }
   const sideWall = (sx) => {
     const lx = sx * (w / 2 - t / 2), fc = sx < 0 ? { r: inn } : { l: inn };
     const sPad = sideTopPad?.[sx > 0 ? 'r' : 'l'] ?? topPad;
@@ -252,10 +261,10 @@ function logWall(F, r, x0, z0, x1, z1, y0, H, gap) {
 }
 // a window: dark pane, frame, sill and shutters, on face f (f: front, k: back, l/r: the sides) at p along it, height y
 function windowOn(F, r, f, w, d, p, y, o = {}) {
-  const ww = o.ww ?? 0.8, wh = o.wh ?? 0.9, off = 0.055, sh = o.shut ?? true, shc = o.shc || jit(r, [0.55, 0.42, 0.3, 1], 0.2);
+  const ww = o.ww ?? 0.8, wh = o.wh ?? 0.9, off = o.off ?? 0.055, sh = o.shut ?? true, shc = o.shc || jit(r, [0.55, 0.42, 0.3, 1], 0.2);
   const at = (u, n) => (f === 'f' ? [u, d / 2 + n] : f === 'k' ? [-u, -d / 2 - n] : f === 'r' ? [w / 2 + n, -u] : [-w / 2 - n, u]);
   const box = (u, yy, n, su, sy, sn, mat, col) => { const [lx, lz] = at(u, n); const side = f === 'l' || f === 'r'; lbox(F, mat, lx, yy, lz, side ? sn : su, sy, side ? su : sn, { col }); };
-  box(p, y, off, ww, wh, 0.03, 'white', DARK);
+  box(p, y, off, ww, wh, off > 0.1 ? 0.06 : 0.03, 'white', DARK);
   box(p, y + wh / 2 + 0.05, off + 0.02, ww + 0.2, 0.1, 0.1, 'timber', [0.32, 0.24, 0.17, 1]);
   box(p, y - wh / 2 - 0.04, off + 0.04, ww + 0.25, 0.08, 0.16, o.sill || 'stone', [0.78, 0.76, 0.72, 1]);
   box(p, y, off + 0.035, 0.05, wh, 0.03, 'timber', [0.32, 0.24, 0.17, 1]);
@@ -443,16 +452,24 @@ function furnishUpstairs(F, r, w, d, zOff, fy, hole, kind, loot) {
   B.detail = false;
 }
 // stairs up the outside of a wall: solid steps you can climb, from (lx, lz) going along dir (+1/-1 local x) to height top
-function stairs(F, lx, lz, y0, top, dir, width = 0.9) {
-  const n = Math.max(4, Math.ceil((top - y0) / 0.19)), run = 0.32, sh = (top - y0) / n;
+function stairs(F, lx, lz, y0, top, dir, width = 0.9, maxL = null) {
+  const n = Math.max(4, Math.ceil((top - y0) / 0.19));
+  const run = maxL ? Math.min(0.32, Math.max(0.18, (maxL - 0.6) / n)) : 0.32;
+  const sh = (top - y0) / n;
   for (let i = 0; i < n; i++) {
     const sx = lx + dir * (i + 0.5) * run, sy = y0 + sh * (i + 1);
-    lbox(F, 'planks', sx, y0 + sh * (i + 1) / 2, lz, run, sh * (i + 1), width, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
-    const [wx, wz] = F.P(sx, lz); addFloor(wx, wz, run / 2 + 0.04, width / 2, F.ry, sy, true);
+    const [wx, wz] = F.P(sx, lz);
+    const foot = Math.min(y0, terrainH(wx, wz)) - 0.45, h = Math.max(0.22, sy - foot);
+    lbox(F, 'planks', sx, foot + h / 2, lz, run, h, width, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
+    addFloor(wx, wz, run / 2 + 0.04, width / 2, F.ry, sy, true);
   }
   const ex = lx + dir * n * run; lbox(F, 'planks', ex + dir * 0.6, top - 0.06, lz, 1.2, 0.12, width + 0.2, { col: [0.7, 0.56, 0.42, 1] }, true, 'stair');
   { const [wx, wz] = F.P(ex + dir * 0.6, lz); addFloor(wx, wz, 0.64, (width + 0.2) / 2, F.ry, top, true); }
-  for (const s of [0, 1]) lbox(F, 'timber', lx + dir * (s ? n * run + 1.1 : 0.1), (y0 + top) / 2 + 0.5, lz + width / 2 + 0.06, 0.1, top - y0 + 1, 0.1);
+  for (const s of [0, 1]) {
+    const px = lx + dir * (s ? n * run + 1.1 : 0.1), pz = lz + width / 2 + 0.06;
+    const pBot = Math.min(y0, terrainH(...F.P(px, pz))) - 0.45, pTop = top + 1.0, pH = pTop - pBot;
+    lbox(F, 'timber', px, pBot + pH / 2, pz, 0.1, pH, 0.1);
+  }
   rodL(F, 'timber', [lx, y0 + 1.0, lz + width / 2 + 0.06], [ex + dir * 1.1, top + 0.95, lz + width / 2 + 0.06], 0.04, [1, 1, 1, 1]);
   return ex + dir * 0.6;
 }
@@ -685,12 +702,12 @@ function body(F, r, S, o) {
     B.detail = false;
   }
   // windows: either side of the door, on the sides, and across every upper storey
-  const winY = fy + Math.min(1.5, H1 * 0.5), small = wall === 'rubble' || o.small, ww = small ? 0.55 : 0.8, wh = small ? 0.7 : 0.9, sill = wall === 'logs' || S.patched ? 'planks' : 'stone';
+  const winY = fy + Math.min(1.5, H1 * 0.5), small = wall === 'rubble' || o.small, ww = small ? 0.55 : 0.8, wh = small ? 0.7 : 0.9, sill = wall === 'logs' || S.patched ? 'planks' : 'stone', winOff = wall === 'logs' ? 0.255 : 0.055;
   B.detail = 'M';
-  for (const s of [-1, 1]) { if (o.skipFrontWinSide === s) continue; const p = s * (w / 2 - 1.2); if (Math.abs(p - dx) > dw / 2 + 0.95 && w > 4.8) windowOn(F, r, 'f', w, d, p, winY, { ww, wh, sill, broken: S.patched }); }
-  if (o.skipSideWin !== 'l' && o.skipSideWin !== 'both' && r() < 0.8) windowOn(F, r, 'l', w, d, 0, winY, { ww, wh, sill, broken: S.patched });
-  if (o.skipSideWin !== 'r' && o.skipSideWin !== 'both' && r() < 0.8) windowOn(F, r, 'r', w, d, 0, winY, { ww, wh, sill, broken: S.patched });
-  if (r() < 0.5) windowOn(F, r, 'k', w, d, (r() - 0.5) * (w - 3), winY, { ww, wh, sill, broken: S.patched });
+  for (const s of [-1, 1]) { if (o.skipFrontWinSide === s) continue; const p = s * (w / 2 - 1.2); if (Math.abs(p - dx) > dw / 2 + 0.95 && w > 4.8) windowOn(F, r, 'f', w, d, p, winY, { ww, wh, sill, off: winOff, broken: S.patched }); }
+  if (o.skipSideWin !== 'l' && o.skipSideWin !== 'both' && r() < 0.8) windowOn(F, r, 'l', w, d, 0, winY, { ww, wh, sill, off: winOff, broken: S.patched });
+  if (o.skipSideWin !== 'r' && o.skipSideWin !== 'both' && r() < 0.8) windowOn(F, r, 'r', w, d, 0, winY, { ww, wh, sill, off: winOff, broken: S.patched });
+  if (r() < 0.5) windowOn(F, r, 'k', w, d, (r() - 0.5) * (w - 3), winY, { ww, wh, sill, off: winOff, broken: S.patched });
   for (let k = 1; k <= upN; k++) {
     const wy = fy + H1 + (k - 1) * H2 + 1.3, dk = d + J * k, zf = J * k / 2 + dk / 2;
     for (const p of w > 7.5 ? [-w / 3, 0, w / 3] : [-w / 4, w / 4]) {
@@ -742,6 +759,10 @@ export function building(kind, x, z, ry, y, opts = {}) {
   const res = fn(F, r, S, h, opts) || {};
   Object.assign(h, res);
   if (h.enter && h.dx != null) h.path = h.path || [[h.dx, h.d / 2 + 1.2], [h.dx, 0]];   // a way in from outside (local points)
+  if (OWN) {
+    h.own = OWN;
+    onSiteUnload(() => { const i = BUILT.indexOf(h); if (i >= 0) BUILT.splice(i, 1); });
+  }
   BUILT.push(h);
   // the map and the planner's occupancy grid
   const mw = h.mw ?? w, md = h.md ?? d;
@@ -766,7 +787,7 @@ const BUILD = {
     if (r() < 0.45 && h.w > 4.8) {
       const winY = h.fy + Math.min(1.5, b.H1 * 0.5);
       B.detail = 'M';
-      for (const s of [-1, 1]) { const p = s * (h.w / 2 - 1.2); if (Math.abs(p - dx) > 1.7) flowerBox(F, r, p, winY - 0.54, h.d / 2 + 0.17, 0.8); }
+      for (const s of [-1, 1]) { const p = s * (h.w / 2 - 1.2); if (Math.abs(p - dx) > 1.7) flowerBox(F, r, p, winY - 0.54, h.d / 2 + (S.wall === 'logs' ? 0.36 : 0.17), 0.8); }
       B.detail = false;
     }
     if (floors === 1 && !hasPorch && b.shape === 'gable' && h.w >= 6.5 && b.roofH > 1.8 && r() < 0.35) {
@@ -890,7 +911,8 @@ function waterWheel(F, lx, y, lz, rad, spinDir = 1) {
   // iron-banded oak axle hub
   bb.box('timber', 0, 0, 0, 1.15, 0.26, 0.26, 0, { col: shade(c, 0.85) });
   for (const s of [-0.42, 0.42]) bb.box('metal', s, 0, 0, 0.08, 0.30, 0.30, 0, { col: ir });
-  const g = new THREE.Group(); bb.build(g); const [x, z] = F.P(lx, lz); g.position.set(x, y, z); g.rotation.y = F.ry; ownScene(g);
+  const g = new THREE.Group(); bb.build(g); const [x, z] = F.P(lx, lz); g.position.set(x, y, z); g.rotation.y = F.ry;
+  ownScene(g, () => g.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); }));
   const spin = new THREE.Group(); g.children.slice().forEach((m) => { g.remove(m); spin.add(m); }); g.add(spin);
   W.dyn.push((dt) => { spin.rotation.x -= dt * 0.52 * spinDir; });
 }
@@ -901,9 +923,10 @@ Object.assign(BUILD, {
     h.enter = true;
     // stairs up the side to an open lodgers' door on the 2nd floor
     const G = frame(...F.P(w / 2 + 0.6, d / 2 - 0.3), F.ry + Math.PI / 2);
-    const L = stairs(G, 0, 0, gy, fy + 3.2, 1);
+    const stairY0 = Math.min(gy, terrainH(...F.P(w / 2 + 0.6, d / 2 - 0.3)));
+    const L = stairs(G, 0, 0, stairY0, fy + 3.2, 1, 0.9, d - 1.65);
     const sideDoorZ = d / 2 - 0.3 - L;
-    const b = body(F, r, S, { ...h, enter: true, floors: 2, H1: 3.2, door: [0, 2, 2.4], kind: 'tavern', loot: 'tavern', jetty: !!S.jetty, chimney: true, rm: o.roof, shape: o.shape || (r() < 0.5 ? 'gable' : 'halfhip'), stairSide: -1, sideDoor: { side: 'r', z: sideDoorZ, dw: 1.25, dh: 2.1 } });
+    const b = body(F, r, S, { ...h, enter: true, floors: 2, H1: 3.2, door: [0, 2, 2.4], kind: 'tavern', loot: 'tavern', jetty: !!S.jetty, chimney: true, skipSideWin: 'r', rm: o.roof, shape: o.shape || (r() < 0.5 ? 'gable' : 'halfhip'), stairSide: -1, sideDoor: { side: 'r', z: sideDoorZ, dw: 1.25, dh: 2.1 } });
     hangSign(F, 1.6, fy + 3.05, d / 2 + (S.jetty ? 0.45 : 0), 'ale'); lantern(F, -1.5, fy + 2.4, d / 2, true);
     B.detail = true;
     for (const s of [-1, 1]) { const bx = s * (w / 2 - 1.6), by = terrainH(...F.P(bx, d / 2 + 1.0)); lbox(F, 'planks', bx, by + 0.45, d / 2 + 1.0, 2.0, 0.08, 0.42, { col: [0.75, 0.6, 0.45, 1] }); for (const e of [-0.8, 0.8]) lbox(F, 'timber', bx + e, by + 0.11, d / 2 + 1.0, 0.1, 0.6, 0.35); const [cx, cz] = F.P(bx, d / 2 + 1.0); addCol(cx, cz, 1.0, 0.2, F.ry, by, by + 0.5); }
@@ -923,7 +946,7 @@ Object.assign(BUILD, {
     for (const [lx, lz] of [[sx1 - 0.15, d / 2 - 0.15], [sx1 - 0.15, -d / 2 + 0.15], [sx1 - 0.15, 0]]) lbox(F, 'timber', lx, (fy + yL) / 2, lz, 0.22, yL - fy, 0.22, {}, true);
     const Gs = frame(...F.P(0, 0), F.ry + Math.PI / 2); slope(Gs, b.rm === 'thatch' ? 'shingles' : b.rm, -d / 2 - 0.4, d / 2 + 0.4, sx0, yT + 0.4, sx1 + 0.45, yL - 0.15);
     lbox(F, 'cobble', (sx0 + sx1) / 2, fy - 0.02, 0, sw - 0.1, 0.04, d - 0.2, { skip: 'b', col: [0.7, 0.7, 0.68, 1] });
-    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', (sx0 + sx1) / 2 + 0.12, pBot + pH / 2, 0, sw, pH, d + 0.24, { col: [0.75, 0.74, 0.7, 1] }); }
+    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', (sx0 + sx1) / 2 + 0.12, pBot + pH / 2, 0, sw, pH, d + 0.24, { col: [0.75, 0.74, 0.7, 1] }, true); }
     const [fx, fz] = F.P((sx0 + sx1) / 2, 0); addFloor(fx, fz, sw / 2, d / 2, F.ry, fy);
     // the hearth with its hood and stack, bellows, anvil, quench tub, grindstone, a rack of finished work
     const hx = sx0 + 0.9, hz = -d / 2 + 1.1;
@@ -960,7 +983,7 @@ Object.assign(BUILD, {
   // an open market arcade on stone pillars, a timbered hall over it, dormers and a bell turret on the roof
   guildhall(F, r, S, h, o) {
     const { w, d, gy } = h, fy = gy + 0.3, H1 = 3.3, H2 = 2.8, upN = 2, T = STYLES.town, rm = o.roof || 'tiles';
-    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', 0, pBot + pH / 2, 0, w + 0.3, pH, d + 0.3, { col: [0.75, 0.74, 0.7, 1] }); }
+    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', 0, pBot + pH / 2, 0, w + 0.3, pH, d + 0.3, { col: [0.75, 0.74, 0.7, 1] }, true); }
     lbox(F, 'cobble', 0, fy - 0.02, 0, w, 0.04, d, { skip: 'b', col: [0.72, 0.72, 0.7, 1] }); addFloor(F.x, F.z, w / 2, d / 2, F.ry, fy);
     const nx = Math.max(3, Math.round(w / 3)), nz = Math.max(2, Math.round(d / 3));
     const pH1 = H1 - 0.44, pH2 = H1 - 0.16;
@@ -1003,7 +1026,8 @@ Object.assign(BUILD, {
     const wall = S.wall === 'rubble' || S.wall === 'plaster' ? 'planks' : S.wall;
     const b = body(F, r, { ...S, timber: 0, dormer: 0 }, { ...h, fy, enter: true, H1: 2.4, wall, up: wall, door: [0, 1.2, 1.9], noFurnish: true, noPlinth: true, noDoorstep: true, chimney: false, smokeHole: false, rm: o.roof, shape: o.shape || pick(r, ['gable', 'hip']) });
     lbox(F, 'planks', 0, fy - 0.1, 0, w + 0.1, 0.16, d + 0.1, { col: [0.6, 0.5, 0.4, 1] });
-    steps(F, 0, d / 2 + 0.05, gy, fy, 1.3);
+    { const [tx, tz] = F.P(0, d / 2); addFloor(tx, tz, 0.65, 0.2, F.ry, fy); }
+    steps(F, 0, d / 2 + 0.05, Math.min(gy, terrainH(...F.P(0, d / 2 + 0.5))), fy, 1.3);
     B.detail = true; for (let i = 0; i < 4; i++) { const [sx, sz] = F.P(-w / 2 + 0.9 + i * 1.2, -d / 2 + 0.8); B.box('white', sx, fy + 0.4, sz, 0.7, 0.8, 0.55, r(), { col: [0.72, 0.64, 0.5, 0.2] }); } B.detail = false;
     addContainer(F, w / 2 - 0.8, fy + 0.4, -d / 2 + 0.8, 'sack', h.loot); pCrate(F, -w / 2 + 0.7, d / 2 - 0.9, fy, 'food'); pBarrel(F, w / 2 - 0.6, d / 2 - 0.9, fy, 'food', r() < 0.5);
     return b;
@@ -1173,10 +1197,20 @@ Object.assign(BUILD, {
     let lo = 1e9, hi = -1e9; for (const [a, b] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) { const [px, pz] = F.P(a, b), t = terrainH(px, pz); lo = Math.min(lo, t); hi = Math.max(hi, t); }
     const fy = Math.max(hi + 0.25, WATER + 0.6), H = 3.0, rm = o.roof || pick(r, S.roofs), wc = jit(r, [0.6, 0.5, 0.4, 1]);
     for (const lx of [-w / 2 + 0.15, w / 2 - 0.15]) for (let lz = -d / 2 + 0.15; lz <= d / 2; lz += (d - 0.3) / 3) { const [px, pz] = F.P(lx, lz), t = terrainH(px, pz), sTop = fy - 0.16; lbox(F, 'timber', lx, (t - 0.6 + sTop) / 2, lz, 0.22, sTop - t + 0.6, 0.22, { col: [0.7, 0.66, 0.6, 1] }, true); }
-    walls(F, { w, d, y0: fy, H, t: 0.2, mat: 'planks', col: wc, front: false, skipTop: true });
+    walls(F, { w, d, y0: fy, H, t: 0.2, mat: 'planks', col: wc, front: false, backDoor: { x: 0, dw: 1.45, dh: 2.2 }, skipTop: true });
     // walkways down both sides of the slip (butted cleanly against the rear walkway), the slip itself, a boat in it
     for (const s of [-1, 1]) { lbox(F, 'planks', s * (w / 2 - 0.75), fy - 0.08, 0.6, 1.1, 0.16, d - 1.4, { col: [0.65, 0.54, 0.42, 1] }); const [px, pz] = F.P(s * (w / 2 - 0.75), 0.6); addFloor(px, pz, 0.55, (d - 1.4) / 2, F.ry, fy); }
     lbox(F, 'planks', 0, fy - 0.08, -d / 2 + 0.7, w - 0.4, 0.16, 1.2, { col: [0.65, 0.54, 0.42, 1] }); { const [px, pz] = F.P(0, -d / 2 + 0.7); addFloor(px, pz, w / 2 - 0.2, 0.6, F.ry, fy); }
+    // open door leaf inside the landward (-z) entrance, plus solid doorstep & landward steps down onto dry ground
+    B.detail = true;
+    lbox(F, 'planks', -0.68, fy + 1.08, -d / 2 + 0.74, 0.07, 2.15, 1.05, { col: [0.62, 0.48, 0.36, 0.2] });
+    B.detail = false;
+    const Fb = frame(F.x, F.z, F.ry + Math.PI);
+    const bdt0 = terrainH(...Fb.P(0, d / 2 + 0.35)), bdt1 = terrainH(...Fb.P(0, d / 2 + 0.85)), bdt = Math.min(bdt0, bdt1);
+    const dsTop = fy - 0.01, dsBot = Math.min(bdt, dsTop - 0.4) - 0.6, dsH = dsTop - dsBot;
+    lbox(Fb, 'planks', 0, dsBot + dsH / 2, d / 2 + 0.35, 1.8, dsH, 0.70, { col: [0.65, 0.54, 0.42, 1] }, true, 'stair');
+    { const [tx, tz] = Fb.P(0, d / 2 + 0.3); addFloor(tx, tz, 0.9, 0.5, Fb.ry, dsTop); }
+    const ns = dsTop - bdt > 0.22 ? stepsDown(Fb, 0, d / 2 + 0.7, dsTop, bdt, 1.45) : 0;
     const slipY = Math.max(lo + 0.05, Math.min(WATER - 0.05, fy - 0.6));
     lbox(F, 'white', 0, slipY, 0.6, w - 2.5, 0.04, d - 1.6, { col: slipY < WATER ? [0.1, 0.15, 0.17, 1] : [0.3, 0.24, 0.18, 1] });
     boat(F, 0, slipY + 0.02, 0.8, Math.min(3.8, d - 2.4));
@@ -1189,8 +1223,7 @@ Object.assign(BUILD, {
     addContainer(F, w / 2 - 0.7, fy + 0.4, -d / 2 + 0.7, 'crate', h.loot); lbox(F, 'planks', w / 2 - 0.7, fy + 0.36, -d / 2 + 0.7, 0.75, 0.72, 0.75, { col: [0.95, 0.85, 0.7, 1] }, true);
     pBarrel(F, -w / 2 + 0.7, -d / 2 + 0.7, fy, 'food', r() < 0.5);
     const ir = { x: F.x, z: F.z, hx: w / 2, hz: d / 2, c: Math.cos(F.ry), s: Math.sin(F.ry), y1: fy + H }; ir.ex = Math.abs(ir.hx * ir.c) + Math.abs(ir.hz * ir.s); ir.ez = Math.abs(ir.hx * ir.s) + Math.abs(ir.hz * ir.c); W.indoor.push(ir);
-    if (fy - hi > 0.35) stepsDown(F, w / 2 - 0.75, d / 2, fy, lo);
-    return { gy: lo, fy, top: fy + H, roofH: 2.8, rm };
+    return { gy: lo, fy, top: fy + H, roofH: 2.8, rm, dz: d / 2 + 1.8, path: [[0, -d / 2 - 1.2 - ns * 0.34], [0, -d / 2 - 0.35], [0, -d / 2 + 0.7]] };
   },
   // bakehouse with a domed exterior bread oven on the -x side, warm street bread stall, and baker's quarters above
   bakery(F, r, S, h, o) {
@@ -1214,13 +1247,13 @@ Object.assign(BUILD, {
     lbox(F, 'white', ox, baseTop + 0.28, oz + 0.88, 0.52, 0.42, 0.14, { col: DARK });
     lbox(F, 'emis', ox, baseTop + 0.12, oz + 0.9, 0.44, 0.12, 0.22, { col: [1, 0.44, 0.1, 1] });
     { const [ex, ez] = F.P(ox, oz + 1.05); addLight(ex, baseTop + 0.45, ez, 0xff8230, 8, 1.1); addFire(ex, baseTop + 0.1, ez, 'hearth'); }
-    // firewood stack tucked behind the oven
-    const fz = oz - 1.55;
+    // firewood stack tucked behind the oven (seated on local terrain)
+    const fz = oz - 1.55, [wx, wz] = F.P(ox, fz), wy = terrainH(wx, wz);
     for (let i = 0; i < 2; i++) for (let k = 0; k < 4 - i; k++) {
       const zz = fz - 0.55 + k * 0.34 + i * 0.17;
-      rodL(F, 'bark', [ox - 0.5, gy + 0.17 + i * 0.3, zz], [ox + 0.55, gy + 0.17 + i * 0.3, zz], 0.15, jit(r, [0.92, 0.82, 0.68, 1]));
+      rodL(F, 'bark', [ox - 0.5, wy + 0.17 + i * 0.3, zz], [ox + 0.55, wy + 0.17 + i * 0.3, zz], 0.15, jit(r, [0.92, 0.82, 0.68, 1]));
     }
-    { const [wx, wz] = F.P(ox, fz); addCol(wx, wz, 0.55, 0.75, F.ry, gy, gy + 0.75); W.wood.push({ x: wx, z: wz, y: gy + 0.55 }); }
+    addCol(wx, wz, 0.55, 0.75, F.ry, wy, wy + 0.75); W.wood.push({ x: wx, z: wz, y: wy + 0.55 });
     // front timber bread counter beside the door (well clear of dx = -0.7, dw = 1.5; grounded to local terrain)
     const cx = Math.min(w / 2 - 1.15, 2.05), cz = d / 2 + 0.48, cy0 = terrainH(...F.P(cx, cz));
     lbox(F, 'planks', cx, cy0 + 0.33, cz, 1.65, 1.22, 0.68, { col: [0.72, 0.56, 0.4, 1] }, true);
@@ -1254,7 +1287,8 @@ Object.assign(BUILD, {
   },
   // narrow jettied 2-storey half-timbered herbalist shop with steep front gable, hanging herbs and glowing phial counter
   apothecary(F, r, S, h, o) {
-    if (h.d <= h.w && o.d == null) h.d = h.w + 0.5;
+    let mutated = false;
+    if (h.d <= h.w && o.d == null) { h.d = h.w + 0.5; mutated = true; }
     const { w, d, fy } = h, floors = o.floors ?? 2;
     const AS = { ...STYLES.town, roofs: S.roofs.includes('thatch') && S !== STYLES.town ? ['shingles', 'tiles'] : STYLES.town.roofs, timber: 1, jetty: true, dormer: 0 };
     const b = body(F, r, AS, { ...h, enter: true, floors, H1: 3.0, H2: 2.65, jetty: true, door: [0, 1.45, 2.25], noFurnish: true, upKind: 'study', loot: 'shrine', stairSide: 1, chimney: true, pitch: 1.2, shape: 'gable', rm: o.roof });
@@ -1303,7 +1337,7 @@ Object.assign(BUILD, {
       const [lx, lz] = F.P(-0.4, 0); addLight(lx, fy + 2.25, lz, 0xffc068, 7.5, 0.8);
       if (floors > 1) addLight(lx, fy + b.H1 + 2.0, lz, 0xffb860, 7, 0.55);
     }
-    return b;
+    return mutated ? { ...b, md: d } : b;
   },
   // 2-storey stone-base & dark-timber warehouse with projecting front hoist gable, pulley beam, loading shutters and cargo awning
   warehouse(F, r, S, h, o) {
@@ -1415,7 +1449,7 @@ Object.assign(BUILD, {
       const pTop = fy - 0.014, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot;
       const pMat = S.plinth === 'rock' || S.plinth === 'sill' || S.plinth === 'none' ? 'rock' : 'stone';
       const pCol = S.plinth === 'sill' || S.plinth === 'none' ? [0.56, 0.52, 0.46, 1] : [0.75, 0.74, 0.7, 1];
-      lbox(F, pMat, wingX, pBot + pH / 2, wingZ + 0.115, wingW + 0.22, pH, wingD - 0.01, { col: pCol, uvs: 2, skip: 'b' });
+      lbox(F, pMat, wingX, pBot + pH / 2, wingZ + 0.115, wingW + 0.22, pH, wingD - 0.01, { col: pCol, uvs: 2, skip: 'b' }, true);
     }
     lbox(F, b.wm, wingX, fy + wingH / 2, wingZ, wingW, wingH, wingD, { col: b.wc, skip: 'bt' }, true);
     const WF = frame(...F.P(wingX, wingZ), F.ry);
@@ -1436,7 +1470,7 @@ Object.assign(BUILD, {
     { const WG = frame(...F.P(wingX, wingZ - 0.35), F.ry + Math.PI / 2); roof(WG, b.rm, b.wm, 0, 0, fy + wingH, wingD + 0.7, wingW, Math.min(wingW * 0.52, 2.35), 'gable', { gcol: b.wc, e: 0.38 }); }
     // recessed cobbled front entry courtyard with solid retaining footing on sloped terrain
     const cBot = Math.min(gy - 1.0, (h.lo ?? gy) - 1.0), cH = (gy + 0.1) - cBot;
-    lbox(F, 'stone', courtX, cBot + (cH - 0.06) / 2, courtZ, courtW, cH - 0.06, wingD, { col: [0.74, 0.72, 0.68, 1], uvs: 2 });
+    lbox(F, 'stone', courtX, cBot + (cH - 0.06) / 2, courtZ, courtW, cH - 0.06, wingD, { col: [0.74, 0.72, 0.68, 1], uvs: 2 }, true);
     lbox(F, 'cobble', courtX, gy + 0.04, courtZ, courtW - 0.08, 0.12, wingD - 0.08, { skip: 'b', col: [0.74, 0.73, 0.7, 1] });
     { const [px, pz] = F.P(courtX, courtZ); addFloor(px, pz, courtW / 2 - 0.08, wingD / 2 - 0.08, F.ry, gy + 0.1); }
     // low stone garden wall sitting on top of retaining slab (zero outer Z-fighting), front runs butted cleanly against side wall
@@ -1526,11 +1560,18 @@ Object.assign(BUILD, {
     const { w, d, gy, fy } = h, H1 = 3.3, H2 = 3.0, H3 = 3.0, t = 0.42;
     const y1 = fy + H1, y2 = y1 + H2, yTop = y2 + H3;
     // stone footing & shaft walls across 3 climbable storeys
-    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', 0, pBot + pH / 2, 0, w + 0.36, pH, d + 0.36, { col: [0.74, 0.72, 0.68, 1], uvs: 2 }); }
+    { const pTop = fy - 0.01, pBot = Math.min(gy - 2.3, (h.lo ?? gy) - 1.2), pH = pTop - pBot; lbox(F, 'stone', 0, pBot + pH / 2, 0, w + 0.36, pH, d + 0.36, { col: [0.74, 0.72, 0.68, 1], uvs: 2 }, true); }
     walls(F, { w, d, y0: fy, H: H1, t, mat: 'stone', col: STONE, door: true, dx: 0, dw: 1.5, dh: 2.3, skipTop: true });
     interior(F, w, d, fy, H1, 'cobble', { lid: false, indoorH: H1 + H2 + H3 });
     door(F, 0, fy, d / 2 - t, 1.5, 2.3);
-    { const dt = terrainH(...F.P(0, d / 2 + 0.36)), stTop = fy - 0.02, stBot = Math.min(gy - 0.45, dt - 0.8), stH = stTop - stBot; lbox(F, 'stone', 0, stBot + stH / 2, d / 2 + 0.36, 2.0, stH, 0.72, { col: [0.72, 0.71, 0.68, 1] }); }
+    {
+      const dt0 = terrainH(...F.P(0, d / 2 + 0.42)), dt1 = terrainH(...F.P(0, d / 2 + 0.85)), dt = Math.min(dt0, dt1);
+      const stTop = fy - 0.01, stBot = Math.min(gy - 0.45, dt - 0.8), stH = stTop - stBot;
+      lbox(F, 'stone', 0, stBot + stH / 2, d / 2 + 0.45, 2.0, stH, 0.54, { col: [0.72, 0.71, 0.68, 1], skip: 'k' }, true, 'stair');
+      const [tx, tz] = F.P(0, d / 2 + 0.32);
+      addFloor(tx, tz, 1.0, 0.44, F.ry, stTop);
+      if (fy - dt > 0.30) steps(F, 0, d / 2 + 0.72, dt, stTop, 1.8);
+    }
     // floor 2 + climbable stairs
     const st1 = innerStairs(F, w - 0.24, d - 0.24, 0, fy, y1, -1, -1);
     upperFloor(F, w - 0.24, d - 0.24, 0, y1, st1, 'planks');

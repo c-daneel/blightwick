@@ -1,7 +1,7 @@
 import { THREE, G, clamp, damp, wrapA, keyHtml, onInputDevice } from './core.js';
 import { camera, scene, psx, TEX, postU } from './gfx.js';
 import { W, sameRealm } from './world.js';
-import { P, carried, carryCap } from './player.js';
+import { P } from './player.js';
 import { ITEMS, icon } from './items.js';
 import { nearestInteract, findById } from './inventory.js';
 
@@ -12,22 +12,19 @@ const hotKey = (i) => (G.pad ? ['\u2191', '\u2192', '\u2193', '\u2190', ''][i] :
 onInputDevice(() => { promptLast = null; for (const d of document.querySelectorAll('#hotbar .hb')) d.dataset.k = '\u0000'; });
 const ICON = {
   regen: '<svg viewBox="0 0 24 24"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" fill="currentColor"/></svg>',
-  water: '<svg viewBox="0 0 24 24"><path d="M12 3C9 8 6 11 6 15a6 6 0 0 0 12 0c0-4-3-7-6-12z" fill="currentColor"/></svg>',
   bleed: '<svg viewBox="0 0 24 24"><path d="M8 4c-2 4-3 6-3 8a3 3 0 0 0 6 0c0-2-1-4-3-8zm8 5c-2 4-3 6-3 8a3 3 0 0 0 6 0c0-2-1-4-3-8z" fill="currentColor"/></svg>',
   fever: '<svg viewBox="0 0 24 24"><path d="M10 3h4v10a4 4 0 1 1-4 0z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="17" r="2.5" fill="currentColor"/></svg>',
   sick: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 15c2-2 6-2 8 0" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
-  load: '<svg viewBox="0 0 24 24"><path d="M6 9h12l2 11H4zM9 9a3 3 0 0 1 6 0" fill="currentColor"/></svg>',
   torch: '<svg viewBox="0 0 24 24"><path d="M12 3c2 3 3 4 3 6a3 3 0 0 1-6 0c0-2 1-3 3-6zM11 12h2v9h-2z" fill="currentColor"/></svg>',
 };
 const LIGHT_COL = { candle: '#e6a452', torch: '#e89040', candlelantern: '#f0be6a', oillantern: '#ffd68a' };
-const levelCol = (v) => (v > 60 ? '#8db36a' : v > 30 ? '#d9c77a' : v > 12 ? '#d9963f' : '#cc4d33');
 const HOURS = [[0, 'Matins'], [3, 'Lauds'], [6, 'Prime'], [9, 'Terce'], [12, 'Sext'], [15, 'None'], [18, 'Vespers'], [21, 'Compline']];
 
 export function initHud() {
   const hb = $('hotbar'); hb.innerHTML = '';
   for (let i = 0; i < 5; i++) {
     const d = document.createElement('div'); d.className = 'hb'; d.innerHTML = `<span>${hotKey(i)}</span>`;
-    d.addEventListener('pointerdown', (e) => { if (!G.touch) return; e.preventDefault(); e.stopPropagation(); G.useHot?.(i); });
+    d.addEventListener('pointerdown', (e) => { if (!G.touch || G.mode !== 'play' || G.menuOpen() || P.dead) return; e.preventDefault(); e.stopPropagation(); G.useHot?.(i); });
     hb.append(d);
   }
   const c = $('compass'); c.innerHTML = '';
@@ -60,37 +57,46 @@ export function updateHud(dt) {
   // compass
   const head = wrapA(-Math.atan2(camera.matrixWorld.elements[8], camera.matrixWorld.elements[10]));
   const pxR = Math.round(P.pos.x * 2), pzR = Math.round(P.pos.z * 2);
-  if (Math.abs(wrapA(head - (last.head ?? 99))) > 0.004 || last.cpx !== pxR || last.cpz !== pzR) {
-    const cp = el('compass'); if (last.iw !== innerWidth) { last.iw = innerWidth; last.cw = cp.clientWidth; }
-    last.head = head; last.cpx = pxR; last.cpz = pzR; const cw = last.cw;
-    for (const d of cp.children) {
-      const isMk = !!d.dataset.m, isBoss = !!d.dataset.boss, isNote = !!d.dataset.note, isPin = isMk || isBoss || isNote;
-      const b = (d.dataset.p || isPin) ? Math.atan2(+d.dataset.x - P.pos.x, -(+d.dataset.z - P.pos.z)) : +d.dataset.b * Math.PI / 180;
-      const rel = wrapA(b - head);
-      if (isPin) {
-        const lim = 1.18, clamped = clamp(rel, -lim, lim);
-        const edge = rel < -lim ? -1 : rel > lim ? 1 : 0;
-        if (d.dataset.edge !== String(edge)) {
-          d.dataset.edge = String(edge);
-          const body = isBoss
-            ? ((d.dataset.boss === 'mine' && !d.dataset.ug ? '\u26cf ' : '\u2620 ') + (d.dataset.label || 'Wyrm') + ' \u00b7 ' + (d.dataset.dist || ''))
-            : isNote
-              ? ((d.dataset.glyph || '\u2726 ') + (d.dataset.label || 'Clue') + ' \u00b7 ' + (d.dataset.dist || ''))
-              : ('\u2605 ' + (d.dataset.dist || ''));
-          d.textContent = (edge < 0 ? '\u25c0 ' : '') + body + (edge > 0 ? ' \u25b6' : '');
+  const cpSizeDirty = last.iw !== innerWidth || last.touch !== G.touch || !last.cw;
+  if (Math.abs(wrapA(head - (last.head ?? 99))) > 0.004 || last.cpx !== pxR || last.cpz !== pzR || cpSizeDirty) {
+    const cp = el('compass');
+    if (cpSizeDirty) {
+      const w = cp.clientWidth;
+      if (w > 0) { last.iw = innerWidth; last.touch = G.touch; last.cw = w; }
+    }
+    const cw = last.cw || cp.clientWidth;
+    if (cw > 0) {
+      last.head = head; last.cpx = pxR; last.cpz = pzR;
+      for (const d of cp.children) {
+        const isMk = !!d.dataset.m, isBoss = !!d.dataset.boss, isNote = !!d.dataset.note, isPin = isMk || isBoss || isNote;
+        const b = (d.dataset.p || isPin) ? Math.atan2(+d.dataset.x - P.pos.x, -(+d.dataset.z - P.pos.z)) : +d.dataset.b * Math.PI / 180;
+        const rel = wrapA(b - head);
+        if (isPin) {
+          const lim = 1.18, clamped = clamp(rel, -lim, lim);
+          const edge = rel < -lim ? -1 : rel > lim ? 1 : 0;
+          if (d.dataset.edge !== String(edge)) {
+            d.dataset.edge = String(edge);
+            const isMine = d.dataset.kind === 'mine' || (isBoss && d.dataset.boss.startsWith('mine'));
+            const body = isBoss
+              ? ((isMine && !d.dataset.ug ? '\u26cf ' : '\u2620 ') + (d.dataset.label || 'Wyrm') + ' \u00b7 ' + (d.dataset.dist || ''))
+              : isNote
+                ? ((d.dataset.glyph || '\u2726 ') + (d.dataset.label || 'Clue') + ' \u00b7 ' + (d.dataset.dist || ''))
+                : ('\u2605 ' + (d.dataset.dist || ''));
+            d.textContent = (edge < 0 ? '\u25c0 ' : '') + body + (edge > 0 ? ' \u25b6' : '');
+          }
+          d.style.transform = `translateX(${(cw / 2 + clamped / 1.45 * cw / 2).toFixed(1)}px) translateX(-50%)`;
+          d.style.visibility = 'visible';
+        } else {
+          d.style.transform = `translateX(${(cw / 2 + rel / 1.4 * cw / 2).toFixed(1)}px) translateX(-50%)`;
+          d.style.visibility = Math.abs(rel) > 1.5 ? 'hidden' : 'visible';
         }
-        d.style.transform = `translateX(${(cw / 2 + clamped / 1.45 * cw / 2).toFixed(1)}px) translateX(-50%)`;
-        d.style.visibility = 'visible';
-      } else {
-        d.style.transform = `translateX(${(cw / 2 + rel / 1.4 * cw / 2).toFixed(1)}px) translateX(-50%)`;
-        d.style.visibility = Math.abs(rel) > 1.5 ? 'hidden' : 'visible';
       }
     }
   }
   compassPlaces(dt);
   // lock marker
   const lk = el('lock');
-  if (P.lock && !P.lock.dead) { v.set(P.lock.pos.x, P.lock.y + (P.lock.lockY ?? (P.lock.type === 'boss' ? 1.9 : 1.15) * P.lock.rig.scale), P.lock.pos.z).project(camera); if (v.z < 1) { put('lockv', 1, () => lk.classList.remove('hide')); lk.style.transform = `translate(${((v.x * 0.5 + 0.5) * innerWidth).toFixed(0)}px,${((-v.y * 0.5 + 0.5) * innerHeight).toFixed(0)}px)`; } else put('lockv', 0, () => lk.classList.add('hide')); }
+  if (P.lock && !P.lock.dead && !P.dead) { v.set(P.lock.pos.x, P.lock.y + (P.lock.lockY ?? (P.lock.type === 'boss' ? 1.9 : 1.15) * P.lock.rig.scale), P.lock.pos.z).project(camera); if (v.z < 1) { put('lockv', 1, () => lk.classList.remove('hide')); lk.style.transform = `translate(${((v.x * 0.5 + 0.5) * innerWidth).toFixed(0)}px,${((-v.y * 0.5 + 0.5) * innerHeight).toFixed(0)}px)`; } else put('lockv', 0, () => lk.classList.add('hide')); }
   else put('lockv', 0, () => lk.classList.add('hide'));
   // boss
   // G.boss is the castle warden; G.bossBar is any other foe that wants the bar (set by creature mods while it fights the player)
@@ -133,7 +139,6 @@ export function updateHud(dt) {
     e.innerHTML = it ? `<img src="${icon(it.t)}" alt="">` + (badge ? `<small>${badge}</small>` : '') : '<small>—</small>';
   };
   slot('csR', P.eq.main); slot('csL', P.eq.off);
-  $('csQ').style.display = 'none'; $('csT').style.display = 'none';
   // hotbar
   const hb = $('hotbar').children;
   for (let i = 0; i < 5; i++) { const it = findById(P.hot[i]); const k = it ? it.t + (it.q ?? '') + (it.liq ?? '') + (it === P.eq.main || it === P.eq.off) : ''; if (hb[i].dataset.k === k) continue; hb[i].dataset.k = k; hb[i].innerHTML = `<span>${hotKey(i)}</span>` + (it ? `<img src="${icon(it.t)}" alt="">` + (it.q > 1 ? `<small style="position:absolute;right:3px;bottom:0;font:12px Cinzel">${it.q}</small>` : '') : ''); hb[i].classList.toggle('on', !!it && (it === P.eq.main || it === P.eq.off)); }
@@ -146,9 +151,10 @@ export function updateHud(dt) {
 function fmtDist(d) { return d < 30 ? Math.max(1, Math.round(d)) + 'm' : Math.round(d / 10) * 10 + 'm'; }
 export function syncCompassMarkers() {
   const cp = el('compass'); if (!cp) return;
+  let changed = false;
   const list = G.markers || [];
   const keep = new Set(list.map((m) => String(m.id)));
-  for (const d of [...cp.children]) if (d.dataset.m && !keep.has(d.dataset.m)) d.remove();
+  for (const d of [...cp.children]) if (d.dataset.m && !keep.has(d.dataset.m)) { d.remove(); changed = true; }
   for (const m of list) {
     const id = String(m.id);
     let d = [...cp.children].find((e) => e.dataset.m === id);
@@ -158,8 +164,10 @@ export function syncCompassMarkers() {
       d.dataset.m = id;
       d.className = 'cmk';
       cp.append(d);
+      changed = true;
     }
-    d.dataset.x = m.x; d.dataset.z = m.z;
+    const sx = String(m.x), sz = String(m.z);
+    if (d.dataset.x !== sx || d.dataset.z !== sz) { d.dataset.x = sx; d.dataset.z = sz; changed = true; }
     d.style.color = m.col || '#f0c659';
     if (d.dataset.dist !== dist) {
       d.dataset.dist = dist;
@@ -181,7 +189,7 @@ export function syncCompassMarkers() {
     bosses.push({ kind: 'mine', _key: `mine:${ugBoss.id || 'ug'}`, x: ugBoss.x, z: ugBoss.z, name: ugBoss.label, seen: true, _ug: true });
   }
   const keepB = new Set(bosses.map((l) => l._key));
-  for (const d of [...cp.children]) if (d.dataset.boss && !keepB.has(d.dataset.boss)) d.remove();
+  for (const d of [...cp.children]) if (d.dataset.boss && !keepB.has(d.dataset.boss)) { d.remove(); changed = true; }
   for (const l of bosses) {
     let d = [...cp.children].find((e) => e.dataset.boss === l._key);
     const dist = fmtDist(Math.hypot(l.x - P.pos.x, l.z - P.pos.z));
@@ -193,11 +201,17 @@ export function syncCompassMarkers() {
       d.style.fontWeight = '700';
       d.style.textShadow = '0 0 6px rgba(240,198,89,0.8), 0 1px 2px #1a0604';
       cp.append(d);
+      changed = true;
     }
-    d.dataset.x = l.x; d.dataset.z = l.z; d.dataset.label = label; d.dataset.ug = l._ug ? '1' : '';
+    const sx = String(l.x), sz = String(l.z), ugStr = l._ug ? '1' : '';
+    if (d.dataset.x !== sx || d.dataset.z !== sz || d.dataset.ug !== ugStr || d.dataset.kind !== l.kind) {
+      d.dataset.x = sx; d.dataset.z = sz; d.dataset.ug = ugStr; d.dataset.kind = l.kind;
+      changed = true;
+    }
+    d.dataset.label = label;
     d.style.color = l.kind === 'dragon' ? '#ff6446' : l.kind === 'mine' ? '#cfa2ff' : '#e89b4c';
-    if (d.dataset.dist !== dist || d.dataset.lastLbl !== label) {
-      d.dataset.dist = dist; d.dataset.lastLbl = label;
+    if (d.dataset.dist !== dist || d.dataset.lastLbl !== label || d.dataset.lastUg !== ugStr) {
+      d.dataset.dist = dist; d.dataset.lastLbl = label; d.dataset.lastUg = ugStr;
       const edge = +(d.dataset.edge || 0);
       const glyph = l._ug ? '\u2620 ' : l.kind === 'mine' ? '\u26cf ' : '\u2620 ';
       d.textContent = (edge < 0 ? '\u25c0 ' : '') + glyph + label + ' \u00b7 ' + dist + (edge > 0 ? ' \u25b6' : '');
@@ -206,7 +220,7 @@ export function syncCompassMarkers() {
   // town note pins (active castles, active mini-bosses, and unlooted hidden stashes — slain bosses stay on the map only)
   const notes = (G.notePins || []).filter((p) => !p.slain);
   const keepN = new Set(notes.map((p) => String(p.id)));
-  for (const d of [...cp.children]) if (d.dataset.note && !keepN.has(d.dataset.note)) d.remove();
+  for (const d of [...cp.children]) if (d.dataset.note && !keepN.has(d.dataset.note)) { d.remove(); changed = true; }
   for (const p of notes) {
     const id = String(p.id);
     let d = [...cp.children].find((e) => e.dataset.note === id);
@@ -220,8 +234,11 @@ export function syncCompassMarkers() {
       d.className = 'cmk';
       d.style.textShadow = '0 0 5px rgba(24,18,10,0.9), 0 1px 2px #140d06';
       cp.append(d);
+      changed = true;
     }
-    d.dataset.x = p.x; d.dataset.z = p.z; d.dataset.label = label; d.dataset.glyph = glyph;
+    const sx = String(p.x), sz = String(p.z);
+    if (d.dataset.x !== sx || d.dataset.z !== sz) { d.dataset.x = sx; d.dataset.z = sz; changed = true; }
+    d.dataset.label = label; d.dataset.glyph = glyph;
     d.style.color = col;
     if (d.dataset.dist !== dist || d.dataset.lastLbl !== label) {
       d.dataset.dist = dist; d.dataset.lastLbl = label;
@@ -229,7 +246,7 @@ export function syncCompassMarkers() {
       d.textContent = (edge < 0 ? '\u25c0 ' : '') + glyph + label + ' \u00b7 ' + dist + (edge > 0 ? ' \u25b6' : '');
     }
   }
-  last.head = 99;
+  if (changed) last.head = 99;
 }
 G.syncCompass = syncCompassMarkers;
 let cpT = 0;
@@ -239,12 +256,15 @@ function compassPlaces(dt) {
   for (const s of W.plan?.sites || []) { if (!s.name || s.kind === 'bridge' || s.kind === 'shrine') continue; const d = Math.hypot(s.x - P.pos.x, s.z - P.pos.z); if (d < 450 && d > (s.S || s.r || 20) * 0.8) near.push([d, s]); }
   near.sort((a, b) => a[0] - b[0]);
   const keep = new Set(near.slice(0, 4).map(([, s]) => s.id));
-  for (const d of [...cp.children]) if (d.dataset.p && !keep.has(d.dataset.p)) d.remove();
+  let changed = false;
+  for (const d of [...cp.children]) if (d.dataset.p && !keep.has(d.dataset.p)) { d.remove(); changed = true; }
   for (const [dist, s] of near.slice(0, 4)) {
     let d = [...cp.children].find((e) => e.dataset.p === s.id);
-    if (!d) { d = document.createElement('div'); d.dataset.p = s.id; d.dataset.x = s.x; d.dataset.z = s.z; d.className = 'cpl'; d.style.cssText = 'font:italic 11px "IM Fell English",serif;color:#e8dcc0;opacity:0.85;white-space:nowrap'; cp.append(d); }
-    d.textContent = '\u25c6 ' + s.name + ' \u00b7 ' + Math.round(dist / 10) * 10 + 'm';
+    if (!d) { d = document.createElement('div'); d.dataset.p = s.id; d.dataset.x = s.x; d.dataset.z = s.z; d.className = 'cpl'; d.style.cssText = 'font:italic 11px "IM Fell English",serif;color:#e8dcc0;opacity:0.85;white-space:nowrap'; cp.append(d); changed = true; }
+    const txt = '\u25c6 ' + s.name + ' \u00b7 ' + Math.round(dist / 10) * 10 + 'm';
+    if (d.textContent !== txt) d.textContent = txt;
   }
+  if (changed) last.head = 99;
   syncCompassMarkers();
 }
 // ---------------- damage numbers ----------------
@@ -380,11 +400,10 @@ export function showVictoryBanner(foeName = '', delayMs = 1100, holdMs = 4600) {
     bigHideTimer = setTimeout(hideBig, holdMs);
   }, delayMs);
 }
-G.showDeath = showDeathBanner;
 G.showVictory = showVictoryBanner;
 
 // ---------------- particles: blood and shockwaves ----------------
-const parts = []; let pGeo, pMat, sGeo, sMat, ringMat;
+const parts = []; let pGeo, pMat, sGeo, sMat;
 function initFx() {
   pGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06); pGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(24 * 4).fill(1), 4));
   pMat = psx(TEX.white, { emis: 0.25 }); pMat.uniforms.uSunMul.value = 0.6;
@@ -392,23 +411,48 @@ function initFx() {
   sGeo = new THREE.BoxGeometry(0.05, 0.05, 0.05); sGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(24 * 4).fill(1), 4));
   sMat = psx(TEX.white, { emis: 1.4 }); sMat.uniforms.uSunMul.value = 0.2;
   const sg = sGeo.attributes.color; for (let i = 0; i < sg.count; i++) sg.setXYZW(i, 1.0, 0.84, 0.28, 1);
-  ringMat = psx(TEX.white, { transparent: true, depthWrite: false, side: THREE.DoubleSide, emis: 0.6 });
   G.blood = (x, y, z, n) => { for (let i = 0; i < n; i++) { const m = new THREE.Mesh(pGeo, pMat); m.position.set(x, y, z); scene.add(m); parts.push({ m, vx: (Math.random() - 0.5) * 3, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 3, life: 0.9 + Math.random() * 0.5 }); } };
   G.sparks = (x, y, z, n = 8) => { for (let i = 0; i < n; i++) { const m = new THREE.Mesh(sGeo, sMat); m.position.set(x, y, z); scene.add(m); parts.push({ m, vx: (Math.random() - 0.5) * 5, vy: 1.5 + Math.random() * 3.5, vz: (Math.random() - 0.5) * 5, life: 0.35 + Math.random() * 0.25 }); } };
   G.shock = (x, y, z) => {
     const g = new THREE.RingGeometry(0.5, 0.9, 24); g.rotateX(-Math.PI / 2); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4).fill(1), 4));
     const cg2 = g.attributes.color; for (let i = 0; i < cg2.count; i++) cg2.setXYZW(i, 0.7, 0.68, 0.55, 1);
-    const m = new THREE.Mesh(g, ringMat); m.position.set(x, y + 0.1, z); scene.add(m); parts.push({ m, ring: true, life: 0.6, t: 0 });
-    G.blood(x, y + 0.2, z, 0);
+    const mat = psx(TEX.white, { transparent: true, depthWrite: false, side: THREE.DoubleSide, emis: 0.6 });
+    const m = new THREE.Mesh(g, mat); m.position.set(x, y + 0.1, z); scene.add(m); parts.push({ m, mat, ring: true, life: 0.6, t: 0 });
   };
 }
 export function updateFx(dt) {
   for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i]; p.life -= dt;
-    if (p.ring) { p.t += dt; const s = 1 + p.t * 7; p.m.scale.set(s, 1, s); ringMat.uniforms.uAlpha.value = Math.max(0, p.life / 0.6); }
+    if (p.ring) { p.t += dt; const s = 1 + p.t * 7; p.m.scale.set(s, 1, s); p.mat.uniforms.uAlpha.value = Math.max(0, p.life / 0.6); }
     else { p.vy -= 9 * dt; p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt; if (p.vy < 0 && p.m.position.y < (p.floor ?? -99)) p.vy = 0; }
-    if (p.life <= 0) { scene.remove(p.m); if (p.ring) p.m.geometry.dispose(); parts.splice(i, 1); }
+    if (p.life <= 0) { scene.remove(p.m); if (p.ring) { p.m.geometry.dispose(); p.mat.dispose(); } parts.splice(i, 1); }
   }
+}
+export function resetHud() {
+  hpLag = P.hp;
+  promptLast = '';
+  hudT = 0;
+  cpT = 0;
+  for (const k in last) delete last[k];
+  for (const p of parts) {
+    scene.remove(p.m);
+    if (p.ring) { p.m.geometry.dispose(); p.mat?.dispose(); }
+  }
+  parts.length = 0;
+  for (const n of NUMS) { n.e.remove(); numPool.push(n.e); }
+  NUMS.length = 0;
+  $('prompt')?.classList.add('hide');
+  $('lock')?.classList.add('hide');
+  $('xhair')?.classList.add('hide');
+  $('boss')?.classList.add('hide');
+  const dmgEl = $('dmg'); if (dmgEl) dmgEl.style.opacity = '0';
+  const feed = $('feed'); if (feed) feed.innerHTML = '';
+  for (const d of document.querySelectorAll('#hotbar .hb')) d.dataset.k = '\u0000';
+  for (const id of ['csR', 'csL']) { const c = $(id); if (c) c.dataset.k = '\u0000'; }
+  const cp = el('compass');
+  if (cp) for (const d of [...cp.children]) if (d.dataset.p) d.remove();
+  syncCompassMarkers();
+  G.hudDirty = true;
 }
 
 // ---------------- map & waypoint markers ----------------
@@ -503,7 +547,7 @@ function drawMapLandmark(g, mx, my, cfg) {
     g.restore();
   }
 }
-export function drawMapOverlay() {
+function drawMapOverlay() {
   const cv = $('mapCv'); if (!cv || !mapBase) return;
   const g = cv.getContext('2d');
   g.drawImage(mapBase, 0, 0);
@@ -553,7 +597,7 @@ export function drawMapOverlay() {
       slain: isSlain,
     });
   }
-  for (const c of G.corpses) if (c.player) { g.strokeStyle = '#7a1a12'; g.lineWidth = 3; const x = X(c.x), y = Z(c.z); g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); g.font = 'italic 12px "IM Fell English"'; g.fillStyle = '#7a1a12'; g.fillText('your remains', x, y - 10); }
+  for (const c of G.corpses) if (c.player && !c.boss) { g.strokeStyle = '#7a1a12'; g.lineWidth = 3; const x = X(c.x), y = Z(c.z); g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); g.font = 'italic 12px "IM Fell English"'; g.fillStyle = '#7a1a12'; g.fillText('your remains', x, y - 10); }
   // player waypoint markers
   const hovIdx = mapCur.on ? nearestMarkerPx(mapCur.x, mapCur.y, 18) : -1;
   const list = G.markers || [];

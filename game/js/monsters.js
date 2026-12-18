@@ -1,11 +1,11 @@
 // Monsters with their own skeletons: spiders, the tree-ent, the dragon. Registers itself in G.mods.
 // Built in Blender from SDF sculpts (assets/monsters_build.py -> chars/monsters.json + .bin); everything else lives in monsters_*.js.
-import { G } from './core.js';
+import { G, syncBossBars } from './core.js';
 import { W, explore, CAVES as LIVE_CAVES } from './world.js';
 import { P } from './player.js';
 import { REGION, hs } from './terra.js';
 import { mineEntrances } from './gen.js';
-import { loadAssets, updateFx, updateWebbed, flat, slain } from './monsters_lib.js';
+import { loadAssets, updateFx, updateWebbed, clearWeb, clearFx, flat, slain } from './monsters_lib.js';
 import { planSpiders, dressSpiders, populateSpiders, clearSpiders, updateSpiders, spiderTargets, spiderState } from './monsters_spider.js';
 import { planEnts, populateEnts, clearEnts, updateEnts, entTargets, entState } from './monsters_ent.js';
 import { planDragon, dressDragon, populateDragon, clearDragon, updateDragon, dragonTargets, dragonState } from './monsters_dragon.js';
@@ -57,7 +57,7 @@ function syncMineLairs() {
   }
   if (G.mineMapRead || (anyCleared && !primary)) {
     const m0 = mines[0];
-    const mSlain = !!(slain('ossuary:' + m0.id) || anyCleared);
+    const mSlain = G.mineMapRead ? !!slain('ossuary:' + m0.id) : !!(slain('ossuary:' + m0.id) || anyCleared);
     upsertLair('mine', { id: m0.id, name: m0.name, x: m0.x, z: m0.z, seen: true, slain: mSlain });
     explore(m0.x, m0.z, 130);
     primary = { ...m0, slain: mSlain };
@@ -103,7 +103,10 @@ let waitT = 0;
 const nearHome = () => { const h = W.home || [0, 0]; return Math.hypot(P.pos.x - h[0], P.pos.z - h[1]) < 350 && (W.streamStats?.().veg || 0) > 200; };
 const safe = (name, fn) => { try { fn(); } catch (e) { console.error('monsters', name, e); } };
 
+const hasBossMarker = () => G.bossMapRead || G.mineMapRead || slain('dragon') || slain('broodmother') || slain('ent0') || slain('ent1') || slain('mine_boss_cleared');
+
 export function revealDragonLair() {
+  if (!ready) return null;
   G.bossMapRead = true;
   safe('plan', plan);
   let hasDragon = false, hasSpider = false;
@@ -123,7 +126,10 @@ export function revealDragonLair() {
       }
     }
   }
-  if (ready && populated !== W.seed && G.mode === 'play') mod.populate();
+  if (ready && populated !== W.seed && G.mode === 'play') {
+    mod.populate();
+    if (populated === W.seed) G.restoreMonsterLoot?.();
+  }
   G.syncCompass?.();
   return { dragon: hasDragon, spider: hasSpider, dragonSlain: slain('dragon'), spiderSlain: slain('broodmother') };
 }
@@ -143,14 +149,20 @@ const mod = {
     try { await loadAssets(); ready = true; } catch (e) { console.error('monsters: assets failed to load, monsters disabled', e); ready = false; }
   },
   update: (dt) => {
-    const anyBossMarker = G.bossMapRead || G.mineMapRead || slain('dragon') || slain('broodmother') || slain('mine_boss_cleared');
-    if (ready && populated !== W.seed && G.mode === 'play' && (planned === W.seed || nearHome() || anyBossMarker) && (waitT -= dt) < 0) { waitT = 2; mod.populate(); }
+    if (ready && populated !== W.seed && G.mode === 'play') {
+      const anyBossMarker = hasBossMarker();
+      if ((planned === W.seed || nearHome() || anyBossMarker) && (waitT -= dt) < 0) {
+        waitT = 2;
+        mod.populate();
+        if (populated === W.seed) G.restoreMonsterLoot?.();
+      }
+    }
     if (!ready || planned < 0) return;
     safe('spiders', () => updateSpiders(dt));
     safe('ents', () => updateEnts(dt));
     safe('dragon', () => updateDragon(dt));
     safe('fx', () => { updateFx(dt); updateWebbed(dt); });
-    const B = G.bossBar; if (B && B.monster && (B.dead || !B.active)) G.bossBar = null;
+    syncBossBars();
     if (G.monsterLairs) {
       let found = false;
       for (const l of G.monsterLairs) if (!l.seen && flat(P.pos.x, P.pos.z, l.x, l.z) < 60) { l.seen = true; found = true; }
@@ -160,9 +172,10 @@ const mod = {
   populate: () => {
     if (!ready) return;
     // the lairs are planned round the start once the woods there are grown (or immediately if any boss map/kill exists)
-    const anyBossMarker = G.bossMapRead || G.mineMapRead || slain('dragon') || slain('broodmother') || slain('mine_boss_cleared');
+    const anyBossMarker = hasBossMarker();
     if (planned !== W.seed && !nearHome() && !anyBossMarker) return;
     safe('plan', plan);
+    if (planned !== W.seed) return;
     safe('spiders', populateSpiders); safe('ents', populateEnts); safe('dragon', populateDragon);
     populated = W.seed;
     if (anyBossMarker) G.syncCompass?.();
@@ -171,7 +184,8 @@ const mod = {
     if (!ready) return;
     populated = -1;
     safe('spiders', clearSpiders); safe('ents', clearEnts); safe('dragon', clearDragon);
-    if (G.bossBar?.monster) G.bossBar = null;
+    clearWeb(); clearFx(); syncBossBars();
+    if (G.monsterLairs) for (const l of G.monsterLairs) l.seen = false;
   },
   targets: () => {
     if (!ready) return [];

@@ -2,12 +2,12 @@
 // Four legs planted by IK (diagonal pairs), twin articulated horned heads (rigged left neck + procedural 4-segment right neck),
 // a six-bone tail, bat wings with a fiery skinned membrane. Dual-head snap bites, crossing dragonfire breath,
 // magma meteor volleys, wing-buffet gale, tail whip, and Phase 2 aerial twin-fire strafing.
-import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
-import { scene, MATS, psx, TEX, addLight } from './gfx.js';
-import { W, groundH, terrainH, roadDist, isWater, losClear, sameRealm, addCol, removeCol, treesNear } from './world.js';
+import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng, claimBossBar, releaseBossBar } from './core.js';
+import { scene, MATS, addLight } from './gfx.js';
+import { W, groundH, terrainH, roadDist, isWater, rayCast, losClear, sameRealm, addCol, removeCol, treesNear } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
-import { AS, MAT, MAT_T, makeGeo, makeRig, resetPose, ik2, step, shove, flat, splash, dust, FX, Deco, prims, groundPatch, lootCont, addCorpse, slain, markSlain, vn, ns } from './monsters_lib.js';
+import { AS, MAT, MAT_T, makeGeo, makeRig, resetPose, ik2, step, shove, flat, dust, FX, Deco, prims, groundPatch, lootCont, addCorpse, slain, markSlain, vn } from './monsters_lib.js';
 
 const SC = 1.12;
 let GEO = null, MEM = null, LEGS = null, H2 = null;
@@ -136,15 +136,13 @@ function membrane() {
     const X = AS.dragon.extra.wings[s], sg = s === 'l' ? 1 : -1;
     const V = (p) => new THREE.Vector3(...p);
     const S = V(X.shoulder), E = V(X.elbow), Wr = V(X.wrist), T = X.tips.map(V), F = new THREE.Vector3(sg * 0.6, 2.15, -1.45);
-    const w = (o) => o;
-    const WS = { [s + 'W1']: 0 }; // placeholders keep the object shape readable
     const pts = { S: [S, { body: 1 }], E: [E, { [s + 'W1']: 1 }], Wr: [Wr, { [s + 'W2']: 1 }], F: [F, { hips: 0.55, body: 0.45 }] };
     T.forEach((t, i) => { pts['T' + i] = [t, { [s + 'F' + i]: 1 }]; });
     // [a, b, c, sag on edge b-c]
     const tris = [['Wr', 'T0', 'T1', 0.12], ['Wr', 'T1', 'T2', 0.14], ['Wr', 'T2', 'T3', 0.14], ['Wr', 'T3', 'F', 0.16], ['Wr', 'F', 'E', 0], ['E', 'F', 'S', 0], ['S', 'E', 'Wr', 0]];
     const N = 4;
     for (const [a, b, c, sag] of tris) {
-      const [pa, wa] = pts[a], [pb, wb] = pts[b], [pc, wc] = pts[c], base = pos.length / 3, grid = {};
+      const [pa, wa] = pts[a], [pb, wb] = pts[b], [pc, wc] = pts[c], grid = {};
       const ebc = pb.distanceTo(pc), toA = new THREE.Vector3();
       for (let i = 0; i <= N; i++) for (let j = 0; j <= N - i; j++) {
         const la = i / N, lb = j / N, lc = 1 - la - lb;
@@ -185,7 +183,18 @@ function legData() {
   });
   return LEGS;
 }
-const _w = new THREE.Vector3(), _l = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _inv = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _f = new THREE.Vector3();
+const _w = new THREE.Vector3(), _l = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _inv = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _f = new THREE.Vector3();
+const _wE = new THREE.Vector3(), _wWr = new THREE.Vector3(), _wdH = new THREE.Vector3(), _wdF = new THREE.Vector3(), _wfH = new THREE.Vector3(), _wfF = new THREE.Vector3(), _wwH = new THREE.Vector3(), _wwF = new THREE.Vector3(), _wdT = new THREE.Vector3(), _wfT = new THREE.Vector3(), _wwT = new THREE.Vector3(), _wDead = new THREE.Vector3();
+const _wfl2 = new THREE.Quaternion(), _wq1 = new THREE.Quaternion(), _wq2w = new THREE.Quaternion(), _wq2 = new THREE.Quaternion(), _wqw = new THREE.Quaternion(), _wqInv = new THREE.Quaternion();
+function carcassLoot() {
+  return lootCont([
+    { t: 'kingcrown', q: 1, cond: 100 },
+    { t: 'dragonpack', q: 1, cond: 100 },
+    { t: 'minemap', q: 1, cond: 100 },
+    { table: 'armory', n: 3 },
+    { t: 'cookedmeat', q: 4 },
+  ], (W.seed ^ 0xd4a) >>> 0, 6, 6);
+}
 
 // a part of the dragon that can be struck on its own (head, tail); forwards hits to the dragon
 class Part {
@@ -204,18 +213,17 @@ export class Dragon {
     this.mem = mm; this.rig.extra.push(mm);
     this.buildSecondHead();
     this.name = 'Vaskhar, the Twin-Headed Wyrm'; this.type = 'boss'; this.active = false; this.alert = false; this.dead = false;
-    this.pos = new THREE.Vector3(L.sx, 0, L.sz); this.y = groundH(L.sx, L.sz); this.yaw = L.syaw; this.vx = 0; this.vz = 0; this.alt = 0; this.vy = 0;
+    this.y = groundH(L.sx, L.sz); this.pos = new THREE.Vector3(L.sx, this.y, L.sz); this.yaw = L.syaw; this.vx = 0; this.vz = 0; this.alt = 0; this.vy = 0;
     this.hp = this.maxHp = 2500; this.rad = 2.2; this.numY = 3.8; this.lockY = 2.9;
     this.state = 'sleep'; this.stT = 0; this.cd = 1; this.breathCd = 2; this.flyCd = 8; this.volleyCd = 4; this.buffetCd = 4; this.poiseAcc = 0; this.lastHit = -1;
     this.lie = 1; this.fold = 1; this.airK = 0; this.flapPh = 0; this.jaw = 0; this.gait = 0; this.neckPitch = 0; this.neckYaw = 0;
     this.neck2Pitch = 0; this.neck2Yaw = 0; this.jaw2Open = 0; this.strafeDir = 1;
-    this.tailCurl = 0; this.spin = 0; this.rear = 0; this.claw = 0; this.bodyDy = 0;
+    this.tailCurl = 0; this.rear = 0; this.claw = 0; this.clawSide = 1; this.bodyDy = 0;
     this.legs = legData().map((L) => ({ L, plant: new THREE.Vector3(), from: new THREE.Vector3(), cur: new THREE.Vector3(), t: 1, stepping: false }));
     this.parts = [new Part(this, 'head', 1.1, 1.5), new Part(this, 'head2', 1.1, 1.5), new Part(this, 'tail', 1.3, 0.75), new Part(this, 'hips', 1.6, 0.9)];
     this.mouth = new THREE.Vector3(); this.fdir = new THREE.Vector3(0, 0, 1);
     this.mouth2 = new THREE.Vector3(); this.fdir2 = new THREE.Vector3(0, 0, 1);
     this.light = addLight(0, -50, 0, 0xff7a2a, 18, 0, true); this.light.on = false;
-    this.fires = [];
     this.placeFeet();
   }
   buildSecondHead() {
@@ -264,9 +272,10 @@ export class Dragon {
 
   wake() {
     if (this.active || this.dead) return;
-    this.active = true; this.alert = true; G.bossBar = this;
+    this.active = true; this.alert = true;
     // struck on the wing (flying home after giving up): come down and fight rather than rear up in mid-air
-    if (this.alt > 0.05) { this.goal = { x: this.pos.x, z: this.pos.z, breath: false, home: false }; this.go('land'); sfx.bossMusic(true); return; }
+    if (this.alt > 0.05) { claimBossBar(this, { music: true, prio: 3 }); this.goal = { x: this.pos.x, z: this.pos.z, breath: false, home: false }; this.go('land'); return; }
+    claimBossBar(this, { music: false, prio: 3 });
     this.alt = 0; this.vy = 0; this.state = 'rise'; this.stT = 0;
     msg('Two horned heads rise from the scorched hoard!', '#e09050');
   }
@@ -275,20 +284,19 @@ export class Dragon {
   // break off the fight: the bar and the music go at once, and it flies back to its own lair to sleep (and heal)
   giveUp() {
     this.active = false; this.alert = false; this.roared = false; this.stopBreath();
-    if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false);
+    releaseBossBar(this);
     this.goFly(this.lair.sx, this.lair.sz, false, true);
   }
   // put it back asleep on the hoard at once (nobody near to see), whatever it was doing
   sendHome() {
     const L = this.lair; this.stopBreath();
-    this.pos.set(L.sx, 0, L.sz); this.y = groundH(L.sx, L.sz); this.yaw = L.syaw; this.vx = this.vz = this.vy = 0; this.alt = 0; this.airK = 0; this.lie = 1; this.fold = 1;
+    this.y = groundH(L.sx, L.sz); this.pos.set(L.sx, this.y, L.sz); this.yaw = L.syaw; this.vx = this.vz = this.vy = 0; this.alt = 0; this.airK = 0; this.lie = 1; this.fold = 1;
     this.active = false; this.alert = false; this.roared = false; this.hp = this.maxHp; this.goal = null; this.go('sleep');
-    if (G.bossBar === this) G.bossBar = null;
+    releaseBossBar(this);
     this.placeFeet();
   }
   takeHit(dmg, poise, from, o = {}) {
     if (this.dead || G.t === this.lastHit) return; this.lastHit = G.t;
-    if (!this.active) this.wake();
     dmg *= o.part ? 1 : 0.85;
     this.hp -= dmg;
     const isHead = o.part === 'head' || o.part === 'head2';
@@ -296,25 +304,23 @@ export class Dragon {
     G.spawnDmg?.(at, dmg, { crit: isHead || o.crit, label: (isHead || o.crit) ? 'Crit' : '' });
     G.blood?.(at.pos.x, at.y + 1.4, at.pos.z, 4); sfx.flesh(o.heavy);
     if (this.hp <= 0) { this.die(); return; }
+    if (!this.active) this.wake();
     this.poiseAcc += poise;
     if (this.poiseAcc > 220 && this.alt < 0.5 && !['rise', 'stagger'].includes(this.state)) { this.poiseAcc = 0; this.go('stagger'); sfx.zalert(this.pos); this.stopBreath(); }
   }
   die() {
-    this.dead = true; this.hp = 0; this.go('dead'); this.stopBreath(); this.light.on = false;
-    sfx.bossMusic(false); sfx.zdie(this.pos); if (G.bossBar === this) G.bossBar = null; markSlain('dragon'); G.clearBossMarker?.({ kind: 'dragon', x: this.pos.x, z: this.pos.z });
+    this.dead = true; this.active = false; this.alert = false; this.hp = 0; this.vx = this.vz = 0; this.go('dead'); this.stopBreath(); this.light.on = false;
+    releaseBossBar(this); sfx.zdie(this.pos); markSlain('dragon'); G.clearBossMarker?.({ kind: 'dragon', x: this.pos.x, z: this.pos.z });
     msg("Vaskhar, the Twin-Headed Wyrm is slain — you recover the King's Crown and Second Map!", '#ffd27a'); G.showVictory?.('Vaskhar, the Twin-Headed Wyrm', 1400); setTimeout(() => sfx.victory(), 1500);
-    const cont = lootCont([
-      { t: 'kingcrown', q: 1, cond: 100 },
-      { t: 'dragonpack', q: 1, cond: 100 },
-      { t: 'minemap', q: 1, cond: 100 },
-      { table: 'armory', n: 3 },
-      { t: 'cookedmeat', q: 4 },
-    ], (W.seed ^ 0xd4a) >>> 0, 6, 6);
-    this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Carcass of the Twin-Headed Wyrm', cont, this.rig, true);
+    const cont = carcassLoot();
+    G.corpses = G.corpses.filter((c) => c.id !== 'boss:dragon_carcass');
+    this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Carcass of the Twin-Headed Wyrm', cont, this.rig, true, 'boss:dragon_carcass');
+    dState.carcassCont = { x: this.pos.x, y: this.y, z: this.pos.z, cont };
     dState.hoardOpen = true; addHoard();
   }
   go(s) {
-    this.state = s; this.stT = 0; this.hitDone = false; this.hit2Done = false; this.shotsFired = 0; this.airShots = 0;
+    this.state = s; this.stT = 0; this.hitDone = false; this.hit2Done = false; this.ignited = false; this.shotsFired = 0; this.airShots = 0;
+    if (s === 'claw') this.clawSide = -(this.clawSide || 1);
     this.atkYaw = Math.atan2(P.pos.x - this.pos.x, P.pos.z - this.pos.z);
     this.atkDist = Math.hypot(P.pos.x - this.pos.x, P.pos.z - this.pos.z);
   }
@@ -324,6 +330,7 @@ export class Dragon {
     const L = this.lair, dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz), toP = Math.atan2(dx, dz), ang = wrapA(toP - this.yaw);
     const pv = !P.dead && G.mode === 'play', t = this.stT;
     this.stT += dt; this.cd -= dt; this.breathCd -= dt; this.flyCd -= dt; this.volleyCd -= dt; this.buffetCd -= dt;
+    if (!pv && this.active) { this.giveUp(); return; }
     let spd = 0, face = null, turn = 1.1;
     const p2 = this.hp < this.maxHp * 0.55;
     switch (this.state) {
@@ -345,7 +352,7 @@ export class Dragon {
         this.neck2Pitch = t > 1.4 && t < 3.1 ? damp(this.neck2Pitch, -0.44, 3, dt) : damp(this.neck2Pitch, 0, 3, dt);
         this.jaw = t > 1.5 && t < 3.0 ? damp(this.jaw, 0.8, 6, dt) : damp(this.jaw, 0, 6, dt);
         this.jaw2Open = t > 1.6 && t < 3.1 ? damp(this.jaw2Open, 0.85, 6, dt) : damp(this.jaw2Open, 0, 6, dt);
-        if (t > 1.55 && !this.roared) { this.roared = true; sfx.bossRoar(); sfx.bossMusic(true); CAM.shake = Math.max(CAM.shake, 0.4); }
+        if (t > 1.55 && !this.roared) { this.roared = true; sfx.bossRoar(); claimBossBar(this, { music: true, prio: 3 }); CAM.shake = Math.max(CAM.shake, 0.4); }
         if (t > 3.4) { this.go('stalk'); this.cd = 0.6; }
         break;
       }
@@ -410,7 +417,7 @@ export class Dragon {
         if (!this.hitDone && t > 0.9) {
           this.hitDone = true; const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), px = this.pos.x + fx * 3.3, pz = this.pos.z + fz * 3.3, py = groundH(px, pz);
           dust(px, py, pz, 12, 1.8); G.shock?.(px, py, pz); sfx.slam(); CAM.shake = Math.max(CAM.shake, 0.3);
-          if (flat(P.pos.x, P.pos.z, px, pz) < 2.8) hurtPlayer(38, this.pos, { heavy: true });
+          if (flat(P.pos.x, P.pos.z, px, pz) < 2.8 && Math.abs(P.y - this.y) < 2.6) hurtPlayer(38, this.pos, { heavy: true });
         }
         if (t > 1.7) { this.go('stalk'); this.cd = (p2 ? 0.6 : 0.8) + Math.random() * 0.8; }
         break;
@@ -434,7 +441,7 @@ export class Dragon {
         }
         if (t > 0.72 && t < 0.98) {
           const pd = flat(P.pos.x, P.pos.z, this.pos.x, this.pos.z);
-          if (pd < 8.5) shove(this.pos.x, this.pos.z, Math.min(8.5, pd + 14 * dt));
+          if (pd < 8.5) shove(this.pos.x, this.pos.z, Math.min(8.5, pd + 14 * dt), this.y, 4.0);
         }
         if (t > 1.45) { this.buffetCd = 7 + Math.random() * 4; this.go('stalk'); this.cd = 0.65; }
         break;
@@ -458,7 +465,7 @@ export class Dragon {
         this.jaw2Open = t < 1.85 ? damp(this.jaw2Open, 0.82, 7, dt) : damp(this.jaw2Open, 0, 6, dt);
         this.light.on = t < 1.9; this.light.int = t < 0.8 ? t * 1.8 : 1.5 + Math.sin(G.t * 28) * 0.35;
         this.light.pos.copy(this.mouth).lerp(this.mouth2, 0.5);
-        if (t < 0.05) sfx.ignite();
+        if (!this.ignited) { this.ignited = true; sfx.ignite(); }
         const times = [0.85, 1.10, 1.38, 1.63];
         const spreads = [[-2.0, -1.2], [2.0, 1.2], [1.4, -2.1], [-1.4, 2.1]];
         while (this.shotsFired < times.length && t >= times[this.shotsFired]) {
@@ -508,7 +515,7 @@ export class Dragon {
       this.jaw2Open = damp(this.jaw2Open, 0.42, 4, dt);
       this.light.on = true; this.light.int = t * 1.5;
       this.light.pos.copy(this.mouth).lerp(this.mouth2, 0.5);
-      if (t < 0.05) sfx.ignite();
+      if (!this.ignited) { this.ignited = true; sfx.ignite(); }
     } else if (t < 3.4) {
       if (!this.breathing) { this.breathing = true; sfx.sizzle(); sfx.ignite(); }
       this.jaw = damp(this.jaw, 0.88, 8, dt);
@@ -582,7 +589,7 @@ export class Dragon {
     this.fold = damp(this.fold, 0, 5, dt);
     if (this.state === 'takeoff') {
       this.lie = t < 0.55 ? damp(this.lie, 0.35, 6, dt) : damp(this.lie, 0, 6, dt);
-      if (t > 0.55) { this.vy = damp(this.vy, 6.5, 4, dt); this.alt += this.vy * dt; this.airK = damp(this.airK, 1, 3, dt); if (!this.liftDust) { this.liftDust = true; dust(this.pos.x, gy, this.pos.z, 24, 5); CAM.shake = Math.max(CAM.shake, 0.22); } }
+      if (t > 0.55) { this.vy = damp(this.vy, 6.5, 4, dt); this.alt += this.vy * dt; this.airK = damp(this.airK, 1, 3, dt); if (!this.liftDust) { this.liftDust = true; dust(this.pos.x, gy, this.pos.z, 24, 5); if (d < 45) CAM.shake = Math.max(CAM.shake, 0.22 * (1 - d / 45)); } }
       if (this.alt > 6) { this.liftDust = false; this.go('fly'); }
       this.yaw = dampA(this.yaw, Math.atan2(g.x - this.pos.x, g.z - this.pos.z), 1.5, dt);
     } else if (this.state === 'fly') {
@@ -617,7 +624,7 @@ export class Dragon {
       if (this.alt <= 0) {
         if (g.home) { this.pos.x = g.x; this.pos.z = g.z; this.y = groundH(g.x, g.z); this.vx = this.vz = 0; }
         this.alt = 0; this.vy = 0; this.airK = 0; this.placeFeet();
-        dust(this.pos.x, gy, this.pos.z, 34, 6); G.shock?.(this.pos.x, gy, this.pos.z); sfx.slam(); CAM.shake = Math.max(CAM.shake, 0.52);
+        dust(this.pos.x, gy, this.pos.z, 34, 6); G.shock?.(this.pos.x, gy, this.pos.z); if (d < 45) { sfx.slam(); CAM.shake = Math.max(CAM.shake, 0.52 * (1 - d / 45)); }
         if (!g.home) {
           // fiery 6m shockwave crash slam
           for (let k = 0; k < 6; k++) {
@@ -628,7 +635,7 @@ export class Dragon {
             hurtPlayer(36, this.pos, { heavy: true, fire: true, dragonfire: true });
           }
         }
-        if (g.home) { this.go('sleep'); this.active = false; this.alert = false; this.roared = false; this.hp = this.maxHp; this.yaw = this.lair.syaw; if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false); }
+        if (g.home) { this.go('sleep'); this.active = false; this.alert = false; this.roared = false; this.hp = this.maxHp; this.yaw = this.lair.syaw; releaseBossBar(this); }
         else { this.go('stalk'); this.cd = 0.85; }
       }
     }
@@ -656,17 +663,18 @@ export class Dragon {
     const air = this.alt > 0.05;
     if (Math.abs(this.vx) + Math.abs(this.vz) > 0.01) { if (air) { this.pos.x += this.vx * dt; this.pos.z += this.vz * dt; } else step(this, this.vx, this.vz, dt, 1.7, 3); }
     this.y = damp(this.y, groundH(this.pos.x, this.pos.z), 6, dt);
+    this.pos.y = this.y + this.alt;
     if (far) return;
     this.animate(dt);
     // hit parts follow the bones + second articulated head
     const b = this.rig.b;
-    b.head.getWorldPosition(_w); this.parts[0].pos.set(_w.x, 0, _w.z); this.parts[0].y = _w.y - 1.0;
-    if (this.head2Grp) { this.head2Grp.getWorldPosition(_w); this.parts[1].pos.set(_w.x, 0, _w.z); this.parts[1].y = _w.y - 1.0; }
-    b.tail3.getWorldPosition(_w); this.parts[2].pos.set(_w.x, 0, _w.z); this.parts[2].y = _w.y - 1.0;
-    b.hips.getWorldPosition(_w); this.parts[3].pos.set(_w.x, 0, _w.z); this.parts[3].y = this.y + this.alt;
+    b.head.getWorldPosition(_w); this.parts[0].y = _w.y - 1.0; this.parts[0].pos.set(_w.x, this.parts[0].y, _w.z);
+    if (this.head2Grp) { this.head2Grp.getWorldPosition(_w); this.parts[1].y = _w.y - 1.0; this.parts[1].pos.set(_w.x, this.parts[1].y, _w.z); }
+    b.tail3.getWorldPosition(_w); this.parts[2].y = _w.y - 1.0; this.parts[2].pos.set(_w.x, this.parts[2].y, _w.z);
+    b.hips.getWorldPosition(_w); this.parts[3].y = this.y + this.alt; this.parts[3].pos.set(_w.x, this.parts[3].y, _w.z);
   }
   animate(dt) {
-    const m = this.rig.mesh, b = this.rig.b, L = legData(), air = this.airK, dead = this.dead ? Math.min(1, this.stT / 1.6) : 0;
+    const m = this.rig.mesh, b = this.rig.b, air = this.airK, dead = this.dead ? Math.min(1, this.stT / 1.6) : 0;
     resetPose(this.rig);
     const spd = Math.hypot(this.vx, this.vz);
     m.position.set(this.pos.x, this.y + this.alt, this.pos.z); m.rotation.set(0, this.yaw, 0);
@@ -755,34 +763,38 @@ export class Dragon {
     const flap = air * (Math.sin(this.flapPh) * 0.85 + 0.15), lag = air * Math.sin(this.flapPh - 0.9) * 0.35;
     for (const s of ['l', 'r']) {
       const sg = s === 'l' ? 1 : -1, w = X[s];
-      const S = _a.fromArray(w.shoulder), E = new THREE.Vector3(...w.elbow), Wr = new THREE.Vector3(...w.wrist);
-      const dH = E.clone().sub(S).normalize(), dF = Wr.clone().sub(E).normalize();
+      const S = _a.fromArray(w.shoulder), E = _wE.fromArray(w.elbow), Wr = _wWr.fromArray(w.wrist);
+      const dH = _wdH.subVectors(E, S).normalize(), dF = _wdF.subVectors(Wr, E).normalize();
       // spread (as modelled) and folded directions, in the body's frame
-      const fH = new THREE.Vector3(sg * 0.32, 0.55, -0.77).normalize(), fF = new THREE.Vector3(sg * 0.18, -0.42, 0.89).normalize();
-      const fl = _q2.setFromAxisAngle(_f.set(0, 0, 1), sg * flap), fl2 = new THREE.Quaternion().setFromAxisAngle(_f, sg * (flap + lag));
-      const wantH = dH.clone().lerp(fH, fold).normalize().applyQuaternion(fl), wantF = dF.clone().lerp(fF, fold).normalize().applyQuaternion(fl2);
-      if (dead) { wantH.lerp(new THREE.Vector3(sg, -0.25, -0.2).normalize(), dead * 0.6).normalize(); }
-      const q1 = new THREE.Quaternion().setFromUnitVectors(dH, wantH); b[s + 'W1'].quaternion.copy(q1);
-      const q2w = new THREE.Quaternion().setFromUnitVectors(dF, wantF); const q2 = q1.clone().invert().multiply(q2w); b[s + 'W2'].quaternion.copy(q2);
-      const qHand = q2w; // W3 follows W2
+      const fH = _wfH.set(sg * 0.32, 0.55, -0.77).normalize(), fF = _wfF.set(sg * 0.18, -0.42, 0.89).normalize();
+      const fl = _q2.setFromAxisAngle(_f.set(0, 0, 1), sg * flap), fl2 = _wfl2.setFromAxisAngle(_f, sg * (flap + lag));
+      const wantH = _wwH.copy(dH).lerp(fH, fold).normalize().applyQuaternion(fl);
+      const wantF = _wwF.copy(dF).lerp(fF, fold).normalize().applyQuaternion(fl2);
+      if (dead) wantH.lerp(_wDead.set(sg, -0.25, -0.2).normalize(), dead * 0.6).normalize();
+      const q1 = _wq1.setFromUnitVectors(dH, wantH); b[s + 'W1'].quaternion.copy(q1);
+      const q2w = _wq2w.setFromUnitVectors(dF, wantF);
+      const q2 = _wq2.copy(q1).invert().multiply(q2w); b[s + 'W2'].quaternion.copy(q2);
+      _wqInv.copy(q2w).invert(); // W3 follows W2
       for (let i = 0; i < 4; i++) {
-        const tip = new THREE.Vector3(...w.tips[i]), dT = tip.sub(Wr).normalize();
-        const fT = new THREE.Vector3(sg * (0.12 + i * 0.02), 0.22 - i * 0.16, -1).normalize();
-        const wantT = dT.clone().lerp(fT, fold).normalize().applyQuaternion(fl2);
-        const qw = new THREE.Quaternion().setFromUnitVectors(dT, wantT); b[s + 'F' + i].quaternion.copy(qHand.clone().invert().multiply(qw));
+        const dT = _wdT.fromArray(w.tips[i]).sub(Wr).normalize();
+        const fT = _wfT.set(sg * (0.12 + i * 0.02), 0.22 - i * 0.16, -1).normalize();
+        const wantT = _wwT.copy(dT).lerp(fT, fold).normalize().applyQuaternion(fl2);
+        const qw = _wqw.setFromUnitVectors(dT, wantT);
+        b[s + 'F' + i].quaternion.copy(_wqInv).multiply(qw);
       }
     }
   }
   targets(out) {
     if (this.dead || !this.rig.mesh.visible) return;
-    out.push(this); if (this.active) for (const p of this.parts) out.push(p);
+    if (this.active) for (const p of this.parts) out.push(p);
+    if (this.alt <= 2.5) out.push(this);
   }
   shoveP() {
     if (this.dead || this.alt > 1.5) return;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    shove(this.pos.x + fx * 0.8, this.pos.z + fz * 0.8, 1.7); shove(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, 1.5);
+    shove(this.pos.x + fx * 0.8, this.pos.z + fz * 0.8, 1.7, this.y, 4.0); shove(this.pos.x - fx * 1.4, this.pos.z - fz * 1.4, 1.5, this.y, 4.0);
   }
-  dispose() { this.rig.dispose(); const i = G.lights.indexOf(this.light); if (i >= 0) G.lights.splice(i, 1); }
+  dispose() { releaseBossBar(this); this.rig.dispose(); const i = G.lights.indexOf(this.light); if (i >= 0) G.lights.splice(i, 1); }
 }
 
 // ---------------- the lair ----------------
@@ -812,7 +824,7 @@ export function planDragon(avoid) {
   dState.lair = best;
 }
 export function dressDragon() {
-  for (const m of dState.deco) scene.remove(m); dState.deco.length = 0;
+  for (const m of dState.deco) { scene.remove(m); m.geometry?.dispose?.(); } dState.deco.length = 0;
   for (const c of dState.cols) { c.on = false; removeCol(c); } dState.cols.length = 0;
   const L = dState.lair; if (!L) return;
   const pr = prims(), r = rng((W.seed ^ 0x1a17) >>> 0), dec = new Deco(), gold = new Deco();
@@ -840,7 +852,7 @@ export function dressDragon() {
   const hx = L.hx, hz = L.hz, hy = groundH(hx, hz);
   gold.add(pr.dome, hx, hy - 0.15, hz, 0, L.syaw, 0, 6.5, 2.0, 5.0, [1.0, 0.74, 0.3], 20, 0.6, 0.12);
   for (let i = 0; i < 10; i++) { const a = r() * 6.28, d = r() * 2.4, x = hx + Math.cos(a) * d * 1.2, z = hz + Math.sin(a) * d, y = groundH(x, z) + (1 - d / 2.6) * 0.9; gold.add(pr.cyl, x, y + 0.15, z, (r() - 0.5) * 0.6, 0, (r() - 0.5) * 0.6, 0.18, 0.3, 0.18, [1, 0.78, 0.35], 20); }
-  for (let i = 0; i < 4; i++) { const a = r() * 6.28, x = hx + Math.cos(a) * 3, z = hz + Math.sin(a) * 2.4, y = groundH(x, z); const cry = r() * 6; dec.add(pr.box, x, y + 0.3, z, 0, cry, (r() - 0.5) * 0.3, 1.0, 0.6, 0.65, [0.5, 0.36, 0.24], 6); gold.add(pr.box, x, y + 0.3, z, 0, 0, 0, 1.02, 0.08, 0.67, [0.9, 0.7, 0.3], 20); dState.cols.push(addCol(x, z, 0.5, 0.33, cry, y, y + 0.6, 'dragonlair')); }
+  for (let i = 0; i < 4; i++) { const a = r() * 6.28, x = hx + Math.cos(a) * 3, z = hz + Math.sin(a) * 2.4, y = groundH(x, z); const cry = r() * 6, tilt = (r() - 0.5) * 0.3; dec.add(pr.box, x, y + 0.3, z, 0, cry, tilt, 1.0, 0.6, 0.65, [0.5, 0.36, 0.24], 6); gold.add(pr.box, x, y + 0.3, z, 0, cry, tilt, 1.02, 0.08, 0.67, [0.9, 0.7, 0.3], 20); dState.cols.push(addCol(x, z, 0.5, 0.33, cry, y, y + 0.6, 'dragonlair')); }
   for (let i = 0; i < 6; i++) { const a = r() * 6.28, d = r() * 2, x = hx + Math.cos(a) * d * 1.3, z = hz + Math.sin(a) * d, y = groundH(x, z) + (1 - d / 2.6) * 0.9; dec.add(pr.box, x, y + 0.5, z, (r() - 0.5) * 0.5, r() * 6, (r() - 0.5) * 0.5, 0.08, 1.3, 0.03, [0.75, 0.76, 0.78], 20); dec.add(pr.cyl, x + 0.6, y + 0.15, z, Math.PI / 2 + (r() - 0.5) * 0.6, r() * 6, 0, 0.6, 0.05, 0.6, [0.5, 0.2, 0.15], 6); }
   for (let i = 0; i < 40; i++) { const a = r() * 6.28, d = r() * 2.6, x = hx + Math.cos(a) * d * 1.3, z = hz + Math.sin(a) * d, y = groundH(x, z) + Math.max(0, 1 - d / 2.6) * 1.0 + 0.1; gold.add(pr.box, x, y, z, r() * 3, r() * 3, 0, 0.07, 0.07, 0.07, [1, 0.85, 0.5], 12, 1, 0, true); }
   dState.deco.push(dec.build(MATS.A), gold.build(MATS.A));
@@ -854,19 +866,31 @@ function addHoard() {
     { table: 'armory', n: 4 }, { table: 'crypt', n: 3 },
     { t: 'whetstone', q: 3 }, { t: 'poultice', q: 3 }, { t: 'bolt', q: 12 }, { t: 'arrow', q: 16 },
   ], (W.seed ^ 0x40a2d) >>> 0, 8, 8);
-  G.corpses = G.corpses.filter((c) => c.cont !== dState.hoardCont);
-  addCorpse(L.hx, groundH(L.hx, L.hz) + 0.6, L.hz, "The wyrm's hoard", dState.hoardCont, null, true);
+  G.corpses = G.corpses.filter((c) => c.id !== 'boss:dragon_hoard' && c.cont !== dState.hoardCont);
+  addCorpse(L.hx, groundH(L.hx, L.hz) + 0.6, L.hz, "The wyrm's hoard", dState.hoardCont, null, true, 'boss:dragon_hoard');
 }
 export function populateDragon() {
   if (!dState.lair) return;
-  if (slain('dragon')) { addHoard(); return; }
+  if (slain('dragon')) {
+    addHoard();
+    const L = dState.lair;
+    const cx = dState.carcassCont ? dState.carcassCont.x : L.sx;
+    const cz = dState.carcassCont ? dState.carcassCont.z : L.sz;
+    const cy = dState.carcassCont ? dState.carcassCont.y : groundH(cx, cz);
+    const cont = dState.carcassCont ? dState.carcassCont.cont : carcassLoot();
+    dState.carcassCont = { x: cx, y: cy, z: cz, cont };
+    G.corpses = G.corpses.filter((c) => c.id !== 'boss:dragon_carcass' && c.cont !== cont);
+    addCorpse(cx, cy, cz, 'Carcass of the Twin-Headed Wyrm', cont, null, true, 'boss:dragon_carcass');
+    return;
+  }
   if (dState.dragon) clearDragon();   // never two: an old one left behind would keep the boss bar on a wyrm nobody updates
   dState.dragon = new Dragon(dState.lair);
 }
 export function clearDragon() {
   const d = dState.dragon;
-  if (d) { if (!d.corpse) d.dispose(); else { const i = G.lights.indexOf(d.light); if (i >= 0) G.lights.splice(i, 1); } if (G.bossBar === d) G.bossBar = null; }
+  if (d) { releaseBossBar(d); if (!d.corpse) d.dispose(); else { const i = G.lights.indexOf(d.light); if (i >= 0) G.lights.splice(i, 1); } }
   for (const s of dState.shots) if (s.mesh) scene.remove(s.mesh);
+  if (dState.fireLight) dState.fireLight.on = false;
   dState.dragon = null; dState.fires.length = 0; dState.shots.length = 0;
 }
 export function updateDragon(dt) {
@@ -876,6 +900,7 @@ export function updateDragon(dt) {
   for (let i = dState.shots.length - 1; i >= 0; i--) {
     const s = dState.shots[i];
     s.t += dt;
+    const ax = s.x, ay = s.y, az = s.z;
     s.vy -= s.grav * dt;
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
     if (s.mesh) { s.mesh.position.set(s.x, s.y, s.z); s.mesh.rotation.x += dt * 7; s.mesh.rotation.y += dt * 5; }
@@ -883,9 +908,11 @@ export function updateDragon(dt) {
       FX.fire.emit(s.x + (Math.random() - 0.5) * 0.35, s.y + (Math.random() - 0.5) * 0.35, s.z + (Math.random() - 0.5) * 0.35, -s.vx * 0.12, 0.8 + Math.random(), -s.vz * 0.12, 0.42, 0.45, 1.35, [2.0, 1.05, 0.28], [0.85, 0.14, 0.02], 0.78, 1.2);
     }
     if (Math.random() < dt * 16) FX.smoke.emit(s.x, s.y, s.z, 0, 1.1, 0, 1.4, 0.55, 2.2, [0.22, 0.17, 0.15], [0.35, 0.32, 0.3], 0.45, 0.6);
+    const rf = rayCast(ax, ay, az, s.x, s.y, s.z);
+    if (rf < 1) { s.x = lerp(ax, s.x, rf); s.y = lerp(ay, s.y, rf); s.z = lerp(az, s.z, rf); }
     const gy = groundH(s.x, s.z);
-    const hitP = !P.dead && Math.hypot(P.pos.x - s.x, P.pos.z - s.z) < 1.4 && Math.abs((P.y + 0.9) - s.y) < 1.5;
-    if (s.y <= gy + 0.25 || hitP || s.t > 4.5) {
+    const hitP = rf >= 1 && !P.dead && Math.hypot(P.pos.x - s.x, P.pos.z - s.z) < 1.4 && Math.abs((P.y + 0.9) - s.y) < 1.5;
+    if (rf < 1 || s.y <= gy + 0.25 || hitP || s.t > 4.5) {
       if (s.mesh) scene.remove(s.mesh);
       const ey = Math.max(gy, s.y);
       for (let k = 0; k < 24; k++) {

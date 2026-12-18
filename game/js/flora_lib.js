@@ -13,7 +13,6 @@ export function setFloraLod(lod) { FLORA_LOD = lod | 0; }
 export function getFloraLod() { return FLORA_LOD; }
 
 // ---------------- vector & math helpers ----------------
-export const v3 = (x, y, z) => [x, y, z];
 export const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -23,6 +22,12 @@ export const len = (a) => Math.hypot(a[0], a[1], a[2]);
 export const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 export const randN = (r) => (r() + r() + r() - 1.5) * 1.15;
 export const lerp3 = (a, b, t, dy = 0) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t) + dy, lerp(a[2], b[2], t)];
+export function tangentBasis(n) {
+  const ref = Math.abs(n[1]) < 0.90 ? [0, 1, 0] : [1, 0, 0];
+  const t1 = norm(cross(ref, n));
+  const t2 = norm(cross(n, t1));
+  return [t1, t2];
+}
 
 // ---------------- geometry accumulator ----------------
 export class Part {
@@ -154,7 +159,7 @@ export function addShelfMushroom(part, center, angle, rx, ry, rz, topCol, botCol
 }
 
 // ---------------- organic wood tube (trunks, limbs, roots, stems, logs) ----------------
-export function addTube(part, pts, radii, segs, tile, colFn, uvScale = 1.2, capTop = true, capBot = false, fluteFn = null) {
+export function addTube(part, pts, radii, segs, tile, colFn, uvScale = 1.2, capTop = true, capBot = false, fluteFn = null, maxRings = 9) {
   if (FLORA_LOD > 0) {
     segs = radii[0] > 0.24 ? Math.min(segs, 4) : 3;
     if (pts.length > 3) {
@@ -171,9 +176,10 @@ export function addTube(part, pts, radii, segs, tile, colFn, uvScale = 1.2, capT
     if (radii[radii.length - 1] < 0.08) capTop = false;
   } else {
     segs = Math.min(segs, 6);
-    if (pts.length > 9) {
+    const capRings = Math.max(2, maxRings | 0);
+    if (pts.length > capRings) {
       const keep = [0];
-      const maxMid = 7;
+      const maxMid = capRings - 2;
       for (let m = 1; m <= maxMid; m++) {
         const idx = Math.round((m / (maxMid + 1)) * (pts.length - 1));
         if (idx > keep[keep.length - 1] && idx < pts.length - 1) keep.push(idx);
@@ -442,9 +448,7 @@ function buildSculptedFoliage(part, center, rx, ry, rz, o = {}) {
     for (const k of [a, b, c]) {
       const p = P[k];
       const nSmooth = Ns[k];
-      const nFinal = facetWeight > 0.01
-        ? norm([lerp(nSmooth[0], fn[0], facetWeight), lerp(nSmooth[1], fn[1], facetWeight), lerp(nSmooth[2], fn[2], facetWeight)])
-        : nSmooth;
+      const nFinal = norm([lerp(nSmooth[0], fn[0], facetWeight), lerp(nSmooth[1], fn[1], facetWeight), lerp(nSmooth[2], fn[2], facetWeight)]);
       const uv = axis === 0 ? [p[2] / uvScale, p[1] / uvScale]
         : axis === 1 ? [p[0] / uvScale, p[2] / uvScale]
         : [p[0] / uvScale, p[1] / uvScale];
@@ -499,7 +503,7 @@ export function addConiferTier(part, center, radius, height, lobes, opts = {}) {
   const colFn = opts.colFn;
 
   const r = rng(seed);
-  const effLobes = lod > 0 ? Math.max(4, Math.min(lobes, 4)) : Math.min(lobes, 5);
+  const effLobes = lod > 0 ? 4 : Math.min(lobes, 5);
   const perLobe = 2;
   const segs = effLobes * perLobe;
   const ringSpec = lod > 0
@@ -606,27 +610,7 @@ export function addConiferTier(part, center, radius, height, lobes, opts = {}) {
   return { P, N: Ns, F };
 }
 
-// Style B + D Sculpted Weeping Foliage Curtain / Drape (smoothly tapered scalloped 3D tress for Willows)
-export function addWeepingDrape(part, ctrl, rTop, rBot, opts = {}) {
-  const steps = opts.steps ?? 6;
-  const segs = opts.segs ?? 6;
-  const tile = opts.tile ?? 'canopy';
-  const uvScale = opts.uvScale ?? 2.1;
-  const phase = opts.phase ?? 0;
-  const colFn = opts.colFn;
-  const pts = sampleCurve(ctrl, steps);
-  const rads = pts.map((_, k) => {
-    const f = k / steps;
-    return lerp(rTop, rBot, Math.pow(f, 0.82)) * (0.90 + 0.16 * Math.sin(f * Math.PI));
-  });
-  addTube(part, pts, rads, segs, tile, colFn, uvScale, true, false, (a, f) => 1 + 0.18 * Math.sin(a * 3 + f * 3.5 + phase));
-}
-
 // ---------------- Legacy helpers kept strictly for untouched bramble, ferncluster & cattail ----------------
-export function addClump(part, center, rx, ry, rz, seed, amp, tile, colFn, uvScale = 1.0, crownCenter = center) {
-  return addSoftPuff(part, center, rx, ry, rz, { subdiv: 1, seed, amp, tile, colFn, uvScale, crownCenter, bottomFlat: 0.72 });
-}
-
 export function addCard(part, c, w, h, right, up, nrm, tile, col, uv = [0, 0, 1, 1]) {
   const tl = tileOf(tile), hw = w * 0.5, hh = h * 0.5;
   const p0 = [c[0] - right[0] * hw - up[0] * hh, c[1] - right[1] * hw - up[1] * hh, c[2] - right[2] * hw - up[2] * hh];

@@ -2,12 +2,12 @@
 // numbers by its country: farmland, deep forest, moor, mountains, marsh, lakeland), then roads are found across the
 // finished terrain, joining its places and the neighbouring regions at crossings both sides agree on. Each place is
 // assembled from the building pieces in world.js when the player comes within sight of it.
-import { THREE, G, WATER, rng, clamp, lerp, rotY, pick, smooth, vnoise } from './core.js';
-import { scene, addLight, MATS } from './gfx.js';
+import { THREE, G, WATER, rng, clamp, lerp, rotY, pick, vnoise } from './core.js';
+import { addLight, MATS } from './gfx.js';
 import {
-  W, B, R, OWN, STYLE, setCY, terrainH, rawH, roadDist, indexRoads, segDist, frame, lbox, addCol, addFloor, occMark, occAt, clearMark, nearBuilding, ownScene,
+  W, B, R, setCY, terrainH, rawH, roadDist, indexRoads, segDist, frame, lbox, addCol, addFloor, occMark, occAt, clearMark, nearBuilding, ownScene,
   addContainer, groundLoot, groundItem, pChest, pCrate, pBarrel, pTable, house, brazier, addFire, smithy, well, cookingPot, cart, hayPile, logs,
-  barn, field, windmill, graveyard, watchtower, tent, campfire, shrine, chapel, church, countryHouse, bridge, extraTree, extraBush, DARK, waterPatch, paintRect, paintGround,
+  barn, field, windmill, graveyard, watchtower, tent, campfire, shrine, church, countryHouse, bridge, extraTree, extraBush, DARK, waterPatch, paintRect, paintGround,
   addTerrainHole, removeTerrainHole, CAVES as LIVE_CAVES, terrainEvents, surfaceH, addShortcutPair,
 } from './world.js';
 import { Cave } from './caves.js';
@@ -26,10 +26,10 @@ const SAINTS = ['Aldhelm', 'Wendreda', 'Cuthbert', 'Hilda', 'Osric', 'Edith', 'B
 const INNS = ['The Hanged Lamb', 'The Drowned Rat', 'The Crooked Crown', 'The Last Candle', 'The Grey Mare', 'The Gallows Rest', 'The Three Bells', 'The Weeping Goose', 'The Gilded Boar'];
 const HERALD = [[[0.62, 0.12, 0.1], [0.9, 0.75, 0.3]], [[0.16, 0.24, 0.5], [0.88, 0.86, 0.8]], [[0.18, 0.36, 0.2], [0.9, 0.78, 0.35]], [[0.35, 0.12, 0.35], [0.85, 0.82, 0.75]], [[0.1, 0.1, 0.12], [0.78, 0.16, 0.12]]];
 const WARDENS = ['Ser Aldric, the Rotted Warden', 'Ser Hollis, the Mouldering Knight', 'Dame Ysolde, the Hollow Castellan', 'Ser Garran, the Gaunt Marshal', 'Lord Wulfric, the Pale Steward', 'Ser Brannoc, the Grave-Warden', 'Dame Elswyth, the Rusted Sentinel', 'Ser Odo, the Weeping Constable'];
-const MINE_NAMES = ['Irondeep Mine', 'Blackvein Delve', 'Gloomshaft', 'Sootspire Workings', 'Crowpick Mine', 'Deepshale Drift', 'Ashpick Delve', 'Grimvein Shaft'];
-let NR = rng(1); let used = new Set();
-function pname() { for (let k = 0; k < 90; k++) { const n = pick(NR, PRE) + pick(NR, SUF); if (!used.has(n)) { used.add(n); return n; } } return 'Nowhere'; }
-function take(arr) { for (let k = 0; k < 40; k++) { const n = pick(NR, arr); if (!used.has(n)) { used.add(n); return n; } } return pick(NR, arr); }
+export const MINE_NAMES = ['Irondeep Mine', 'Blackvein Delve', 'Gloomshaft', 'Sootspire Workings', 'Crowpick Mine', 'Deepshale Drift', 'Ashpick Delve', 'Grimvein Shaft'];
+const mkNamer = (seed, init = []) => ({ r: rng(seed), used: new Set(init) });
+function pname(nm) { for (let k = 0; k < 90; k++) { const n = pick(nm.r, PRE) + pick(nm.r, SUF); if (!nm.used.has(n)) { nm.used.add(n); return n; } } return 'Nowhere'; }
+function take(nm, arr) { for (let k = 0; k < 40; k++) { const n = pick(nm.r, arr); if (!nm.used.has(n)) { nm.used.add(n); return n; } } return pick(nm.r, arr); }
 
 // Shared shoreline-marching finder so every watermill (standalone or village) sits flush on an actual riverbank
 // with its entire wheel (lx=+4.82, lz=-2..+2) and outer pier (lx=+5.50) genuinely immersed in open river water.
@@ -88,8 +88,6 @@ export function regionRec(ri, rj) {
   if (!r) { r = { ri, rj, key, x0: ri * REGION, z0: rj * REGION, plan: null, roads: null, sites: [], plateaus: [], roadList: [], biome: null }; RECS.set(key, r); }
   return r;
 }
-export const regionRecs = () => RECS;
-export function resetRegions() { RECS.clear(); CROSS.clear(); CAVES.clear(); MINES.clear(); }
 // run a stage to the end now (something needs it this instant), or step it from a job
 function drain(rec, k, make) { if (rec[k] === true) return; if (!rec[k]) rec[k] = make(); const g = rec[k]; while (!g.next().done); rec[k] = true; }
 export function* stage(rec, k, make) { if (rec[k] === true) return; if (!rec[k]) rec[k] = make(); yield* rec[k]; rec[k] = true; }
@@ -97,7 +95,6 @@ export function* stage(rec, k, make) { if (rec[k] === true) return; if (!rec[k])
 export function regionPlan(ri, rj) { const r = regionRec(ri, rj); if (r.plan !== true) drain(r, 'plan', () => planRegion(r)); return r; }
 export const ensurePlan = (rec) => stage(rec, 'plan', () => planRegion(rec));
 export const ensureRoads = (rec) => stage(rec, 'roads', () => planRegionRoads(rec));
-export const regionPlanned = (ri, rj) => RECS.get(ri + ',' + rj)?.plan === true;
 
 // heights of the unbuilt land over a rectangle (or the disc inside it), on a 7 x 7 grid
 function sampleH(x, z, rx, rz, round = false) {
@@ -116,7 +113,7 @@ const KINDS = {
 };
 const RR0 = { village: 44, farm: 28, watch: 18, lodge: 14, hunters: 16, ruin: 12, stones: 13, graves: 22 };
 function* planRegion(rec) {
-  const { ri, rj, x0, z0 } = rec, r = rng(seedOf(ri, rj, 3)); NR = rng(seedOf(ri, rj, 4)); used = new Set();
+  const { ri, rj, x0, z0 } = rec, r = rng(seedOf(ri, rj, 3)), nm = mkNamer(seedOf(ri, rj, 4));
   waterNear(ri, rj);
   const cx = x0 + REGION / 2, cz = z0 + REGION / 2, country = biomeName(cx, cz), K = KINDS[country];
   rec.biome = country;
@@ -140,17 +137,17 @@ function* planRegion(rec) {
   };
   const count = (v) => (Array.isArray(v) ? v[0] + Math.floor(r() * (v[1] - v[0] + 1)) : r() < v ? 1 : 0);
   let s;
-  if (count(K.city)) { const S = 86 + Math.round(r() * 8); s = yield* place('city', S * 1.42 + 8, (S + 16) * 1.42 + 40, 60); if (s) Object.assign(s, { S, name: pname(), main: true, colors: pick(r, HERALD), big: true }); }
-  if (count(K.castle)) { s = yield* place('castle', 72, 136, 80, (x, z) => natural(x, z) > 8); if (s) { s.name = (r() < 0.6 ? 'Castle ' : 'Fort ') + pname(); s.main = true; s.boss = WARDENS[Math.floor(hs(ri, rj, 91) * WARDENS.length)]; s.big = true; } }
-  if (count(K.town)) { const TS = 50 + Math.round(r() * 8); s = yield* place('town', TS * 1.42 + 8, (TS + 16) * 1.42 + 40, 80); if (s) Object.assign(s, { S: TS, name: pname(), main: true, colors: pick(r, HERALD), big: true }); }
-  if (count(K.abbey)) { s = yield* place('abbey', 40, 72, 70); if (s) { s.name = 'St. ' + take(SAINTS) + "'s Abbey"; s.main = true; } }
-  for (let i = count(K.village); i > 0; i--) { s = yield* place('village', 46, 80, 70); if (s) { s.name = pname(); s.main = true; } }
-  if (count(K.graves)) { s = yield* place('graves', 30, 52, 50); if (s) { s.name = take(SAINTS) + "'s Graves"; s.main = true; } }
+  if (count(K.city)) { const S = 86 + Math.round(r() * 8); s = yield* place('city', S * 1.42 + 8, (S + 16) * 1.42 + 40, 60); if (s) Object.assign(s, { S, name: pname(nm), main: true, colors: pick(r, HERALD), big: true }); }
+  if (count(K.castle)) { s = yield* place('castle', 72, 136, 80, (x, z) => natural(x, z) > 8); if (s) { s.name = (r() < 0.6 ? 'Castle ' : 'Fort ') + pname(nm); s.main = true; s.boss = WARDENS[Math.floor(hs(ri, rj, 91) * WARDENS.length)]; s.big = true; } }
+  if (count(K.town)) { const TS = 50 + Math.round(r() * 8); s = yield* place('town', TS * 1.42 + 8, (TS + 16) * 1.42 + 40, 80); if (s) Object.assign(s, { S: TS, name: pname(nm), main: true, colors: pick(r, HERALD), big: true }); }
+  if (count(K.abbey)) { s = yield* place('abbey', 40, 72, 70); if (s) { s.name = 'St. ' + take(nm, SAINTS) + "'s Abbey"; s.main = true; } }
+  for (let i = count(K.village); i > 0; i--) { s = yield* place('village', 46, 80, 70); if (s) { s.name = pname(nm); s.main = true; } }
+  if (count(K.graves)) { s = yield* place('graves', 30, 52, 50); if (s) { s.name = take(nm, SAINTS) + "'s Graves"; s.main = true; } }
   for (let i = count(K.watch); i > 0; i--) { s = yield* place('watch', 24, 42, 60, (x, z) => natural(x, z) > 10); if (s) { s.name = pick(r, ['Grey', 'Hollow', 'North', 'Wolf', 'Crow', 'Ash', 'Iron', 'Storm', 'High']) + 'watch'; s.main = true; } }
-  for (let i = count(K.farm); i > 0; i--) { s = yield* place('farm', 34, 52, 40); if (s) s.name = take(SURN) + ' Farm'; }
+  for (let i = count(K.farm); i > 0; i--) { s = yield* place('farm', 34, 52, 40); if (s) s.name = take(nm, SURN) + ' Farm'; }
   for (let i = count(K.lodge); i > 0; i--) { s = yield* place('lodge', 16, 34, 40, (x, z) => forestAt(x, z) > 0.56); if (s) s.name = "Woodcutter's Lodge"; }
   for (let i = count(K.hunters); i > 0; i--) { s = yield* place('hunters', 18, 36, 40, (x, z) => forestAt(x, z) > 0.52); if (s) s.name = "Hunters' Camp"; }
-  for (let i = count(K.ruin); i > 0; i--) { s = yield* place('ruin', 18, 32, 40, (x, z) => natural(x, z) > 13); if (s) s.name = 'Ruins of ' + pname(); }
+  for (let i = count(K.ruin); i > 0; i--) { s = yield* place('ruin', 18, 32, 40, (x, z) => natural(x, z) > 13); if (s) s.name = 'Ruins of ' + pname(nm); }
   if (count(K.stones)) { s = yield* place('stones', 16, 32, 50); if (s) s.name = r() < 0.5 ? 'The Nine Maidens' : 'The Old Stones'; }
   // building styles by country (archi.js reads s.style; the stock builders ignore it)
   for (const q of sites) q.style = ['city', 'town', 'castle'].includes(q.kind) ? 'town' : country === 'meadow' ? (r() < 0.3 ? 'poor' : 'village') : country === 'moor' ? 'poor' : country;
@@ -422,6 +419,7 @@ function boulder(x, y, z, sx, sy, sz, ry, solid) {
 // Where the mouth really goes: entrances are chosen on the natural land, but settlements level the ground round them, so
 // on the land as built, look round the chosen spot for steep ground with a hill behind it (or give the cave up).
 export function caveSpot(c) {
+  if (c._spot !== undefined) return c._spot;
   const x0 = c.x0 ?? (c.x0 = c.x), z0 = c.z0 ?? (c.z0 = c.z), others = W.plan.sites.filter((q) => q.kind !== 'cave' && Math.hypot(q.x - x0, q.z - z0) < 300);
   let best = null, bs = -1e9;
   for (let k = 0; k < 80; k++) {
@@ -437,10 +435,22 @@ export function caveSpot(c) {
   return best;
 }
 function* caveSite(s) {
-  const spot = caveSpot(s.cave); if (!spot) return;
-  Object.assign(s.cave, spot);
-  const c = s.cave, caveLen = 30 + Math.floor(R() * 20);
-  const cave = new Cave(siteSeed(s), c.x, c.z, c.ry + Math.PI, (x, z) => rawH(x, z), { lazy: true, surfaceAt: surfaceH, length: caveLen }); yield;
+  const c = s.cave;
+  c.x0 = c.x0 ?? c.x; c.z0 = c.z0 ?? c.z;
+  const spot = c._spot !== undefined ? c._spot : (c._spot = caveSpot(c));
+  if (!spot) return;
+  Object.assign(c, spot);
+  s.x = spot.x; s.z = spot.z;
+  const caveLen = 30 + Math.floor(R() * 20);
+  const cave = new Cave(siteSeed(s), c.x, c.z, c.ry + Math.PI, (x, z) => rawH(x, z), { lazy: true, surfaceAt: surfaceH, length: caveLen });
+  let hole = null;
+  s.onUnload = () => {
+    if (hole) removeTerrainHole(hole);
+    const i = LIVE_CAVES.indexOf(cave); if (i >= 0) LIVE_CAVES.splice(i, 1);
+    if (cave.bounds) { const b = cave.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); }
+    cave.dispose();
+  };
+  yield;
   yield* cave.build();
   ownScene(cave.mesh); if (cave.deco) ownScene(cave.deco);
   LIVE_CAVES.push(cave);
@@ -448,10 +458,9 @@ function* caveSite(s) {
   // the ground opens exactly where the cave's hollow breaks the surface (the terrain mesh is cut finely round it)
   const m = cave.mouth, ax = m.b[0] - m.a[0], az = m.b[2] - m.a[2], al = Math.hypot(ax, az), dx = ax / al, dz = az / al, px = -dz, pz = dx;
   const ex = [m.a[0], m.a[2], m.a[0] + ax * 1.8, m.a[2] + az * 1.8], pad = m.r + 5;
-  const hole = addTerrainHole({ bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
+  hole = addTerrainHole({ bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
     val: (x, z, y) => cave.sdf(x, y, z) - 0.04, test: (x, z, y) => cave.sdf(x, y, z) < 0.04,
     floor: (x, z) => { const y = surfaceH(x, z); return cave.floorAt(x, z, y) ?? cave.floorAt(x, z, y - 1.4) ?? cave.floorAt(x, z, y - 2.6) ?? y; } });
-  s.onUnload = () => { removeTerrainHole(hole); const i = LIVE_CAVES.indexOf(cave); if (i >= 0) LIVE_CAVES.splice(i, 1); const b = cave.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); cave.dispose(); };
   // an outcrop frames the mouth: an arch of boulders where the land closes over the passage, more along the cut's lips,
   // and scree on the slope above, so the cut ground never shows a raw edge
   const r0 = m.r - 0.3, cy = (t) => m.a[1] + (m.b[1] - m.a[1]) * t, roof = (t) => cy(t) + r0 / 1.15;
@@ -561,7 +570,7 @@ function* caveSite(s) {
       // grand deep grotto demi-boss (Grotto Stone-Troll or Barrow Sovereign) + 1 deep cave escort
       const bAng = R() * Math.PI * 2, bR = 3.2;
       const bpx = sp.x + Math.cos(bAng) * bR, bpz = sp.z + Math.sin(bAng) * bR, bpy = openSpot(bpx, bpz, ay, 0.75) ?? ay;
-      W.spawns.push({ x: bpx, z: bpz, y: bpy, zone: 'cave_boss', caveId: s.id, next: 0, indoor: true, boss: true });
+      W.spawns.push({ x: bpx, z: bpz, y: bpy, zone: 'cave_boss', caveId: s.id, bossId: 'mb:cave:' + s.id, next: 0, indoor: true, boss: true });
       const eAng = bAng + Math.PI * 0.85, eR = 4.6;
       const ex = sp.x + Math.cos(eAng) * eR, ez = sp.z + Math.sin(eAng) * eR, ey = openSpot(ex, ez, ay, 0.55) ?? ay;
       W.spawns.push({ x: ex, z: ez, y: ey, zone: 'cave_deep', next: 0, indoor: true });
@@ -697,6 +706,7 @@ export function mineEntrances(ri, rj) {
 }
 
 export function mineSpot(c) {
+  if (c._spot !== undefined) return c._spot;
   const x0 = c.x0 ?? (c.x0 = c.x), z0 = c.z0 ?? (c.z0 = c.z);
   const others = W.plan.sites.filter((q) => q.kind !== 'mine' && q.kind !== 'cave' && Math.hypot(q.x - x0, q.z - z0) < 340);
   const search = (maxSl, maxH, minRise40, maxBelow14) => {
@@ -756,10 +766,22 @@ function violetBrazier(x, z, y) {
 }
 
 function* mineSite(s) {
-  const spot = mineSpot(s.mine); if (!spot) return;
-  Object.assign(s.mine, spot);
-  const c = s.mine, facing = c.ry + Math.PI;
+  const c = s.mine;
+  c.x0 = c.x0 ?? c.x; c.z0 = c.z0 ?? c.z;
+  const spot = c._spot !== undefined ? c._spot : (c._spot = mineSpot(c));
+  if (!spot) return;
+  Object.assign(c, spot);
+  s.x = spot.x; s.z = spot.z;
+  const facing = c.ry + Math.PI;
   const mine = new MineDungeon(c.seed ?? siteSeed(s), c.x, c.z, facing, (x, z) => rawH(x, z), { id: s.id, lazy: true, surfaceAt: surfaceH });
+  let hole = null;
+  s.onUnload = () => {
+    if (hole) removeTerrainHole(hole);
+    const i = LIVE_CAVES.indexOf(mine); if (i >= 0) LIVE_CAVES.splice(i, 1);
+    if (mine.bounds) { const b = mine.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); }
+    G.clearMineCreatures?.(mine);
+    mine.dispose();
+  };
   yield;
   yield* mine.build();
   ownScene(mine.mesh); if (mine.deco) ownScene(mine.deco);
@@ -770,7 +792,7 @@ function* mineSite(s) {
   const m = mine.mouth, ax = m.b[0] - m.a[0], az = m.b[2] - m.a[2], al = Math.hypot(ax, az) || 1;
   const dx = ax / al, dz = az / al, px = -dz, pz = dx;
   const ex = [m.a[0], m.a[2], m.a[0] + ax * 1.8, m.a[2] + az * 1.8], pad = m.r + 5;
-  const hole = addTerrainHole({
+  hole = addTerrainHole({
     bbox: [Math.min(ex[0], ex[2]) - pad, Math.min(ex[1], ex[3]) - pad, Math.max(ex[0], ex[2]) + pad, Math.max(ex[1], ex[3]) + pad],
     val: (x, z, y) => mine.sdf(x, y, z) - 0.04,
     test: (x, z, y) => mine.sdf(x, y, z) < 0.04,
@@ -779,13 +801,6 @@ function* mineSite(s) {
       return mine.floorAt(x, z, y) ?? mine.floorAt(x, z, y - 1.4) ?? mine.floorAt(x, z, y - 2.6) ?? y;
     },
   });
-  s.onUnload = () => {
-    removeTerrainHole(hole);
-    const i = LIVE_CAVES.indexOf(mine); if (i >= 0) LIVE_CAVES.splice(i, 1);
-    const b = mine.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4);
-    G.clearMineCreatures?.(mine);
-    mine.dispose();
-  };
 
   // Soft ambient cavern & Sanctum crystal lights from MineDungeon
   for (const l of mine.lights) addLight(l.x, l.y, l.z, l.color, l.range, l.int, false);
@@ -937,7 +952,7 @@ function* mineSite(s) {
 
   // ---------------- 3. Interior Mineshaft Dressing (mine.mineDrifts & mine.mineSpots) ----------------
   const archCol = [0.46, 0.36, 0.25, 0.22], tieCol = [0.42, 0.33, 0.24, 0.20], inRailCol = [0.30, 0.32, 0.36, 0.25];
-  let mainDistAcc = 0, sconceAcc = 8, cartsPlaced = 0;
+  let sconceAcc = 8, cartsPlaced = 0;
   for (let di = 0; di < mine.mineDrifts.length; di++) {
     const dr = mine.mineDrifts[di];
     const vx = dr.b[0] - dr.a[0], vz = dr.b[2] - dr.a[2], segLen = Math.hypot(vx, vz) || 1;
@@ -979,7 +994,6 @@ function* mineSite(s) {
 
     // Iron minecart rails (flush, non-solid) + timber crossties along main haulage drifts
     if (dr.main) {
-      mainDistAcc += segLen;
       const midF = mine.floorAt(mx, mz, fy + 0.8) ?? fy;
       const DF = frame(mx, mz, ry);
       const pitch = Math.atan2(dr.fb - dr.fa, segLen);
@@ -1052,7 +1066,7 @@ function* mineSite(s) {
       lbox(HF, 'timber', sx, hy + 2.8, sz, 0.32, 5.6, 0.32, { col: hoistCol }, true);
     }
     // Raised hoist platform + overhead gantry crossbeams + pulley drum & iron crank
-    lbox(HF, 'planks', 0, hy + 1.4, 0, 4.5, 0.16, 2.8, { col: [0.58, 0.44, 0.32, 0.25] });
+    lbox(HF, 'planks', 0, hy + 1.4, 0, 4.5, 0.16, 2.8, { col: [0.58, 0.44, 0.32, 0.25] }, true);
     addFloor(hx, hz, 2.2, 1.4, mine.foremanYaw + hs * Math.PI * 0.5, hy + 1.48, true);
     lbox(HF, 'timber', 0, hy + 5.55, -1.3, 4.7, 0.32, 0.28, { col: hoistCol });
     lbox(HF, 'timber', 0, hy + 5.55, 1.3, 4.7, 0.32, 0.28, { col: hoistCol });
@@ -1090,7 +1104,7 @@ function* mineSite(s) {
       }
     }
     // Mid-boss spawn: The Pit Foreman
-    W.spawns.push({ x: fs.x, z: fs.z, y: fy, zone: 'mine_foreman', next: 0, indoor: true, boss: true });
+    W.spawns.push({ x: fs.x, z: fs.z, y: fy, zone: 'mine_foreman', mineId: s.id, bossId: 'mb:foreman:' + s.id, next: 0, indoor: true, boss: true });
     // Shortcut 1: Mine Loading Deck (Left Hoist) <-> Foreman's Hoist Hall (unlocked by releasing the hoist winch!)
     const [topHx, topHz] = PF.P(-2.2, 5.0), [topLx, topLz] = PF.P(-0.7, 4.6);
     const [botHx, botHz] = FF.P(hs * (edgeD - 2.35), 0), botHy = openSpot(botHx, botHz, fy, 0.55) ?? fy;
@@ -1226,6 +1240,7 @@ function* mineSite(s) {
   }
 
   // ---------------- 7. Spawn Custom Mine Creatures & Ossuary Sovereign Boss ----------------
+  mine.ready = true;
   G.spawnMineCreatures?.(mine, s);
   W.places.push({ name: s.name, x: c.x, z: c.z });
   yield;
@@ -1452,7 +1467,7 @@ export function cityWalls(cx, cz, S, Hh, y, cols, big) {
     addCol(gx, gz, alongX ? g : 2.5, alongX ? 2.5 : g, 0, y + Hh - 3, y + Hh + 1);
     for (let i = -3; i <= 3; i++) B.box('white', alongX ? gx + i * 1.1 : gx, y + Hh - 1.6, alongX ? gz : gz + i * 1.1, alongX ? 0.1 : 0.12, 1.4, alongX ? 0.12 : 0.1, 0, { col: [0.12, 0.12, 0.13, 1] });
     // wrought-iron wall-mounted gatehouse lanterns bolted directly to the inner stone archway piers (both big cities & towns)
-    const [ix, iz] = rotY(0, -tw * 0.55, Math.cos(ry), Math.sin(ry)), [ax, az] = rotY(1, 0, Math.cos(ry), Math.sin(ry));
+    const [ix, iz] = rotY(0, -tw * 0.55, Math.cos(ry), Math.sin(ry));
     const Gf = frame(gx + ix, gz + iz, ry), iron = [0.15, 0.15, 0.17, 1], ly = y + 3.2;
     for (const k of [-1, 1]) {
       // iron wall mounting plate flush against the stone pier at local x = k * g
@@ -1519,11 +1534,11 @@ function townHall(x, z, y, cols) {
   lbox(F, 'white', -5.3, top + 5.4, -5.91, 0.45, 0.08, 0.02, { col: DARK });
   B.detail = 'M'; for (const s of [-4.5, 4.5]) banner(...F.P(s, 6.53).slice(0, 1), fy + 4 + 2.4, F.P(s, 6.53)[1], 0, cols, 3, 1.2); B.detail = false;
   for (let i = 0; i < 3; i++) {
-    const sy = fy - 0.05 - i * 0.2, sz = 6.4 + i * 0.4, sw = 4 + i * 0.6;
-    lbox(F, 'stone', 0, sy, sz, sw, 0.2, 0.5, { col: [0.75, 0.74, 0.7, 1] });
+    const sTop = fy - 0.01 - i * 0.10, sBot = y - 0.15, sH = Math.max(0.18, sTop - sBot), sz = 6.35 + i * 0.45, sw = 4 + i * 0.6;
+    lbox(F, 'stone', 0, sBot + sH / 2, sz, sw, sH, 0.5, { col: [0.75, 0.74, 0.7, 1] });
     const [stx, stz] = F.P(0, sz);
-    addCol(stx, stz, sw / 2, 0.25, F.ry, sy - 0.1, sy + 0.1, 'stair');
-    addFloor(stx, stz, sw / 2, 0.25, F.ry, sy + 0.1, false);
+    addCol(stx, stz, sw / 2, 0.25, F.ry, sBot, sTop, 'stair');
+    addFloor(stx, stz, sw / 2, 0.28, F.ry, sTop, false);
   }
   W.bells.push([tx, tz]);
   W.buildingsDrawn.push({ x: tx, z: tz, w: 4, d: 4, ry: 0, c: '#5d5a56' });
@@ -1692,7 +1707,7 @@ function granary(x, z, y) {
   B.detail = true; for (let i = 0; i < 4; i++) { const sx = x - 6 + i * 4; B.box('white', sx, y + 0.65, z + 5.3, 0.7, 0.75, 0.5, R(), { col: [0.7, 0.62, 0.48, 1] }); } B.detail = false;
   cart(x + 6, z + 7, 0.3, y);
 }
-function* walled(s) {
+function* walled(s, nm = mkNamer(siteSeed(s) ^ 0x5bd1e995, [s.name])) {
   const cx = s.x, cz = s.z, S = s.S, big = S >= 75, y = s.h; setCY(y);
   const R1 = Math.round(S * 0.52), P = big ? 21 : 14, Hh = big ? 9 : 7.5, cols = s.colors;
   const W0 = S - 5.2, W1 = S - 1.6;
@@ -1756,7 +1771,7 @@ function* walled(s) {
     forecourts.push(['flag', chX - 6.5, chZ + 12.5, chX + 6.5, -5]);
     extraTree('cypress', cx + chX - 5.2, cz - 6.4, 0.92);
     extraTree('cypress', cx + chX + 5.2, cz - 6.4, 0.92);
-    W.places.push({ name: 'Church of St. ' + take(SAINTS), x: cx + chX, z: cz + chZ - 16, small: true });
+    W.places.push({ name: 'Church of St. ' + take(nm, SAINTS), x: cx + chX, z: cz + chZ - 16, small: true });
 
     const scX = 13, scZ = -31;
     building('scriptorium', cx + scX, cz + scZ, -Math.PI / 2, y, { style: 'town' });
@@ -1788,10 +1803,9 @@ function* walled(s) {
     // SW Tavern, Bath & Residential Quarter: Grand Tavern + Bathhouse + Stables + Almshouse
     const innX = -Imid, innZ = 29;
     building('tavern', cx + innX, cz + innZ, Math.PI, y, { style: 'town', loot: 'tavern' });
-    { const F = frame(cx + innX, cz + innZ, Math.PI); B.detail = 'M'; sign(F, 2.4, y + 0.3 + 3.2 - 0.1, 5.2, 'ale'); B.detail = false; for (const k of [-1, 1]) bench(...F.P(k * 4, 6.2), y, Math.PI); }
     lmRect(innX - 8.5, innZ - 7, innX + 8.5, innZ + 7);
     forecourts.push(['cobble', innX - 7.5, P, innX + 7.5, innZ - 4.5]);
-    W.places.push({ name: take(INNS), x: cx + innX, z: cz + innZ + 6, small: true });
+    W.places.push({ name: take(nm, INNS), x: cx + innX, z: cz + innZ + 6, small: true });
 
     const bhX = -31, bhZ = 13;
     building('bathhouse', cx + bhX, cz + bhZ, Math.PI, y, { style: 'town' });
@@ -1840,6 +1854,7 @@ function* walled(s) {
     lmRect(whX - 7.0, whZ - 5.5, whX + 7.0, whZ + 5.5);
     forecourts.push(['cobble', whX - 7.5, R1 + 3, whX + 7.5, whZ - 4.0]);
     cart(cx + whX + 7.2, cz + whZ - 7.5, 0.35, y);
+    lmRect(whX + 5.2, whZ - 9.5, whX + 9.2, whZ - 5.5);
 
     const brX = 17, brZ = Omid;
     house({ x: cx + brX, z: cz + brZ, w: 14, d: 9, ry: -Math.PI / 2, enter: true, kind: 'barracks', loot: 'military', wall: 'stone', roof: 'tiles', doorX: 0, timber: false });
@@ -1856,7 +1871,7 @@ function* walled(s) {
     forecourts.push(['flag', chX - 4.5, chZ + 5.5, chX + 4.5, -5]);
     extraTree('cypress', cx + chX - 3.6, cz - 6.0, 0.82);
     extraTree('cypress', cx + chX + 3.6, cz - 6.0, 0.82);
-    W.places.push({ name: 'Church of St. ' + take(SAINTS), x: cx + chX, z: cz + chZ - 11, small: true });
+    W.places.push({ name: 'Church of St. ' + take(nm, SAINTS), x: cx + chX, z: cz + chZ - 11, small: true });
 
     const sbX = 13, sbZ = -Tmid;
     stables(cx + sbX, cz + sbZ, y, 0);
@@ -1882,10 +1897,9 @@ function* walled(s) {
     // SW: Grand Tavern
     const innX = -14, innZ = Tmid;
     building('tavern', cx + innX, cz + innZ, Math.PI, y, { style: 'town', loot: 'tavern' });
-    { const F = frame(cx + innX, cz + innZ, Math.PI); B.detail = 'M'; sign(F, 2.2, y + 0.3 + 3.1, 4.8, 'ale'); B.detail = false; }
     lmRect(innX - 7.0, innZ - 5.5, innX + 7.0, innZ + 5.5);
     forecourts.push(['cobble', innX - 6.5, R1 + 3, innX + 6.5, innZ - 4.0]);
-    W.places.push({ name: take(INNS), x: cx + innX, z: cz + innZ + 6, small: true });
+    W.places.push({ name: take(nm, INNS), x: cx + innX, z: cz + innZ + 6, small: true });
 
     // SE: Bakery + Guardhouse + Warehouse
     const bkX = Tmid, bkZ = 13;
@@ -2259,8 +2273,8 @@ function* castle(s) {
   const solidTower = (tx, tz, r, H) => {
     B.cyl('mossstone', tx, y - 3, tz, r, H + 3, 12, { col, uvs: 3 });
     B.cone('slate', tx, y + H, tz, r + 0.95, r * 1.4, 12, { col: [0.52, 0.48, 0.50, 1] });
-    addCol(tx, tz, r * 0.88, r * 0.88, 0, y - 3, y + H);
-    addCol(tx, tz, r * 0.88, r * 0.88, Math.PI / 4, y - 3, y + H);
+    addCol(tx, tz, r * 0.72, r * 0.72, 0, y - 3, y + H);
+    addCol(tx, tz, r * 0.72, r * 0.72, Math.PI / 4, y - 3, y + H);
   };
 
   // Helper: hollow climbable multi-level corner tower (ground -> mid -> rampart y+10 -> upper -> crenellated lookout roof y+16.5!)
@@ -2326,21 +2340,23 @@ function* castle(s) {
       addCol(px, pz, segLen / 2, 0.38, ry, fy4, fy4 + 1.32);
     }
 
-    // Ground floor stone disc
+    // Ground floor stone disc (inscribed octagon-cross floor matching towerDeck so nothing overhangs circular walls)
+    const deckRects = [
+      [tx - 4.35, tx + 4.35, tz - 4.35, tz + 4.35],
+      [tx - 2.55, tx + 2.55, tz - 5.78, tz - 4.35],
+      [tx - 2.55, tx + 2.55, tz + 4.35, tz + 5.78],
+      [tx - 5.78, tx - 4.35, tz - 2.55, tz + 2.55],
+      [tx + 4.35, tx + 5.78, tz - 2.55, tz + 2.55],
+    ];
     B.cyl('stone', tx, fy0 - 0.25, tz, r - 0.35, 0.25, N, { top: true, col: innFloor });
-    addFloor(tx, tz, r - 0.45, r - 0.45, 0, fy0, false);
+    for (const [rx0, rx1, rz0, rz1] of deckRects) {
+      addFloor((rx0 + rx1) / 2, (rz0 + rz1) / 2, (rx1 - rx0) / 2 + 0.06, (rz1 - rz0) / 2 + 0.06, 0, fy0, false);
+    }
 
     // Interior decks (octagon-cross clipped cleanly inside the circular stone wall so zero corners ever poke out!)
     const towerDeck = (fy, cutout, isRoof = false) => {
       const colTop = isRoof ? col : innFloor;
-      const rects = [
-        [tx - 4.35, tx + 4.35, tz - 4.35, tz + 4.35],
-        [tx - 2.55, tx + 2.55, tz - 5.78, tz - 4.35],
-        [tx - 2.55, tx + 2.55, tz + 4.35, tz + 5.78],
-        [tx - 5.78, tx - 4.35, tz - 2.55, tz + 2.55],
-        [tx + 4.35, tx + 5.78, tz - 2.55, tz + 2.55],
-      ];
-      for (const [rx0, rx1, rz0, rz1] of rects) {
+      for (const [rx0, rx1, rz0, rz1] of deckRects) {
         for (const [a0, a1, b0, b1] of splitHole(rx0, rx1, rz0, rz1, cutout)) {
           const sw = a1 - a0, sd = b1 - b0;
           if (sw < 0.1 || sd < 0.1) continue;
@@ -2360,23 +2376,32 @@ function* castle(s) {
       }
     };
 
-    // Level 1 Mid-Landing (fy1) + Flight 1 (fy0 -> fy1 along +X climbing +Z)
+    const hatchCurb = (fy, x0, x1, z0, z1, exitNorth) => {
+      const xm = (x0 + x1) / 2, cw = (x1 - x0) + 0.38;
+      const zEnd = exitNorth ? z1 + 0.08 : z0 - 0.08;
+      const s0 = exitNorth ? z0 : z0 + 0.03, s1 = exitNorth ? z1 - 0.03 : z1;
+      const sLen = s1 - s0, sMid = (s0 + s1) / 2;
+      B.box('stone', x0 - 0.08, fy + 0.45, sMid, 0.22, 0.9, sLen, 0, { col: colD }); addCol(x0 - 0.08, sMid, 0.14, sLen / 2, 0, fy, fy + 0.92);
+      B.box('stone', x1 + 0.08, fy + 0.45, sMid, 0.22, 0.9, sLen, 0, { col: colD }); addCol(x1 + 0.08, sMid, 0.14, sLen / 2, 0, fy, fy + 0.92);
+      B.box('stone', xm, fy + 0.45, zEnd, cw, 0.9, 0.22, 0, { col: colD }); addCol(xm, zEnd, cw / 2, 0.14, 0, fy, fy + 0.92);
+    };
+
+    // Level 1 Mid-Landing (fy1) + Flight 1 (fy0 -> fy1 along +X climbing +Z; exits South)
     towerDeck(fy1, [tx + 0.9, tx + 2.8, tz - 2.4, tz + 2.4]);
     towerFlight(tx + 1.85, tz - 2.35, tz + 2.4, fy0, fy1, 1.82, 20);
-    // Level 2 Rampart Floor (fy2 = y + 10.0) + Flight 2 (fy1 -> fy2 along -X climbing -Z; leaves 2.5 m walkway to all doors!)
+    hatchCurb(fy1, tx + 0.9, tx + 2.8, tz - 2.4, tz + 2.4, false);
+    // Level 2 Rampart Floor (fy2 = y + 10.0) + Flight 2 (fy1 -> fy2 along -X climbing -Z; exits North)
     towerDeck(fy2, [tx - 2.8, tx - 0.9, tz - 2.4, tz + 2.4]);
     towerFlight(tx - 1.85, tz + 2.35, tz - 2.4, fy1, fy2, 1.82, 20);
-    // Level 3 Upper Landing (fy3) + Flight 3 (fy2 -> fy3 along +X climbing +Z)
+    hatchCurb(fy2, tx - 2.8, tx - 0.9, tz - 2.4, tz + 2.4, true);
+    // Level 3 Upper Landing (fy3) + Flight 3 (fy2 -> fy3 along +X climbing +Z; exits South)
     towerDeck(fy3, [tx + 0.9, tx + 2.8, tz - 2.2, tz + 2.2]);
     towerFlight(tx + 1.85, tz - 2.15, tz + 2.2, fy2, fy3, 1.82, 14);
-    // Level 4 Crenellated Lookout Roof (fy4 = y + 16.5) + Flight 4 (fy3 -> fy4 along -X climbing -Z)
+    hatchCurb(fy3, tx + 0.9, tx + 2.8, tz - 2.2, tz + 2.2, false);
+    // Level 4 Crenellated Lookout Roof (fy4 = y + 16.5) + Flight 4 (fy3 -> fy4 along -X climbing -Z; exits North)
     towerDeck(fy4, [tx - 2.8, tx - 0.9, tz - 2.2, tz + 2.2], true);
     towerFlight(tx - 1.85, tz + 2.15, tz - 2.2, fy3, fy4, 1.82, 14);
-
-    // Stone safety curb around the roof stair hatch (open on North end where Flight 4 steps out; SE & SW corners butted cleanly!)
-    B.box('stone', tx - 0.82, fy4 + 0.45, tz - 0.065, 0.22, 0.9, 4.47, 0, { col: colD }); addCol(tx - 0.82, tz - 0.065, 0.14, 2.24, 0, fy4, fy4 + 0.92);
-    B.box('stone', tx - 2.88, fy4 + 0.45, tz - 0.065, 0.22, 0.9, 4.47, 0, { col: colD }); addCol(tx - 2.88, tz - 0.065, 0.14, 2.24, 0, fy4, fy4 + 0.92);
-    B.box('stone', tx - 1.85, fy4 + 0.45, tz + 2.28, 2.28, 0.9, 0.22, 0, { col: colD }); addCol(tx - 1.85, tz + 2.28, 1.15, 0.14, 0, fy4, fy4 + 0.92);
+    hatchCurb(fy4, tx - 2.8, tx - 0.9, tz - 2.2, tz + 2.2, true);
 
     // Seamless threshold walkways bridging the y+10 rampart doorways to the curtain walls!
     addFloor(tx, tz - r + 0.1, 2.0, 1.4, 0, fy2, true);
@@ -2440,11 +2465,18 @@ function* castle(s) {
     addCol(sx, cz + 33.16, landW / 2, 0.15, 0, y + H, y + H + 0.98);
   }
 
-  // Projecting NW & NE grand corner bastions + 2 mid-flank towers (outboard so battlements run continuously!)
-  solidTower(cx - X - 3.0, cz + Z0 - 3.0, 6.2, 17);
-  solidTower(cx + X + 3.0, cz + Z0 - 3.0, 6.2, 17);
-  solidTower(cx - X - 3.5, cz - 4, 4.8, 15);
-  solidTower(cx + X + 3.5, cz - 4, 4.8, 15);
+  // Flush outer corner breastwork parapet blocks closing NW & NE rampart corners cleanly (zero gap, zero overlap!)
+  for (const sgn of [-1, 1]) {
+    const bx = cx + sgn * (X + T3 / 2 - 0.34), bz = cz + Z0 + 0.34;
+    B.box('mossstone', bx, y + H + 0.29, bz, 0.68, 0.58, T3 - 0.68, 0, { col, skip: 'b', uvs: 2.5 });
+    B.box('mossstone', bx, y + H + 0.96, bz + 0.3, 0.68, 0.78, 1.25, 0, { col, skip: 'b' });
+    addCol(bx, bz, 0.34, (T3 - 0.68) / 2, 0, y + H, y + H + 1.32);
+  }
+  // Projecting NW & NE grand corner bastions + 2 mid-flank towers (outboard of 47.32 breastwork so full 2.85 m battlements run clear 360 deg!)
+  solidTower(cx - X - 5.8, cz + Z0 - 5.8, 6.2, 17);
+  solidTower(cx + X + 5.8, cz + Z0 - 5.8, 6.2, 17);
+  solidTower(cx - X - 6.25, cz - 4, 4.8, 15);
+  solidTower(cx + X + 6.25, cz - 4, 4.8, 15);
 
   // Hollow climbable SW & SE corner towers (walkable from courtyard -> y+10 battlements -> y+16.5 crenellated lookout!)
   climbableTower(cx - X, cz + Z1, false);
@@ -2662,6 +2694,7 @@ function* castle(s) {
   for (const sx of [-1, 1]) {
     const px = cx + 8.6 + sx * 1.65, pz = cz - 23.85;
     B.box('stone', px, fy0 + 1.65, pz, 0.44, 3.3, 0.44, 0, { col: innFloor });
+    addCol(px, pz, 0.22, 0.22, 0, fy0, fy0 + 3.3);
     B.box('emis', px, fy0 + 3.42, pz, 0.34, 0.26, 0.34, 0, { col: [1.0, 0.56, 0.16, 2] });
     addFire(px, fy0 + 3.25, pz, 'brazier');
   }
@@ -2787,11 +2820,11 @@ function* castle(s) {
   const bailey = { x0: cx + bx0 + 1.4, x1: cx + bx1 - 1.4, z0: cz + bz0 + 1.4, z1: cz + bz1 - 1.4, gateZ: cz + bz1, gx: cx };
   const fog = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 5.6, 3, 3), MATS.fog);
   fog.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16 * 4).fill(1), 4));
-  fog.position.set(cx, y + 2.8, cz + bz1); ownScene(fog);
+  fog.position.set(cx, y + 2.8, cz + bz1); ownScene(fog, () => fog.geometry.dispose());
   const fogGate = { mesh: fog, col: addCol(cx, cz + bz1, 3.2, 0.4, 0, y - 1, y + 6, 'gate'), x: cx, z: cz + bz1 + 0.6, open: true };
   W.castles.push({ id: s.id, name: s.name, boss: s.boss, x: cx, z: cz, bailey, bossAt: [cx, cz - 10], fogGate });
   W.inter.push({ x: cx, y: y + 1.2, z: cz + bz1 + 1.3, r: 2.2, kind: 'fog', label: 'Traverse the white fog', castle: s.id });
-  occMark(cx - 52, cz - 56, cx + 52, cz + 52); clearMark(cx, cz, 74);
+  occMark(cx - 58, cz - 62, cx + 58, cz + 52); clearMark(cx, cz, 74);
   W.walls.push({ x0: cx - X, z0: cz + Z0, x1: cx + X, z1: cz + Z1 });
   W.buildingsDrawn.push({ x: kx, z: kz, w: kw, d: kd, ry: 0, c: '#55524e' });
   W.places.push({ name: s.name, x: cx, z: cz - 60 }); W.crows.push([kx, y + 32, kz]);
@@ -2817,7 +2850,12 @@ function* village(s) {
     paintPath('dirt', gx, gz, ...F.P(0, 8.5), 2.1);
     for (const sx of [-4.2, 4.2]) extraTree('cypress', ...F.P(sx, -11.4), 0.9 + R() * 0.15);
     for (let i = 0; i < 10; i++) { const lx = -3.5 + (i % 5) * 1.75, lz = -5.5 - Math.floor(i / 5) * 2.6, [gx2, gz2] = F.P(lx, lz), gy2 = yAt(gx2, gz2); lbox(F, 'stone', lx, gy2 + 0.4, lz, 0.55, 0.8 + R() * 0.3, 0.14, { col: [0.65, 0.65, 0.62, 1], rot: (R() - 0.5) * 0.25 }, true); }
-    for (const [ax, az, bx2, bz2] of [[-5, -3, -5, -10.3], [5, -3, 5, -10.3], [-5.2, -10.5, 5.2, -10.5]]) { const len = Math.hypot(bx2 - ax, bz2 - az), r2 = Math.atan2(-(bz2 - az), bx2 - ax); lbox(F, 'stone', (ax + bx2) / 2, y0 - 0.1, (az + bz2) / 2, len, 1.8, 0.4, { rot: r2, col: [0.7, 0.7, 0.66, 1] }, true); }
+    for (const [ax, az, bx2, bz2] of [[-5, -3, -5, -10.3], [5, -3, 5, -10.3], [-5.2, -10.5, 5.2, -10.5]]) {
+      const mx = (ax + bx2) / 2, mz = (az + bz2) / 2, len = Math.hypot(bx2 - ax, bz2 - az), r2 = Math.atan2(-(bz2 - az), bx2 - ax);
+      const yA = yAt(...F.P(ax, az)), yB = yAt(...F.P(bx2, bz2)), yM = yAt(...F.P(mx, mz));
+      const wBot = Math.min(yA, yB, yM) - 1.0, wTop = Math.max(yA, yB, yM) + 0.85, wH = wTop - wBot;
+      lbox(F, 'stone', mx, wBot + wH / 2, mz, len, wH, 0.4, { rot: r2, col: [0.7, 0.7, 0.66, 1] }, true);
+    }
     occMark(cp[0] - 9, cp[1] - 9, cp[0] + 9, cp[1] + 9);
     for (let i = 0; i < 3; i++) W.spawns.push({ x: cp[0] + (R() - 0.5) * 8, z: cp[1] + (R() - 0.5) * 8, zone: 'grave', next: 0 });
     W.crows.push([cp[0], y0 + 14, cp[1]]);
@@ -2981,11 +3019,11 @@ function ruin(s) {
   const cx = s.x, cz = s.z, y = yAt(cx, cz), r = 5 + R() * 2, n = 14, col = [0.72, 0.72, 0.68, 1];
   for (let i = 0; i < n; i++) {
     if (R() < 0.22) continue;
-    const a = (i + 0.5) / n * 6.28, hh = 1 + R() * (i % 4 === 0 ? 9 : 5), px = cx + Math.cos(a) * r, pz = cz + Math.sin(a) * r, len = 6.28 * r / n + 0.15;
-    B.box('mossstone', px, y + hh / 2 - 0.3, pz, len, hh, 1.1, -a + Math.PI / 2, { col, uvs: 3 }); addCol(px, pz, len / 2, 0.55, -a + Math.PI / 2, y - 1, y + hh - 0.3);   // (top where the stone is: a low stub can be stood on)
+    const a = (i + 0.5) / n * 6.28, hh = 1 + R() * (i % 4 === 0 ? 9 : 5), px = cx + Math.cos(a) * r, pz = cz + Math.sin(a) * r, py = yAt(px, pz), len = 6.28 * r / n + 0.15;
+    B.box('mossstone', px, py + hh / 2 - 0.3, pz, len, hh, 1.1, -a + Math.PI / 2, { col, uvs: 3 }); addCol(px, pz, len / 2, 0.55, -a + Math.PI / 2, py - 1, py + hh - 0.3);   // (top where the stone is: a low stub can be stood on)
   }
   // tumbled blocks: solid, and low enough to climb onto (a jump, or a step for the smallest)
-  for (let i = 0; i < 16; i++) { const a = R() * 6.28, d = r + 1 + R() * 7, s2 = 0.4 + R() * 0.8, bx = cx + Math.cos(a) * d, bz = cz + Math.sin(a) * d, rot = R() * 6; B.box('mossstone', bx, y + s2 * 0.3, bz, s2 * 1.4, s2, s2, rot, { col }); addCol(bx, bz, s2 * 0.7, s2 * 0.5, rot, y - s2 * 0.2, y + s2 * 0.8); }
+  for (let i = 0; i < 16; i++) { const a = R() * 6.28, d = r + 1 + R() * 7, s2 = 0.4 + R() * 0.8, bx = cx + Math.cos(a) * d, bz = cz + Math.sin(a) * d, by = yAt(bx, bz), rot = R() * 6; B.box('mossstone', bx, by + s2 * 0.3, bz, s2 * 1.4, s2, s2, rot, { col }); addCol(bx, bz, s2 * 0.7, s2 * 0.5, rot, by - s2 * 0.2, by + s2 * 0.8); }
   const F = frame(cx, cz, R() * 6); pChest(F, 0, -1, y, 0, R() < 0.5 ? 'crypt' : 'military'); groundLoot(cx + 1, y, cz + 1, 'grave', 0.8);
   for (let i = 0; i < 2; i++) { const a = R() * 6.28; extraTree('dead', cx + Math.cos(a) * (r + 6), cz + Math.sin(a) * (r + 6), 1); }
   for (let i = 0; i < 3; i++) W.spawns.push({ x: cx + (R() - 0.5) * 16, z: cz + (R() - 0.5) * 16, zone: 'grave', next: 0 });
@@ -2994,7 +3032,7 @@ function ruin(s) {
 }
 function stones(s) {
   const cx = s.x, cz = s.z, y = yAt(cx, cz), n = 9 + Math.floor(R() * 3), rr = 7 + R() * 1.5;
-  for (let i = 0; i < n; i++) { const a = i / n * 6.28 + R() * 0.1; standingStone(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, y, 0.9 + R() * 0.3); }
+  for (let i = 0; i < n; i++) { const a = i / n * 6.28 + R() * 0.1, sx = cx + Math.cos(a) * rr, sz = cz + Math.sin(a) * rr; standingStone(sx, sz, yAt(sx, sz), 0.9 + R() * 0.3); }
   const ang = R();
   B.box('rock', cx, y + 0.4, cz, 2.4, 0.8, 1.4, ang, { col: [0.7, 0.7, 0.68, 1] }); addCol(cx, cz, 1.2, 0.7, ang, y, y + 0.8);
   addContainer(frame(cx, cz, 0), 0, y + 0.85, 0, 'box', 'shrine');
@@ -3009,9 +3047,9 @@ function watermillSite(s) {
   const [yx, yz] = F.P(-1.1, 5.4);
   paintRect('dirt', yx - 3.0, yz - 2.6, yx + 3.0, yz + 2.6);
   const [px, pz] = F.P(-6.2, 2.2), py = yAt(px, pz);
-  if (py > WATER + 0.3 && !occAt(px, pz)) cart(px, pz, ry + 0.35, py);
+  if (py > WATER + 0.35 && roadDist(px, pz) > 4) cart(px, pz, ry + 0.35, py);
   const [wx, wz] = F.P(-5.6, -2.4), wy = yAt(wx, wz);
-  if (wy > WATER + 0.3 && !occAt(wx, wz)) logs(wx, wz, ry + 1.4, wy);
+  if (wy > WATER + 0.35 && roadDist(wx, wz) > 4) logs(wx, wz, ry + 1.4, wy);
   const [sx1, sz1] = F.P(-2.8, 6.2), [sx2, sz2] = F.P(-5.2, 0.8);
   W.spawns.push({ x: sx1, z: sz1, zone: 'village', next: 0 });
   W.spawns.push({ x: sx2, z: sz2, zone: 'village', next: 0 });
@@ -3026,9 +3064,8 @@ function watermillSite(s) {
 const strHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 export const siteSeed = (s) => (strHash(s.id) ^ Math.imul(T.seed, 2654435761)) >>> 0;
 export function* buildSite(s) {
-  NR = rng(siteSeed(s) ^ 0x5bd1e995); used = new Set([s.name]);
   switch (s.kind) {
-    case 'city': case 'town': yield* walled(s); break;
+    case 'city': case 'town': yield* walled(s, mkNamer(siteSeed(s) ^ 0x5bd1e995, [s.name])); break;
     case 'castle': yield* castle(s); break;
     case 'abbey': yield* abbey(s); break;
     case 'village': yield* village(s); break;

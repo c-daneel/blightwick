@@ -3,7 +3,7 @@ import { camera } from './gfx.js';
 
 let ctx = null, master, nbuf, drone = null, wind, waterG = null, amb = { water: 0, fire: 0, indoor: false }, fireT = 0;
 export function initAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = G.settings.vol; master.connect(ctx.destination);
@@ -13,39 +13,52 @@ export function initAudio() {
 }
 export function setVolume(v) { if (master) master.gain.value = v; }
 const now = () => ctx.currentTime;
-function out(vol, pan) { const g = ctx.createGain(); g.gain.value = 0; let n = g; if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); p.connect(master); } else g.connect(master); return g; }
-function env(g, t, a, d, v) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
+function out(pan) {
+  const g = ctx.createGain(); g.gain.value = 0;
+  if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); p.connect(master); }
+  else g.connect(master);
+  return g;
+}
+function env(g, t, a, d, v) {
+  const pk = Math.max(0.0002, Number.isFinite(v) ? v : 0);
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(pk, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + a + Math.max(0.001, d));
+}
 function noise(dur, type, f0, f1, q, vol, pan = 0, delay = 0, a = 0.005) {
   if (!ctx) return; const t = now() + delay;
   const s = ctx.createBufferSource(); s.buffer = nbuf; s.loop = true; const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q;
   f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-  const g = out(vol, pan); s.connect(f); f.connect(g); env(g, t, a, dur, vol); s.start(t, Math.random()); s.stop(t + dur + a + 0.05);
+  const g = out(pan); s.connect(f); f.connect(g); env(g, t, a, dur, vol); s.start(t, Math.random()); s.stop(t + dur + a + 0.05);
 }
 function tone(type, f0, f1, dur, vol, pan = 0, delay = 0, a = 0.005, filt) {
   if (!ctx) return; const t = now() + delay;
   const o = ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(10, f1), t + dur);
-  const g = out(vol, pan); let n = o; if (filt) { const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = filt; f.Q.value = 1.4; o.connect(f); n = f; }
+  const g = out(pan); let n = o; if (filt) { const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = filt; f.Q.value = 1.4; o.connect(f); n = f; }
   n.connect(g); env(g, t, a, dur, vol); o.start(t); o.stop(t + dur + a + 0.05); return o;
 }
 function at(pos, base = 1, range = 40) {
   const dx = pos.x - camera.position.x, dz = pos.z - camera.position.z, d = Math.hypot(dx, dz);
-  if (d > range) return null;
-  const rx = Math.cos(camera.rotation.y), rz = -Math.sin(camera.rotation.y);
-  const e = new Float32Array(16); camera.matrixWorld.toArray(e); const pan = (dx * e[0] + dz * e[2]) / (d || 1);
+  if (d >= range) return null;
+  const e = camera.matrixWorld.elements;
+  const pan = (dx * e[0] + dz * e[2]) / (d || 1);
   return { v: base * Math.pow(1 - d / range, 1.6), pan: pan * 0.8 };
 }
-function voice(pos, f0, f1, dur, vol, form, range = 38) {
-  const p = at(pos, vol, range); if (!p || !ctx) return; const t = now();
-  const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+function voice(pos, f0, f1, dur, vol, form, range = 38, delay = 0) {
+  const p = at(pos, vol, range); if (!p || !ctx) return; const t = now() + delay;
+  const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(Math.max(10, f0), t); o.frequency.exponentialRampToValueAtTime(Math.max(10, f1), t + dur);
   const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 6 + Math.random() * 5; lg.gain.value = f0 * 0.06; lfo.connect(lg); lg.connect(o.frequency);
   const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = form; f.Q.value = 2.2;
   const f2 = ctx.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.value = form * 2.2;
-  const g = out(p.v, p.pan); o.connect(f); f.connect(f2); f2.connect(g); env(g, t, 0.08, dur, p.v);
+  const g = out(p.pan); o.connect(f); f.connect(f2); f2.connect(g); env(g, t, 0.08, dur, p.v);
   o.start(t); lfo.start(t); o.stop(t + dur + 0.2); lfo.stop(t + dur + 0.2);
 }
+let audioPaused = false;
+function windTarget() { return (0.035 + (G.player?.indoor ? -0.02 : 0.02)) * (0.6 + wxWind * 1.1); }
 function ambient() {
   const s = ctx.createBufferSource(); s.buffer = nbuf; s.loop = true; const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380; f.Q.value = 0.6;
-  const g = ctx.createGain(); g.gain.value = 0.05; s.connect(f); f.connect(g); g.connect(master); s.start();
+  const g = ctx.createGain(); g.gain.value = (G.mode === 'play' && !G.paused && !audioPaused) ? 0.05 : 0; s.connect(f); f.connect(g); g.connect(master); s.start();
   const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.06; lg.gain.value = 220; lfo.connect(lg); lg.connect(f.frequency); lfo.start();
   wind = g;
   const ws = ctx.createBufferSource(); ws.buffer = nbuf; ws.loop = true; const wf = ctx.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 650; wf.Q.value = 0.45;
@@ -54,10 +67,34 @@ function ambient() {
   const wl = ctx.createOscillator(), wlg = ctx.createGain(); wl.frequency.value = 0.31; wlg.gain.value = 160; wl.connect(wlg); wlg.connect(wf.frequency); wl.start();
 }
 let wxRain = 0, wxWind = 0.4, wxIndoor = false, rainG = null, rainF = null;
-export function setAmbience(a) { amb = a; if (waterG) waterG.gain.setTargetAtTime(0.1 * a.water * (a.indoor ? 0.35 : 1), now(), 0.5); }
+export function setAudioPaused(paused) {
+  audioPaused = !!paused;
+  if (!ctx) return;
+  const t = now();
+  if (audioPaused) {
+    if (wind) wind.gain.setTargetAtTime(0, t, 0.08);
+    if (waterG) waterG.gain.setTargetAtTime(0, t, 0.08);
+    if (rainG) rainG.gain.setTargetAtTime(0, t, 0.08);
+  } else {
+    if (wind) wind.gain.setTargetAtTime(windTarget(), t, 0.15);
+    if (waterG) waterG.gain.setTargetAtTime(0.1 * amb.water * (amb.indoor ? 0.35 : 1), t, 0.25);
+    if (rainG) rainG.gain.setTargetAtTime(wxRain * 0.12 * (wxIndoor ? 0.45 : 1), t, 0.25);
+  }
+}
+export function setAmbience(a) {
+  amb = a;
+  if (waterG && !audioPaused && G.mode === 'play' && !G.paused) waterG.gain.setTargetAtTime(0.1 * a.water * (a.indoor ? 0.35 : 1), now(), 0.5);
+}
 let ambT = 5;
 export function updateAudio(dt) {
-  if (!ctx || G.mode !== 'play') return;
+  if (!ctx) return;
+  if (audioPaused || G.mode !== 'play' || G.paused) {
+    const t = now();
+    if (wind) wind.gain.setTargetAtTime(0, t, 0.08);
+    if (waterG) waterG.gain.setTargetAtTime(0, t, 0.08);
+    if (rainG) rainG.gain.setTargetAtTime(0, t, 0.08);
+    return;
+  }
   ambT -= dt;
   if (ambT <= 0) {
     ambT = 6 + Math.random() * 14;
@@ -66,7 +103,7 @@ export function updateAudio(dt) {
     else if (!amb.indoor && Math.random() < 0.75) { const f = 2400 + Math.random() * 1600, pan = Math.random() * 1.6 - 0.8; for (let i = 0; i < 2 + Math.floor(Math.random() * 4); i++) tone('sine', f * (i % 2 ? 1.2 : 1), f * (i % 2 ? 0.95 : 1.35), 0.07 + Math.random() * 0.05, 0.018, pan, i * 0.13, 0.01); }
     else if (Math.random() < 0.6) { for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) noise(0.22, 'bandpass', 1300, 900, 4, 0.025, 0.5, i * 0.32, 0.02); }
   }
-  if (wind) wind.gain.value = (0.035 + (G.player?.indoor ? -0.02 : 0.02)) * (0.6 + wxWind * 1.1);
+  if (wind) wind.gain.setTargetAtTime(windTarget(), now(), 0.15);
   // rain: a hiss of many drops, muffled under a roof
   if (wxRain > 0.01 && !rainG) {
     const s = ctx.createBufferSource(); s.buffer = nbuf; s.loop = true; const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.35;
@@ -100,7 +137,7 @@ export const sfx = {
   // idle/alert voices for the living foes (goblins, skeletons, dwarves, imps, demons, ogres, trolls, elite foes)
   foe(pos, cls, alert) {
     const v = alert ? 1.3 : 1, r = Math.random;
-    if (cls === 'goblin') { const n = 2 + Math.floor(r() * 3); for (let i = 0; i < n; i++) setTimeout(() => voice(pos, 360 + r() * 160, 300 + r() * 260, 0.12 + r() * 0.1, 0.07 * v, 1300 + r() * 500), i * 130); }
+    if (cls === 'goblin') { const n = 2 + Math.floor(r() * 3); for (let i = 0; i < n; i++) voice(pos, 360 + r() * 160, 300 + r() * 260, 0.12 + r() * 0.1, 0.07 * v, 1300 + r() * 500, 38, i * 0.13); }
     else if (cls === 'skeleton' || cls === 'archer') { const p = at(pos, 0.12 * v, 30); if (!p) return; for (let i = 0; i < 5 + Math.floor(r() * 5); i++) noise(0.03, 'bandpass', 2600 + r() * 1400, 2000, 6, p.v * (0.6 + r() * 0.4), p.pan, i * (0.05 + r() * 0.05)); }
     else if (cls === 'skelminer') {
       const p = at(pos, 0.13 * v, 34); if (!p) return;
@@ -185,16 +222,28 @@ export const sfx = {
   timber() { noise(1.2, 'lowpass', 900, 120, 0.8, 0.2, 0, 0.1); tone('sine', 70, 35, 1.2, 0.2, 0, 0.9); noise(0.5, 'lowpass', 500, 80, 0.6, 0.25, 0, 1.0); },
   ignite() { noise(0.6, 'bandpass', 400, 2400, 0.8, 0.12); },
   sizzle() { noise(1.8, 'highpass', 3500, 2500, 0.6, 0.06); },
-  bell() { for (const [m, v] of [[1, 0.09], [2, 0.05], [2.4, 0.04], [3, 0.03], [4.2, 0.02]]) tone('sine', 196 * m, 196 * m, 4.5, v, 0.3, 0, 0.003); },
   victory() { for (const [f, d] of [[220, 0], [277, 0.1], [330, 0.2], [440, 0.35]]) tone('triangle', f, f, 3, 0.06, 0, d, 0.2); },
   bossMusic(on) {
     if (!ctx) return;
     if (on && !drone) {
-      const g = ctx.createGain(); g.gain.value = 0; g.connect(master); g.gain.linearRampToValueAtTime(0.11, now() + 3);
+      const t = now();
+      const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.connect(master); g.gain.linearRampToValueAtTime(0.11, t + 3);
       const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 600; f.connect(g);
-      const oscs = [55, 55.4, 82.4, 110, 130.8].map((fr, i) => { const o = ctx.createOscillator(); o.type = i < 3 ? 'sawtooth' : 'triangle'; o.frequency.value = fr; o.connect(f); o.start(); return o; });
-      const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.12; lg.gain.value = 300; lfo.connect(lg); lg.connect(f.frequency); lfo.start();
-      drone = { g, oscs: [...oscs, lfo] };
-    } else if (!on && drone) { const d = drone; drone = null; d.g.gain.cancelScheduledValues(now()); d.g.gain.setValueAtTime(d.g.gain.value, now()); d.g.gain.linearRampToValueAtTime(0, now() + 2.5); setTimeout(() => d.oscs.forEach((o) => o.stop()), 2700); }
+      const oscs = [55, 55.4, 82.4, 110, 130.8].map((fr, i) => { const o = ctx.createOscillator(); o.type = i < 3 ? 'sawtooth' : 'triangle'; o.frequency.value = fr; o.connect(f); o.start(t); return o; });
+      const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.12; lg.gain.value = 300; lfo.connect(lg); lg.connect(f.frequency); lfo.start(t);
+      drone = { g, f, lg, oscs: [...oscs, lfo] };
+    } else if (!on && drone) {
+      const d = drone; drone = null;
+      const t = now(), stopAt = t + 2.6;
+      d.g.gain.cancelScheduledValues(t);
+      d.g.gain.setValueAtTime(d.g.gain.value, t);
+      d.g.gain.linearRampToValueAtTime(0, t + 2.5);
+      let left = d.oscs.length;
+      const done = () => { if (--left <= 0) { try { d.f.disconnect(); d.lg.disconnect(); d.g.disconnect(); } catch (e) {} } };
+      for (const o of d.oscs) {
+        o.onended = () => { try { o.disconnect(); } catch (e) {} done(); };
+        try { o.stop(stopAt); } catch (e) { done(); }
+      }
+    }
   },
 };

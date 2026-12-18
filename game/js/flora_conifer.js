@@ -784,7 +784,7 @@ function buildWillowArches(seed) {
   const tPts = sampleCurve([[0, -0.45, 0], [lx * 0.3, 1.08, lz * 0.3], [lx * 0.72, 2.25, lz * 0.72], [lx, 3.25, lz]], 7);
   const tRads = tPts.map((_, i) => lerp(0.55, 0.31, i / 7) + (i / 7 < 0.25 ? (0.25 - i / 7) * 0.78 : 0));
   addTube(solid, tPts, tRads, 7, 'bark', woodCol, 1.3, true, false, rootFlute(5, 0.8, 0.30));
-  if (lod === 0) addRoots(solid, 5, 0.24, 0.062, 1.32, 0.55, -0.45, 'bark', woodCol, seed + 11);
+  addRoots(solid, 5, 0.24, 0.062, 1.32, 0.55, -0.45, 'bark', woodCol, seed + 11);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.35 + (r() - 0.5) * 0.14;
@@ -852,7 +852,7 @@ function buildWillowCloudFountain(seed) {
   const tPts = sampleCurve([[0, -0.45, 0], [lx * 0.26, 1.15, lz * 0.26], [lx * 0.66, 2.40, lz * 0.66], [lx, 3.65, lz]], 7);
   const tRads = tPts.map((_, i) => lerp(0.55, 0.28, i / 7) + (i / 7 < 0.24 ? (0.24 - i / 7) * 0.78 : 0));
   addTube(solid, tPts, tRads, 7, 'bark', woodCol, 1.28, true, false, rootFlute(5, 1.4, 0.32));
-  if (lod === 0) addRoots(solid, 5, 0.24, 0.065, 1.34, 0.56, -0.45, 'bark', woodCol, seed + 23);
+  addRoots(solid, 5, 0.24, 0.065, 1.34, 0.56, -0.45, 'bark', woodCol, seed + 23);
 
   const crownC = [lx, 5.2, lz];
   const cloudCol = (shade = 1.0) => (p, n) => palette3(p, crownC, 1.0, 8.4, 4.8, WIL_BOT, WIL_MID, WIL_TOP, shade * lerp(0.84, 1.08, clamp(n[1] * 0.5 + 0.5, 0, 1)));
@@ -922,7 +922,7 @@ function buildWillowTwinArch(seed) {
 
   const basePts = sampleCurve([[0, -0.45, 0], [0.10, 0.45, 0.05], [0.18, 1.38, 0.08]], 4);
   addTube(solid, basePts, [0.78, 0.66, 0.56, 0.50, 0.46], 7, 'bark', woodCol, 1.3, true, false, rootFlute(6, 0.4, 0.34));
-  if (lod === 0) addRoots(solid, 6, 0.27, 0.068, 1.54, 0.68, -0.45, 'bark', woodCol, seed + 5);
+  addRoots(solid, 6, 0.27, 0.068, 1.54, 0.68, -0.45, 'bark', woodCol, seed + 5);
 
   const tr1 = sampleCurve([
     [0.14, 1.15, 0.06],
@@ -1029,7 +1029,7 @@ function buildWillowFineFountain(seed) {
   const tPts = sampleCurve([[0, -0.45, 0], [lx * 0.24, 1.22, lz * 0.24], [lx * 0.68, 2.50, lz * 0.68], [lx, 3.70, lz]], 7);
   const tRads = tPts.map((_, i) => lerp(0.56, 0.30, i / 7) + (i / 7 < 0.24 ? (0.24 - i / 7) * 0.80 : 0));
   addTube(solid, tPts, tRads, 7, 'bark', woodCol, 1.3, true, false, rootFlute(5, 1.1, 0.32));
-  if (lod === 0) addRoots(solid, 5, 0.25, 0.064, 1.38, 0.58, -0.45, 'bark', woodCol, seed + 17);
+  addRoots(solid, 5, 0.25, 0.064, 1.38, 0.58, -0.45, 'bark', woodCol, seed + 17);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.50;
@@ -1339,28 +1339,30 @@ export function buildGnarled(seed, mossy = true) {
       });
 
       // 2 smaller asymmetrical wind-torn daughter nodules clustered tightly beside the fork
-      if (lod === 0) for (let d = 0; d < 2; d++) {
-        const sgn = d === 0 ? 1 : -1;
-        const along = d === 0 ? 0.78 : 0.18;
+      for (let d = 0; d < 2; d++) {
         const sr = (d === 0 ? 0.36 : 0.30) + r() * 0.08;
         const sry = sr * (0.68 + r() * 0.12);
-        addTierPad(solid, [
-          lerp(forkP[0], outerP[0], along) + perpX * sgn * 0.24 + lx * (windPush * 1.15),
-          lerp(forkP[1], outerP[1], along) + (d === 0 ? 0.10 : -0.04),
-          lerp(forkP[2], outerP[2], along) + perpZ * sgn * 0.24 + lz * (windPush * 1.15),
-        ], sr, sry, sr * 0.92, {
-          subdiv: 0,
-          seed: seed + 223 + k * 31 + d * 13,
-          amp: 0.28,
-          tile: 'canopy',
-          uvScale: 1.9,
-          crownCenter: crownC,
-          bottomFlat: 0.48,
-          facetWeight: 0.40,
-          sphereBlend: 0.62,
-          skyLift: 0.12,
-          colFn: (p, n) => bogCol(p, n, d === 0 ? 0.96 : 0.86),
-        });
+        if (lod === 0) {
+          const sgn = d === 0 ? 1 : -1;
+          const along = d === 0 ? 0.78 : 0.18;
+          addTierPad(solid, [
+            lerp(forkP[0], outerP[0], along) + perpX * sgn * 0.24 + lx * (windPush * 1.15),
+            lerp(forkP[1], outerP[1], along) + (d === 0 ? 0.10 : -0.04),
+            lerp(forkP[2], outerP[2], along) + perpZ * sgn * 0.24 + lz * (windPush * 1.15),
+          ], sr, sry, sr * 0.92, {
+            subdiv: 0,
+            seed: seed + 223 + k * 31 + d * 13,
+            amp: 0.28,
+            tile: 'canopy',
+            uvScale: 1.9,
+            crownCenter: crownC,
+            bottomFlat: 0.48,
+            facetWeight: 0.40,
+            sphereBlend: 0.62,
+            skyLift: 0.12,
+            colFn: (p, n) => bogCol(p, n, d === 0 ? 0.96 : 0.86),
+          });
+        }
       }
     }
 

@@ -314,19 +314,22 @@ export class MineDungeon {
       [cavernStart[0], cavernStart[1] + 1.5, cavernStart[2]], 2.75, fFloor, cavernStart[1], 3, false);
 
     // Helper: dress a natural deep cavern grotto with stalactites, stalagmites, pillars, and pools
-    const addGrottoFeatures = (room, entryP, exitP) => {
+    const addGrottoFeatures = (room, entryP, exitP, roomIdx) => {
       const { x: cx, y: cy, z: cz, rx, ry, rz, floor } = room;
       const nSp = 9 + Math.floor(R() * 7);
       for (let i = 0; i < nSp; i++) {
         const a2 = R() * 6.28, d = 0.34 + Math.sqrt(R()) * 0.52;
         const sx = cx + Math.cos(a2) * rx * d, sz = cz + Math.sin(a2) * rz * d, down = R() < 0.62;
         if (!down && entryP && Math.hypot(sx - entryP[0], sz - entryP[2]) < 3.2) continue;
+        const radD = down ? Math.sqrt(Math.max(0.05, 1 - d * d)) : 0;
         this.spikes.push({
           x: sx, z: sz,
-          y: down ? cy + ry * 0.88 * Math.sqrt(Math.max(0.05, 1 - d * d)) : floor,
+          y: down ? cy + ry * 0.88 * radD : floor,
           h: (down ? 1.4 : 0.9) + R() * 2.5,
           r: 0.38 + R() * 0.58,
           down,
+          roomIdx,
+          radD,
         });
       }
       // Natural floor-to-ceiling rock pillars in wide grottos (kept off entry/exit corridors)
@@ -340,7 +343,7 @@ export class MineDungeon {
           if (entryP && Math.hypot(px - entryP[0], pz - entryP[2]) < 3.8) continue;
           if (exitP && Math.hypot(px - exitP[0], pz - exitP[2]) < 3.8) continue;
           const rBot = 1.0 + R() * 0.65;
-          this.pillars.push({ x: px, z: pz, y0: floor - 0.45, y1: cy + ry * 0.96, r0: rBot, rm: rBot * (0.54 + R() * 0.2), r1: rBot * (0.88 + R() * 0.32) });
+          this.pillars.push({ x: px, z: pz, y0: floor - 0.45, y1: cy + ry * 0.96, r0: rBot, rm: rBot * (0.54 + R() * 0.2), r1: rBot * (0.88 + R() * 0.32), roomIdx });
         }
       }
       // Underground luminous crystal pools (2-4 across the deep cavern system)
@@ -352,7 +355,7 @@ export class MineDungeon {
           const px = cx + Math.cos(pa) * rx * 0.34, pz = cz + Math.sin(pa) * rz * 0.34;
           if (entryP && Math.hypot(px - entryP[0], pz - entryP[2]) < pr + 2.2) continue;
           if (!this.pillars.some((pl) => Math.hypot(pl.x - px, pl.z - pz) < pr + pl.r0 + 0.5)) {
-            this.pools.push({ x: px, y: floor - 0.06, z: pz, r: pr, floor });
+            this.pools.push({ x: px, y: floor - 0.06, z: pz, r: pr, floor, roomIdx });
             break;
           }
         }
@@ -413,7 +416,7 @@ export class MineDungeon {
             const outP = [gcx + Math.sin(outYaw) * rx * 0.54, gFloor, gcz + Math.cos(outYaw) * rz * 0.54];
             this.rooms.push(room);
             grottosList.push(room);
-            addGrottoFeatures(room, cp, outP);
+            addGrottoFeatures(room, cp, outP, this.rooms.length - 1);
             const spKind = grottos % 2 === 1 ? 'lair' : 'loot';
             this.caveSpots.push({ kind: spKind, x: gcx, y: gFloor, z: gcz, r: Math.min(rx, rz), deep: true });
             // Fork branching cavern arms off grottos
@@ -454,7 +457,7 @@ export class MineDungeon {
       this.rooms.push(room);
       grottosList.push(room);
       grottos++;
-      addGrottoFeatures(room, e.p, null);
+      addGrottoFeatures(room, e.p, null, this.rooms.length - 1);
       this.caveSpots.push({ kind: grottos % 2 === 1 ? 'lair' : 'loot', x: gcx, y: gFloor, z: gcz, r: Math.min(rx, rz), deep: true });
     }
 
@@ -620,11 +623,11 @@ export class MineDungeon {
         if (a.y - b.y > e.maxD + 1e-4) {
           const lo = Math.max(WATER + 1.8, minFromMouth[e.u]);
           if (!a.pin && b.y + e.maxD >= lo - 1e-4) { a.y = b.y + e.maxD; moved = true; }
-          else { b.y = a.y - e.maxD; moved = true; }
+          else if (!b.pin) { const ny = Math.min(b.maxY, a.y - e.maxD); if (ny > b.y + 1e-4) { b.y = ny; moved = true; } }
         } else if (b.y - a.y > e.maxD + 1e-4) {
           const lo = Math.max(WATER + 1.8, minFromMouth[e.v]);
           if (!b.pin && a.y + e.maxD >= lo - 1e-4) { b.y = a.y + e.maxD; moved = true; }
-          else { a.y = b.y - e.maxD; moved = true; }
+          else if (!a.pin) { const ny = Math.min(a.maxY, b.y - e.maxD); if (ny > a.y + 1e-4) { a.y = ny; moved = true; } }
         }
       }
       if (!moved) break;
@@ -641,20 +644,27 @@ export class MineDungeon {
       dr.fa = c.fa; dr.fb = c.fb; dr.a[1] = c.fa; dr.b[1] = c.fb;
     }
     for (let ri = 0; ri < this.rooms.length; ri++) {
-      const rm = this.rooms[ri], oldFloor = rm.floor;
+      const rm = this.rooms[ri];
       rm.floor = nodes[roomNodes[ri]].y;
       const avail = (rm._minG ?? (rm.floor + 20)) - 3.8 - rm.floor;
       const maxRy = Math.max(3.0, (avail - 0.5) / 1.52);
       if (rm.ry > maxRy) rm.ry = maxRy;
       rm.y = rm.floor + rm.ry * (rm.worked || rm.isBoss ? 0.52 : 0.55);
-      const df = rm.floor - oldFloor;
-      if (Math.abs(df) > 1e-3) {
-        for (const po of this.pools) if (Math.hypot(po.x - rm.x, po.z - rm.z) < Math.max(rm.rx, rm.rz)) { po.floor = rm.floor; po.y = rm.floor - 0.06; }
-        for (const pl of this.pillars) if (Math.hypot(pl.x - rm.x, pl.z - rm.z) < Math.max(rm.rx, rm.rz)) { pl.y0 = rm.floor - 0.45; pl.y1 = rm.y + rm.ry * 0.96; }
-        for (const sp of this.spikes) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz)) { sp.y += df; }
-      }
       if (rm.isForeman && this.foremanSpot) this.foremanSpot.y = rm.floor;
       if (rm.isBoss && this.bossSpot) this.bossSpot.y = rm.floor;
+    }
+    // Recompute every pool, pillar & spike cleanly once from its owning room's post-relaxation floor/ry (zero double-shifting or ceiling detachment)
+    for (const po of this.pools) {
+      const rm = this.rooms[po.roomIdx]; if (!rm) continue;
+      po.floor = rm.floor; po.y = rm.floor - 0.06;
+    }
+    for (const pl of this.pillars) {
+      const rm = this.rooms[pl.roomIdx]; if (!rm) continue;
+      pl.y0 = rm.floor - 0.45; pl.y1 = rm.y + rm.ry * 0.96;
+    }
+    for (const sp of this.spikes) {
+      const rm = this.rooms[sp.roomIdx]; if (!rm) continue;
+      sp.y = sp.down ? rm.y + rm.ry * 0.88 * sp.radD : rm.floor;
     }
     // Keep pre-validation spot ref heights aligned to relaxed floors
     for (const sp of [...this.mineSpots, ...this.caveSpots, ...this.creatureSpots]) {
@@ -694,18 +704,20 @@ export class MineDungeon {
     this.spikes = this.spikes.filter((sp) => Math.hypot(sp.x - bcx, sp.z - bcz) > 10.5 && Math.hypot(sp.x - fcx, sp.z - fcz) > 8.0 && (sp.down || capClear(sp.x, sp.z, sp.r)));
     this.pools = this.pools.filter((po) => Math.hypot(po.x - bcx, po.z - bcz) > po.r + 10.2 && Math.hypot(po.x - fcx, po.z - fcz) > po.r + 8.0 && capClear(po.x, po.z, po.r * 0.5));
     const entryAng = Math.atan2(ep.p[2] - bcz, ep.p[0] - bcx);
+    const bossRoomIdx = this.rooms.indexOf(bossRoom);
     for (let k = 0; k < 4; k++) {
       const pa = entryAng + Math.PI * 0.25 + k * (Math.PI * 0.5);
       const px = bcx + Math.cos(pa) * Math.max(11.6, brx * 0.76);
       const pz = bcz + Math.sin(pa) * Math.max(11.6, brz * 0.76);
       const rBot = 1.15 + R() * 0.25;
-      this.pillars.push({ x: px, z: pz, y0: bFloor - 0.5, y1: bossRoom.y + bry * 0.96, r0: rBot, rm: rBot * 0.65, r1: rBot * 1.05, sanctum: true });
+      this.pillars.push({ x: px, z: pz, y0: bossRoom.floor - 0.5, y1: bossRoom.y + bossRoom.ry * 0.96, r0: rBot, rm: rBot * 0.65, r1: rBot * 1.05, sanctum: true, roomIdx: bossRoomIdx });
     }
     // High ceiling stalactites ringing the outer vault (outside central 10 m)
     for (let i = 0; i < 14; i++) {
       const a2 = (i / 14) * Math.PI * 2 + (R() - 0.5) * 0.25, d = 0.70 + R() * 0.18;
       const sx = bcx + Math.cos(a2) * brx * d, sz = bcz + Math.sin(a2) * brz * d;
-      this.spikes.push({ x: sx, z: sz, y: bossRoom.y + bry * 0.88 * Math.sqrt(Math.max(0.08, 1 - d * d)), h: 1.8 + R() * 2.8, r: 0.45 + R() * 0.55, down: true });
+      const radD = Math.sqrt(Math.max(0.08, 1 - d * d));
+      this.spikes.push({ x: sx, z: sz, y: bossRoom.y + bossRoom.ry * 0.88 * radD, h: 1.8 + R() * 2.8, r: 0.45 + R() * 0.55, down: true, roomIdx: bossRoomIdx, radD });
     }
 
     // Keep every hanging stalactite high enough overhead (>= 2.3 m above floor) so it never snags movement or camera
@@ -841,6 +853,12 @@ export class MineDungeon {
     this.mineSpots = this.mineSpots.filter((s) => snapOpen(s, 0.55));
     this.caveSpots = this.caveSpots.filter((s) => snapOpen(s, 0.65));
     this.creatureSpots = this.creatureSpots.filter((s) => snapOpen(s, 0.55));
+    this.spots = [
+      ...this.mineSpots,
+      ...(this.foremanSpot ? [{ ...this.foremanSpot, kind: 'foreman' }] : []),
+      ...this.caveSpots,
+      ...(this.bossSpot ? [{ ...this.bossSpot, kind: 'end', deep: true }] : []),
+    ];
   }
 
   // ---------------- the signed distance field ----------------
@@ -1166,6 +1184,7 @@ export class MineDungeon {
     this.mesh = new THREE.Mesh(Builder.toGeometry(g), MINE_MAT);
     this.mesh.matrixAutoUpdate = false;
     this.mesh.userData.noCast = true;
+    this.mesh.userData.noReceive = true;
     this.mesh.receiveShadow = false;
     this.tris = keep.length / 3;
   }

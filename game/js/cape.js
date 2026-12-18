@@ -7,14 +7,15 @@
 // wind make it flow: it lags as you set off, streams back at a run, swings out on a turn, lifts as you fall and settles when still.
 // The bones follow the particles and the outfit mesh is skinned to them, so a cape adds no draw call.
 import { THREE, G } from './core.js';
-import { CAPE, BI, setCapeHook } from './rig.js';
+import { BI, CAPE } from './rig_defs.js';
+import { setCapeHook } from './rig.js';
 import { WX } from './atmos.js';
 
 const { NC, NR } = CAPE, NP = NC * NR, MID = (NC - 1) >> 1, H = 1 / 60, MAXSUB = 5, ITER = 5;
 const GRAV = -9.8, DRAG = 1.25, DAMP = 0.955, AERO = 2.2, GUST = 0.45, COS_MAX = Math.cos(66 * Math.PI / 180), SIN_MAX = Math.sin(66 * Math.PI / 180);
 const idx = (j, i) => j * NC + i;
 const _nrm = new Float32Array(NP * 3);
-const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+const _m2 = new THREE.Matrix4(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 G.capeStats = { ms: 0, n: 0, steps: 0 };
 
 // the frame of the cloth at point (j, i) of a grid of positions: across it, up along it, out of it
@@ -54,14 +55,22 @@ function colliders(rig, rest) {
     return y > rest[idx(0, MID) * 3 + 1] ? rest[idx(0, MID) * 3 + 2] : rest[idx(NR - 1, MID) * 3 + 2];
   };
   const TB = new Set([BI.hips, BI.spine, BI.chest, BI.lTh, BI.rTh]), names = ['hips', 'spine', 'chest'];
-  for (let y = 0.92; y <= 1.53; y += 0.075) for (const s of [-1, 1]) {
-    let z0 = 9, z1 = -9;
-    for (let v = 0; v < n; v++) if (TB.has(S[v * 4]) && Math.abs(P[v * 3 + 1] - y) < 0.03 && Math.abs(P[v * 3] - s * 0.065) < 0.04) { z0 = Math.min(z0, P[v * 3 + 2]); z1 = Math.max(z1, P[v * 3 + 2]); }
-    if (z0 > z1) continue;
-    const c = (z0 + z1) / 2, r = Math.max((z1 - z0) / 2 + 0.01, c - zc(y) - 0.02), bn = names[y < 1.0 ? 0 : y < 1.22 ? 1 : 2];
-    sph.push({ b: BI[bn], o: new THREE.Vector3(s * 0.065 - R[bn][0], y - R[bn][1], c - R[bn][2]), r, rb: (z1 - z0) / 2 });
+  const yHips = R.hips[1], ySpine = R.spine[1], yChest = R.chest[1], ySh = R.lUA[1];
+  const yLo = yHips - 0.03, yHi = Math.max(yLo + 0.1, ySh + 0.025);
+  const ySplit1 = (yHips + ySpine) * 0.5, ySplit2 = (ySpine + yChest) * 0.5;
+  for (let k = 0; k <= 8; k++) {
+    const y = yLo + (yHi - yLo) * (k / 8);
+    const bn = names[y < ySplit1 ? 0 : y < ySplit2 ? 1 : 2];
+    for (const s of [-1, 1]) {
+      let z0 = 9, z1 = -9;
+      for (let v = 0; v < n; v++) if (TB.has(S[v * 4]) && Math.abs(P[v * 3 + 1] - y) < 0.03 && Math.abs(P[v * 3] - s * 0.065) < 0.04) { z0 = Math.min(z0, P[v * 3 + 2]); z1 = Math.max(z1, P[v * 3 + 2]); }
+      if (z0 > z1) continue;
+      const c = (z0 + z1) / 2, r = Math.max((z1 - z0) / 2 + 0.01, c - zc(y) - 0.02);
+      sph.push({ b: BI[bn], o: new THREE.Vector3(s * 0.065 - R[bn][0], y - R[bn][1], c - R[bn][2]), r });
+    }
   }
-  sph.push({ b: BI.head, o: new THREE.Vector3(0, 0.12, 0.03), r: 0.135 });
+  const hs = rig.headFit?.s || 1, hp = rig.headFit?.pos;
+  sph.push({ b: BI.head, o: new THREE.Vector3(hp ? hp.x : 0, (hp ? hp.y : 0) + 0.12 * hs, (hp ? hp.z : 0) + 0.03 * hs), r: 0.135 * hs });
   const lr = rig.mat.uniforms.uLegR.value, at = (b, x = 0, y = 0, z = 0) => ({ b: BI[b], o: new THREE.Vector3(x, y, z) });
   for (const s of ['l', 'r']) {
     cap.push({ a: at(s + 'Th'), e: at(s + 'Sh'), r: (lr.x || 0.08) + 0.03, k: BI.hips });

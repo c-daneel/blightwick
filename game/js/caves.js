@@ -15,7 +15,7 @@
 //   cave.spots                   [{ x, y, z, kind }] loot and lair spots on cavern floors
 //   cave.bounds                  { x0, y0, z0, x1, y1, z1 }
 import { THREE, WATER, clamp, lerp, rng } from './core.js';
-import { psx, Builder, MATS, ATL } from './gfx.js';
+import { psx, Builder, ATL } from './gfx.js';
 
 // ---- small 3D value noise for rough rock ----
 function h3(x, y, z) { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2246822519)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -121,9 +121,16 @@ export class Cave {
     // Chamber 2: The Brood-Mother's Hollow — spacious 29m x 29m dry vaulted boss arena with clean open center!
     const brx = 14.5, brz = 14.5;
     const bx = p[0] + Math.sin(byw) * (brx * 0.72), bz = p[2] + Math.cos(byw) * (brz * 0.72);
+    let bMinG = Math.min(this.heightAt(bx, bz), this.surfaceAt(bx, bz));
+    for (let k = 0; k < 8; k++) {
+      const a2 = (k / 8) * Math.PI * 2;
+      const sx = bx + Math.cos(a2) * brx * 0.85, sz = bz + Math.sin(a2) * brz * 0.85;
+      bMinG = Math.min(bMinG, this.heightAt(sx, sz), this.surfaceAt(sx, sz));
+    }
     const bSurf = this.heightAt(bx, bz);
-    const bFloor = Math.max(MIN_FLOOR_Y, Math.min(p[1] - 0.25, Math.max(p[1] - 0.95, bSurf - 12.6)));
-    const bry = clamp((bSurf - bFloor - 2.6) / 1.45, 5.4, 7.6);
+    const bFloor = Math.max(MIN_FLOOR_Y, Math.min(p[1] - 0.25, Math.max(p[1] - 0.95, bMinG - 12.6)));
+    const maxBry = Math.max(3.4, (bMinG - bFloor - 2.6) / 1.55);
+    const bry = Math.min(clamp((bSurf - bFloor - 2.6) / 1.45, 5.4, 7.6), maxBry);
     this.addCap([p[0], p[1] + 1.85, p[2]], [bx - Math.sin(byw) * 6.5, bFloor + 2.0, bz - Math.cos(byw) * 6.5], 3.15, p[1], bFloor);
     const bossRoom = { x: bx, y: bFloor + bry * 0.55, z: bz, rx: brx, ry: bry, rz: brz, floor: bFloor, depth: 2, isEnd: true };
     this.rooms.push(bossRoom);
@@ -146,6 +153,14 @@ export class Cave {
       if (!down && !clearEntry(sx, sz, 6.5)) continue;
       this.spikes.push({ x: sx, z: sz, y: down ? bossRoom.y + bry * 0.9 * Math.sqrt(Math.max(0.08, 1 - d * d)) : bFloor, h: (down ? 1.5 : 0.9) + R() * 2.0, r: 0.38 + R() * 0.5, down });
     }
+    // Keep every hanging stalactite >= 2.35 m above bossRoom floor so it never snags player/camera
+    this.spikes = this.spikes.filter((sp) => {
+      if (!sp.down) return true;
+      const maxH = sp.y - (bFloor + 2.35);
+      if (maxH < 0.35) return false;
+      if (sp.h > maxH) sp.h = maxH;
+      return true;
+    });
     // Eerie pale-emerald fungal ambient glow in Antechamber + Brood-Mother's Hollow
     this.lights.push({ x: ax, y: aFloor + 3.2, z: az, color: 0x72c87e, range: 16, int: 0.65 });
     this.lights.push({ x: bx, y: bFloor + 4.4, z: bz, color: 0x86d87e, range: 26, int: 0.90 });
@@ -165,13 +180,14 @@ export class Cave {
     const queue = [{ p: [b[0], g - 1.4, b[2]], yaw, r: r0, left: budget, depth: 0 }];
     const ends = [];
     let rooms = 0, total = 0;
-    const addRoomFeatures = (room, entryP, isEnd) => {
+    const addRoomFeatures = (room, entryP, isEnd, roomIdx) => {
       const { x: cx, y: cy, z: cz, rx, ry, rz, floor } = room;
       const nSp = isEnd ? 12 + Math.floor(R() * 6) : 7 + Math.floor(R() * 8);
       for (let i = 0; i < nSp; i++) {   // stalactites and stalagmites
         const a2 = R() * 6.28, d = (isEnd ? 0.48 : 0.28) + Math.sqrt(R()) * (isEnd ? 0.38 : 0.56);
         const sx = cx + Math.cos(a2) * rx * d, sz = cz + Math.sin(a2) * rz * d, down = R() < 0.62;
-        this.spikes.push({ x: sx, z: sz, y: down ? cy + ry * 0.9 * Math.sqrt(Math.max(0.05, 1 - d * d)) : floor, h: (down ? 1.3 : 0.85) + R() * 2.4, r: 0.36 + R() * 0.58, down });
+        const radD = down ? Math.sqrt(Math.max(0.05, 1 - d * d)) : 0;
+        this.spikes.push({ x: sx, z: sz, y: down ? cy + ry * 0.9 * radD : floor, h: (down ? 1.3 : 0.85) + R() * 2.4, r: 0.36 + R() * 0.58, down, roomIdx, radD });
       }
       // thick natural floor-to-ceiling rock pillars inside wide chambers
       if (isEnd || Math.max(rx, rz) >= 9.0) {
@@ -183,7 +199,7 @@ export class Cave {
           const px = cx + Math.cos(pa) * rx * d, pz = cz + Math.sin(pa) * rz * d;
           if (entryP && Math.hypot(px - entryP[0], pz - entryP[2]) < 3.4) continue;
           const rBot = (isEnd ? 1.15 : 0.95) + R() * 0.65;
-          this.pillars.push({ x: px, z: pz, y0: floor - 0.4, y1: cy + ry * 0.96, r0: rBot, rm: rBot * (0.52 + R() * 0.2), r1: rBot * (0.88 + R() * 0.32) });
+          this.pillars.push({ x: px, z: pz, y0: floor - 0.4, y1: cy + ry * 0.96, r0: rBot, rm: rBot * (0.52 + R() * 0.2), r1: rBot * (0.88 + R() * 0.32), roomIdx });
         }
       }
       // shallow underground grotto pool in 1-2 deep wide chambers
@@ -194,7 +210,7 @@ export class Cave {
           const pa = pa0 + tr * 1.05;
           const px = cx + Math.cos(pa) * rx * d, pz = cz + Math.sin(pa) * rz * d;
           if (!this.pillars.some((pl) => Math.hypot(pl.x - px, pl.z - pz) < pr + pl.r0 + 0.4)) {
-            this.pools.push({ x: px, y: floor - 0.06, z: pz, r: pr, floor });
+            this.pools.push({ x: px, y: floor - 0.06, z: pz, r: pr, floor, roomIdx });
             break;
           }
         }
@@ -233,7 +249,7 @@ export class Cave {
           const ry = Math.min(4.0 + R() * 3.0, maxRy);
           const room = { x: cx, y: p[1] + ry * 0.55, z: cz, rx, ry, rz, floor: p[1], depth: c.depth, isEnd: false };
           this.rooms.push(room);
-          addRoomFeatures(room, p, false);
+          addRoomFeatures(room, p, false, this.rooms.length - 1);
           const distMouth = Math.hypot(cx - x, cz - z);
           const kind = rooms === 1 ? 'mid' : (rooms % 2 === 0 ? 'loot' : 'lair');
           this.spots.push({ x: cx, y: room.floor, z: cz, kind, r: Math.min(rx, rz), deep: distMouth > 52 || c.depth > 0 || rooms >= 4 });
@@ -264,7 +280,7 @@ export class Cave {
       this.addCap([ep.p[0], ep.p[1] + 1.4, ep.p[2]], [cx, ep.p[1] + 1.8, cz], 2.5, ep.p[1], ep.p[1]);
       const bossRoom = { x: cx, y: ep.p[1] + ry * 0.55, z: cz, rx, ry, rz, floor: ep.p[1], depth: ep.depth + 1, isEnd: true };
       this.rooms.push(bossRoom);
-      addRoomFeatures(bossRoom, ep.p, true);
+      addRoomFeatures(bossRoom, ep.p, true, this.rooms.length - 1);
       this.spots.push({ x: cx, y: ep.p[1], z: cz, kind: 'end', r: Math.min(rx, rz), deep: true });
       // turn up to 1-2 distant dead-end tips into rewarding side alcoves (keeping total chambers <= 8)
       for (let i = 1; i < ends.length && this.rooms.length < 8; i++) {
@@ -363,11 +379,11 @@ export class Cave {
         if (a.y - b.y > e.maxD + 1e-4) {
           const lo = Math.max(WATER + 1.8, minFromMouth[e.u]);
           if (!a.pin && b.y + e.maxD >= lo - 1e-4) { a.y = b.y + e.maxD; moved = true; }
-          else { b.y = a.y - e.maxD; moved = true; }
+          else if (!b.pin) { const ny = Math.min(b.maxY, a.y - e.maxD); if (ny > b.y + 1e-4) { b.y = ny; moved = true; } }
         } else if (b.y - a.y > e.maxD + 1e-4) {
           const lo = Math.max(WATER + 1.8, minFromMouth[e.v]);
           if (!b.pin && a.y + e.maxD >= lo - 1e-4) { b.y = a.y + e.maxD; moved = true; }
-          else { a.y = b.y - e.maxD; moved = true; }
+          else if (!a.pin) { const ny = Math.min(a.maxY, b.y - e.maxD); if (ny > a.y + 1e-4) { a.y = ny; moved = true; } }
         }
       }
       if (!moved) break;
@@ -377,18 +393,25 @@ export class Cave {
       c.fa = nodes[u].y; c.fb = nodes[v].y; c.a[1] = c.fa + capOffA[ci]; c.b[1] = c.fb + capOffB[ci];
     }
     for (let ri = 0; ri < this.rooms.length; ri++) {
-      const rm = this.rooms[ri], oldFloor = rm.floor;
+      const rm = this.rooms[ri];
       rm.floor = nodes[roomNodes[ri]].y;
       const avail = (rm._minG ?? (rm.floor + 20)) - 3.2 - rm.floor;
       const maxRy = Math.max(3.0, (avail - 0.5) / 1.55);
       if (rm.ry > maxRy) rm.ry = maxRy;
       rm.y = rm.floor + rm.ry * 0.55;
-      const df = rm.floor - oldFloor;
-      if (Math.abs(df) > 1e-3) {
-        for (const po of this.pools) if (Math.hypot(po.x - rm.x, po.z - rm.z) < Math.max(rm.rx, rm.rz)) { po.floor = rm.floor; po.y = rm.floor - 0.06; }
-        for (const pl of this.pillars) if (Math.hypot(pl.x - rm.x, pl.z - rm.z) < Math.max(rm.rx, rm.rz)) { pl.y0 = rm.floor - 0.4; pl.y1 = rm.y + rm.ry * 0.96; }
-        for (const sp of this.spikes) if (Math.hypot(sp.x - rm.x, sp.z - rm.z) < Math.max(rm.rx, rm.rz)) { sp.y += df; }
-      }
+    }
+    // Recompute every pool, pillar & spike cleanly once from its owning room's post-relaxation floor/ry (zero double-shifting or ceiling detachment)
+    for (const po of this.pools) {
+      const rm = this.rooms[po.roomIdx]; if (!rm) continue;
+      po.floor = rm.floor; po.y = rm.floor - 0.06;
+    }
+    for (const pl of this.pillars) {
+      const rm = this.rooms[pl.roomIdx]; if (!rm) continue;
+      pl.y0 = rm.floor - 0.4; pl.y1 = rm.y + rm.ry * 0.96;
+    }
+    for (const sp of this.spikes) {
+      const rm = this.rooms[sp.roomIdx]; if (!rm) continue;
+      sp.y = sp.down ? rm.y + rm.ry * 0.9 * sp.radD : rm.floor;
     }
     for (const sp of this.spots) {
       let bd = 1e9, by = sp.y;
@@ -589,7 +612,8 @@ export class Cave {
     const cutEdge = (a, b) => {
       const k = a < b ? a * 4194304 + b : b * 4194304 + a;
       let id = cutCache.get(k); if (id !== undefined) return id;
-      const t = clamp(-h[a] / (h[b] - h[a]), 0, 1);
+      const denom = h[b] - h[a];
+      const t = Math.abs(denom) > 1e-6 ? clamp(-h[a] / denom, 0, 1) : 0.5;
       const px = lerp(P[a * 3], P[b * 3], t), pz = lerp(P[a * 3 + 2], P[b * 3 + 2], t);
       const py = this.surfaceAt(px, pz) - CLIP;
       const nx2 = lerp(N[a * 3], N[b * 3], t), ny2 = lerp(N[a * 3 + 1], N[b * 3 + 1], t), nz2 = lerp(N[a * 3 + 2], N[b * 3 + 2], t);
@@ -623,7 +647,7 @@ export class Cave {
     }
     if (!CAVE_MAT) CAVE_MAT = psx(null, { atlas: true, side: THREE.DoubleSide, defines: { CAVE: '' } });
     this.mesh = new THREE.Mesh(Builder.toGeometry(g), CAVE_MAT);
-    this.mesh.matrixAutoUpdate = false; this.mesh.userData.noCast = true; this.mesh.receiveShadow = false;
+    this.mesh.matrixAutoUpdate = false; this.mesh.userData.noCast = true; this.mesh.userData.noReceive = true; this.mesh.receiveShadow = false;
     this.tris = keep.length / 3;
   }
   // multi-hue crystal veins, grotto pools, glowing mushrooms, mossy boulders and bone piles across cavern floors & pillars

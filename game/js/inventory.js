@@ -1,6 +1,6 @@
 import { G, msg, rng, clamp, keyText, onInputDevice } from './core.js';
-import { ITEMS, SLOTS, slotFor, canEquipIn, defaultSlotFor, dims, fits, findSpot, addTo, itemWeight, condName, icon, mkItem, itemMesh, rollItem, fillContainer } from './items.js';
-import { P, dressPlayer, carried, armor, weapon, startUse, nearWater, bonuses, carryCap } from './player.js';
+import { ITEMS, SLOTS, slotFor, canEquipIn, defaultSlotFor, dims, fits, findSpot, addTo, condName, icon, mkItem, itemMesh, rollItem, fillContainer } from './items.js';
+import { P, dressPlayer, armor, weapon, startUse, nearWater, bonuses, onMainEquipChanged } from './player.js';
 import { W, groundH } from './world.js';
 import { scene } from './gfx.js';
 import { sfx } from './audio.js';
@@ -8,7 +8,7 @@ import { sfx } from './audio.js';
 export const INV = { open: false, ext: null };
 const isLight = (it) => !!(it && ITEMS[it.t]?.cat === 'torch');
 const isJewelry = (d) => !!(d && (d.cat === 'ring' || d.cat === 'neck'));
-G.inv = { findType, findLight, equip, open: () => openInv(), give, dropGround: (it, x, z) => dropGround(it, x, z), takeOne: (t) => takeOne(t), countOf: (t) => countOf(t) };
+G.inv = { findType, findLight, equip, open: () => openInv(), give, dropGround: (it, x, z, y) => dropGround(it, x, z, y), takeOne: (t) => takeOne(t), countOf: (t) => countOf(t) };
 const CELL = 40;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -78,7 +78,7 @@ function stillAt(it, loc) {
 }
 export function detach(it, loc = null) {
   const L = stillAt(it, loc) || locate(it); if (!L) return false;
-  if (L.slot) { P.eq[L.slot] = null; if (L.slot === 'off' && isLight(it)) P.torchLit = false; dressPlayer(); }
+  if (L.slot) { P.eq[L.slot] = null; if (L.slot === 'off' && isLight(it)) P.torchLit = false; if (L.slot === 'main') onMainEquipChanged(); dressPlayer(); }
   else if (L.cont) { const i = L.cont.items.indexOf(it); if (i >= 0) L.cont.items.splice(i, 1); }
   else if (L.ground) removeGround(L.ground);
   return true;
@@ -127,7 +127,8 @@ export function equip(it, slot) {
     sfx.pickup(); refresh();
     return true;
   }
-  const gx = it.x, gy = it.y, gpos = from?.ground ? [from.ground.x, from.ground.z] : null;
+  const gx = it.x, gy = it.y, gpos = from?.ground ? [from.ground.x, from.ground.z, from.ground.y] : null;
+  const prevMain = P.eq.main;
   detach(it); P.eq[slot] = it;
   if (old) {
     if (slot === 'off' && isLight(old)) P.torchLit = false;
@@ -137,14 +138,15 @@ export function equip(it, slot) {
     const kept = stuff.length - left.length;
     // 2) the old piece goes back where the new one came from
     let placed = false;
-    if (from && from.cont && fits(from.cont, old, gx, gy, old.rot)) { old.x = gx; old.y = gy; from.cont.items.push(old); placed = true; }
+    if (from?.slot && !P.eq[from.slot] && canEquipIn(ITEMS[old.t], from.slot)) { P.eq[from.slot] = old; placed = true; }
+    if (!placed && from && from.cont && fits(from.cont, old, gx, gy, old.rot)) { old.x = gx; old.y = gy; from.cont.items.push(old); placed = true; }
     if (!placed && from && from.cont) placed = addTo(from.cont, old);
     if (!placed) placed = give(old);
-    if (!placed) { dropGround(old, gpos?.[0], gpos?.[1]); msg(ITEMS[old.t].name + ' dropped'); }
+    if (!placed) { dropGround(old, gpos?.[0], gpos?.[1], gpos?.[2]); msg(ITEMS[old.t].name + ' dropped'); }
     // 3) anything still left goes into that same place (the chest, say), and failing that the floor
     const overflow = left.length;
     left = moveInto(left, uniq([from?.cont, INV.ext?.cont]).filter((c) => c !== old.cargo));
-    for (const x of left) dropGround(x, gpos?.[0], gpos?.[1]);
+    for (const x of left) dropGround(x, gpos?.[0], gpos?.[1], gpos?.[2]);
     const stored = overflow - left.length, where = INV.ext && from?.cont === INV.ext.cont ? INV.ext.name : 'the container';
     if (stuff.length) {
       const parts = [];
@@ -154,6 +156,7 @@ export function equip(it, slot) {
       msg('Your things: ' + parts.join(', '), left.length ? '#d9963f' : undefined);
     }
   }
+  if (P.eq.main !== prevMain) onMainEquipChanged();
   dressPlayer(); sfx.pickup(); refresh();
   return true;
 }
@@ -185,17 +188,18 @@ function normalize() {
 export function unequip(slot) {
   const it = P.eq[slot]; if (!it) return;
   P.eq[slot] = null; if (slot === 'off') P.torchLit = false;
+  if (slot === 'main') onMainEquipChanged();
   spill(it);
   let stored = false;
   for (const c of cargos()) if (addTo(c.cont, it)) { stored = true; break; }
-  if (!stored) { if (INV.ext && addTo(INV.ext.cont, it)) {} else dropGround(it); }
+  if (!stored && !(INV.ext && addTo(INV.ext.cont, it))) dropGround(it);
   dressPlayer(); refresh();
 }
 
 // ---------------- ground items ----------------
-export function dropGround(it, x, z) {
+export function dropGround(it, x, z, y = P.y) {
   x = x ?? P.pos.x + (Math.random() - 0.5) * 0.9; z = z ?? P.pos.z + (Math.random() - 0.5) * 0.9;
-  const g = { x, y: groundH(x, z, P.y), z, ry: Math.random() * 6.28, item: it, mesh: null }; W.ground.push(g); spawnGroundMesh(g);
+  const g = { x, y: groundH(x, z, y ?? P.y), z, ry: Math.random() * 6.28, item: it, mesh: null }; W.ground.push(g); spawnGroundMesh(g);
   for (let i = 0; i < 5; i++) if (P.hot[i] === it.id) P.hot[i] = null;
 }
 function removeGround(g) {
@@ -215,11 +219,7 @@ export function updateGround(dt) {
     }
     else if (d > 40 && g.mesh) { scene.remove(g.mesh); g.mesh = null; }
   }
-  if (INV.ext && Math.hypot(INV.ext.x - P.pos.x, INV.ext.z - P.pos.z) > 3.2) { INV.ext = null; refresh(); }
-  // redraw when what lies at your feet changes, not only how much of it (a swap keeps the count)
-  if (INV.open && !drag) { const before = groundKey(); buildGround(); if (groundKey() !== before) render(); }
 }
-const groundKey = () => groundCont.items.map((it) => it.id).join(',');
 function buildGround() {
   const near = W.ground.filter((g) => g.item && Math.hypot(g.x - P.pos.x, g.z - P.pos.z) < 2.4 && Math.abs(g.y - P.y) < 2);
   groundCont = { w: 6, h: 40, items: [] };
@@ -234,6 +234,7 @@ function setInvSec(sec) {
   if (tabs) for (const b of tabs.querySelectorAll('button[data-sec]')) b.classList.toggle('on', b.dataset.sec === sec);
 }
 export function openInv(ext) {
+  P.draw = 0; P.aiming = false;
   INV.open = true; INV.ext = ext || null; $('inv').classList.remove('hide');
   setInvSec(ext ? 'vic' : 'cargo');
   if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); }
@@ -268,7 +269,7 @@ function render() {
   for (const c of cs) cg.append(section(c.label, `${c.cont.w}×${c.cont.h}`, c.key, c.cont));
   const bn = bonuses();
   $('wt').textContent = ''; $('wt').style.color = '';
-  const w = weapon(), effDmg = Math.round(w.dmg * (1 + (bn.dmgMul || 0)));
+  const w = weapon(), effDmg = w.ranged ? Math.round(w.rdmg * (1 + (bn.rangedDmgMul || 0))) : Math.round(w.dmg * (1 + (bn.dmgMul || 0)));
   $('capHint').textContent = cs.reduce((a, c) => a + c.cont.w * c.cont.h, 0) + ' slots';
   $('stats').innerHTML = [
     ['Health', Math.round(P.hp) + ' / ' + Math.round(P.maxHp)],
@@ -279,10 +280,9 @@ function render() {
   ].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('');
   const fxSum = $('fxSum');
   if (fxSum) {
-    const hasJewel = !!(P.eq.ring1 || P.eq.ring2 || P.eq.neck);
-    const lines = hasJewel ? formatFx(bn) : [];
+    const lines = formatFx(bn);
     if (lines.length) {
-      fxSum.innerHTML = '<h3>Jewelry Effects</h3><ul>' + lines.map((s) => `<li>${esc(s)}</li>`).join('') + '</ul>';
+      fxSum.innerHTML = '<h3>Gear Effects</h3><ul>' + lines.map((s) => `<li>${esc(s)}</li>`).join('') + '</ul>';
       fxSum.classList.remove('hide');
     } else {
       fxSum.innerHTML = '';
@@ -307,7 +307,7 @@ function itemEl(it, fill, ref) {
   if (d.stack) { const q = el('span', 'q'); q.textContent = it.q; e.append(q); }
   if (d.cap) { const q = el('span', 'q'); q.textContent = Math.round(it.liq) + '%'; e.append(q); }
   if (isLight(it)) { const q = el('span', 'q'); q.textContent = Math.round((it.fuel || 0) * 100) + '%'; e.append(q); }
-  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo'].includes(d.cat)) { const c = el('i', 'c'); c.style.background = condName(it.cond)[1]; e.append(c); }
+  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo', 'torch'].includes(d.cat)) { const c = el('i', 'c'); c.style.background = condName(it.cond)[1]; e.append(c); }
   return e;
 }
 
@@ -318,11 +318,11 @@ function tipFor(it) {
     const kind = d.cat === 'ring' ? 'Ring' : d.cat === 'neck' ? 'Necklace' : '';
     L.push(`<p class="r-sub r-${d.rarity}">${RARITY_LABEL[d.rarity] || ''}${kind ? ' ' + kind : ''}</p>`);
   }
-  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo'].includes(d.cat)) { const [cn, cc] = condName(it.cond); L.push(`<p style="color:${cc}">${cn}</p>`); }
+  if (!['food', 'med', 'drink', 'map', 'ring', 'neck', 'key', 'ammo', 'torch'].includes(d.cat)) { const [cn, cc] = condName(it.cond); L.push(`<p style="color:${cc}">${cn}</p>`); }
   if (d.fx) for (const line of formatFx(d.fx)) L.push(`<p class="fx-line">${esc(line)}</p>`);
   if (d.ranged) L.push(`<p>Shot damage ${d.rdmg} \u00b7 ${d.ranged === 'bow' ? 'Draw ' + d.draw + ' s' : 'Reload ' + d.reload + ' s'} \u00b7 Uses ${ITEMS[d.ammo].name.toLowerCase()}</p><p>Headshots \u00d72.2 \u00b7 unaware targets \u00d71.6</p>${d.ranged === 'xbow' ? `<p>${it.loaded ? 'Loaded' : 'Not loaded'}</p>` : ''}`);
   else if (d.cat === 'thrown') L.push(`<p>Damage ${d.rdmg} each \u00b7 ${G.pad ? 'throw from the quickbar' : 'press G to throw'}</p>`);
-  else if (d.cat === 'weapon') L.push(`<p>Damage ${d.dmg} · Reach ${d.reach} m · ${{ thrust: 'Thrust', pike: 'Thrust', blunt: 'Strike', flail: 'Strike', staff: 'Strike', pole: 'Cleave', great: 'Cleave' }[d.style] || 'Slash'}${d.two ? ' · Two-handed' : ''}</p><p>Stamina ${d.stam} · Poise ${d.poise}${d.ap ? ' · Pierces armour' : ''}${d.over ? ' · Beats shields' : ''}</p>`);
+  else if (d.cat === 'weapon') L.push(`<p>Damage ${d.dmg} · Reach ${d.reach} m · ${{ thrust: 'Thrust', pike: 'Thrust', blunt: 'Strike', flail: 'Strike', staff: 'Strike', pole: 'Cleave', great: 'Cleave', greataxe: 'Slash', greatclub: 'Blunt' }[d.style] || 'Slash'}${d.two ? ' · Two-handed' : ''}</p><p>Stamina ${d.stam} · Poise ${d.poise}${d.ap ? ' · Pierces armour' : ''}${d.over ? ' · Beats shields' : ''}</p>`);
   if (isLight(it)) {
     const pct = Math.round((it.fuel || 0) * 100), secs = (it.fuel || 0) * (d.burn || 720) * (1 + (bonuses().burnMul || 0));
     const rem = secs <= 0 ? 'empty' : secs < 60 ? '< 1 min remaining' : `~${Math.ceil(secs / 60)} min remaining`;
@@ -349,19 +349,19 @@ function actions(it) {
   if (d.cat === 'med') A.push([d.bandage ? 'Bind wound' : 'Use', () => consume(it)]);
   // a whetstone sharpens any weapon you carry, a sewing kit mends any other gear: worn or packed, most worn first (works from chest/ground too)
   if (d.fix) for (const x of allOwned().filter((x) => x !== it && fixable(d.fix, x)).sort((a, b) => a.cond - b.cond).slice(0, 8)) A.push([(d.fix === 'weapon' ? 'Sharpen ' : 'Mend ') + ITEMS[x.t].name + ` (${Math.round(x.cond)}%)`, () => repair(it, x)]);
-  if (mine && !d.fix && it.cond < 100 && slotFor(d) && !isJewelry(d) && d.cat !== 'ammo') { const k = d.cat === 'weapon' ? 'weapon' : 'cloth', tool = allOwned().find((x) => ITEMS[x.t].fix === k); if (tool) A.push([k === 'weapon' ? 'Sharpen with the whetstone' : 'Mend with the sewing kit', () => repair(tool, it)]); }
-  if (d.cat === 'map') A.push(['Read', () => { closeInv(); if (d.bossMap) G.readBossMap?.(); else if (d.mineMap) G.readMineMap?.(); else if (d.noteKind) G.readNote?.(it); else G.openMap && G.openMap(); }]);
+  if (mine && !d.fix && it.cond < 100 && slotFor(d) && !isJewelry(d) && d.cat !== 'ammo' && d.cat !== 'torch') { const k = d.cat === 'weapon' ? 'weapon' : 'cloth', tool = allOwned().find((x) => ITEMS[x.t].fix === k); if (tool) A.push([k === 'weapon' ? 'Sharpen with the whetstone' : 'Mend with the sewing kit', () => repair(tool, it)]); }
+  if (d.cat === 'map' && mine) A.push(['Read', () => { closeInv(false); if (d.bossMap) G.readBossMap?.(); else if (d.mineMap) G.readMineMap?.(); else if (d.noteKind) G.readNote?.(it); else G.openMap && G.openMap(); }]);
   if (it.t === 'firewood' && mine) A.push(['Build a fire', () => { closeInv(); G.buildFire && G.buildFire(); }]);
-  if (it.t === 'firewood' && mine && G.hasKnife && G.hasKnife()) A.push(['Whittle arrow shafts', () => { closeInv(); G.craft('shafts'); }]);
-  if (it.t === 'antler' && mine) A.push([G.hasKnife && G.hasKnife() ? 'Carve arrowheads' : 'Carve arrowheads (needs a hunting knife)', () => { closeInv(); G.craft('heads'); }]);
+  if (it.t === 'firewood' && mine && G.hasKnife && G.hasKnife()) A.push(['Whittle arrow shafts', () => { closeInv(); G.craft?.('shafts'); }]);
+  if (it.t === 'antler' && mine) A.push([G.hasKnife && G.hasKnife() ? 'Carve arrowheads' : 'Carve arrowheads (needs a hunting knife)', () => { closeInv(); G.craft?.('heads'); }]);
   if (it.t === 'pelt' && mine) {
     const hk = G.hasKnife && G.hasKnife();
-    A.push([hk ? 'Cut into rags' : 'Cut into rags (needs a hunting knife)', () => { closeInv(); G.craft('strips'); }]);
-    A.push([hk ? 'Craft Shoulder Bag' : 'Craft Shoulder Bag (needs a hunting knife)', () => { closeInv(); G.craft('pouch'); }]);
+    A.push([hk ? 'Cut into rags' : 'Cut into rags (needs a hunting knife)', () => { closeInv(); G.craft?.('strips'); }]);
+    A.push([hk ? 'Craft Shoulder Bag' : 'Craft Shoulder Bag (needs a hunting knife)', () => { closeInv(); G.craft?.('pouch'); }]);
   }
-  if (['shafts', 'arrowhead', 'feather'].includes(it.t) && mine) { const n = G.fletchable ? G.fletchable() : 0; A.push([n ? `Fletch ${n} arrow${n > 1 ? 's' : ''}` : 'Fletch arrows (need shaft, head, 2 feathers)', () => { closeInv(); G.craft('arrows'); }]); }
+  if (['shafts', 'arrowhead', 'feather'].includes(it.t) && mine) { const n = G.fletchable ? G.fletchable() : 0; A.push([n ? `Fletch ${n} arrow${n > 1 ? 's' : ''}` : 'Fletch arrows (need shaft, head, 2 feathers)', () => { closeInv(); G.craft?.('arrows'); }]); }
   if (it.t === 'rawmeat' && mine) {
-    const nearF = W.fires.find((f) => f.lit && Math.hypot(f.x - P.pos.x, f.z - P.pos.z) < 2.6);
+    const nearF = W.fires.find((f) => f.lit && Math.hypot(f.x - P.pos.x, f.z - P.pos.z) < 2.6 && Math.abs((f.y ?? groundH(f.x, f.z)) - P.y) < 2.2);
     if (nearF) A.push([nearF.kind === 'pot' ? 'Cook in the pot' : 'Cook over the fire', () => { closeInv(); G.cook && G.cook(nearF); }]);
   }
   if (d.cat === 'thrown' && mine) A.push(['Throw one', () => { closeInv(); G.throwKnife && G.throwKnife(d.key); }]);
@@ -374,7 +374,7 @@ function actions(it) {
     } else A.push(['Equip', () => equip(it, sl)]);
   }
   if (isLight(it) && L?.slot === 'off') A.push([P.torchLit ? 'Douse' : 'Light', () => { G.toggleTorch(); refresh(); }]);
-  else if (isLight(it) && mine && it.fuel > 0) A.push(['Light', () => { equip(it, 'off'); if (P.eq.off === it && !P.torchLit) G.toggleTorch(); refresh(); }]);
+  else if (isLight(it) && mine && it.fuel > 0) A.push(['Light', () => { if (P.state === 'swim') { msg('Not while swimming'); return; } equip(it, 'off'); if (P.eq.off === it && !P.torchLit) G.toggleTorch(); refresh(); }]);
   if (mine && d.refill && (it.fuel || 0) < 0.99) {
     const src = allOwned()
       .filter((x) => x !== it && x.t === d.refill && (!isLight(x) || x.fuel > 0))
@@ -406,15 +406,28 @@ function ctxMenu(it, x, y) {
   c.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
 }
 function split(it) {
-  const h = Math.floor(it.q / 2), n = mkItem(it.t, { q: h, cond: it.cond }), L = locate(it), cont = L?.cont || null;
-  const s = cont && findSpot(cont, n);
-  if (s) { it.q -= h; n.x = s.x; n.y = s.y; n.rot = s.rot; cont.items.push(n); }
-  else {
-    for (const c of cargos()) { const sp = findSpot(c.cont, n); if (sp) { it.q -= h; n.x = sp.x; n.y = sp.y; n.rot = sp.rot; c.cont.items.push(n); break; } }
+  const h = Math.floor(it.q / 2); if (h < 1) return;
+  const L = locate(it); if (!L) return;
+  const mine = owned(it);
+  const probe = { t: it.t, rot: false };
+  let dest = null, spot = null;
+  if (L.cont) {
+    spot = findSpot(L.cont, probe);
+    if (spot) dest = L.cont;
   }
+  if (!dest && mine) {
+    for (const c of cargos()) {
+      if (c.cont === L.cont) continue;
+      const sp = findSpot(c.cont, probe);
+      if (sp) { dest = c.cont; spot = sp; break; }
+    }
+  }
+  if (!dest || !spot) { msg('No room to split'); return; }
+  const n = mkItem(it.t, { q: h, cond: it.cond });
+  it.q -= h; n.x = spot.x; n.y = spot.y; n.rot = spot.rot; dest.items.push(n);
   refresh();
 }
-const fixable = (kind, x) => { const d = ITEMS[x.t]; return x.cond < 100 && !!slotFor(d) && !isJewelry(d) && d.cat !== 'key' && d.cat !== 'ammo' && (kind === 'weapon') === (d.cat === 'weapon'); };
+const fixable = (kind, x) => { const d = ITEMS[x.t]; return x.cond < 100 && !!slotFor(d) && !isJewelry(d) && d.cat !== 'key' && d.cat !== 'ammo' && d.cat !== 'torch' && (kind === 'weapon') === (d.cat === 'weapon'); };
 function repair(tool, target) {
   const toolLoc = locate(tool), tgtLoc = locate(target);
   if (!toolLoc || !tgtLoc) return;
@@ -424,6 +437,7 @@ function repair(tool, target) {
     if (!cTool || !cTgt) return;
     target.cond = Math.min(100, target.cond + 30); spend(tool, cTool); msg(ITEMS[target.t].name + ' restored'); refresh();
   }, 'bandage')) sfx.bandage();
+  else msg('Not now');
 }
 function refillLight(lantern, fuelItem) {
   const lanLoc = locate(lantern), fuelLoc = locate(fuelItem);
@@ -492,10 +506,21 @@ export function consume(it) {
   else msg('Not now');
 }
 export function useHot(i) {
+  if (G.mode !== 'play' || G.menuOpen?.() || P.dead) return;
   const it = findById(P.hot[i]); if (!it) { if (P.hot[i] != null) P.hot[i] = null; return; }
   const d = ITEMS[it.t]; const sl = defaultSlotFor(d, P.eq);
-  if (isLight(it)) { if (P.eq.off === it) { G.toggleTorch(); } else { equip(it, 'off'); G.toggleTorch(); } return; }
-  if (sl) { const cur = SLOTS.find((s) => P.eq[s] === it); if (cur) unequip(cur); else equip(it, sl); return; }
+  if (isLight(it)) {
+    if (P.state === 'swim') { msg('Not while swimming'); return; }
+    if (P.eq.off === it) { G.toggleTorch(); }
+    else { equip(it, 'off'); if (P.eq.off === it && !P.torchLit) G.toggleTorch(); }
+    return;
+  }
+  if (sl) {
+    const cur = SLOTS.find((s) => P.eq[s] === it);
+    if ((cur === 'main' || sl === 'main') && P.state === 'attack') { msg('Not now'); return; }
+    if (cur) unequip(cur); else equip(it, sl);
+    return;
+  }
   if (['food', 'drink', 'med'].includes(d.cat)) consume(it);
   else if (d.cat === 'thrown') G.throwKnife && G.throwKnife(d.key);
   else if (it.t === 'firewood') G.buildFire && G.buildFire();
@@ -504,13 +529,21 @@ export function useHot(i) {
 function quickMove(it) {
   const L = locate(it);
   if (owned(it)) { if (L.slot) { unequip(L.slot); return; } if (INV.ext) { const cont = INV.ext.cont; detach(it); if (!addTo(cont, it)) { give(it); msg('No room there'); } } else { detach(it); dropGround(it); } }
-  else { detach(it); if (!give(it)) { const sl = defaultSlotFor(ITEMS[it.t], P.eq); if (sl && !P.eq[sl]) { P.eq[sl] = it; dressPlayer(); } else { if (L?.cont) addTo(L.cont, it); else dropGround(it); msg('No room'); } } else sfx.pickup(); }
+  else {
+    const gpos = L?.ground ? [L.ground.x, L.ground.z, L.ground.y] : null;
+    detach(it);
+    if (!give(it)) {
+      const sl = defaultSlotFor(ITEMS[it.t], P.eq);
+      if (sl && !P.eq[sl]) { P.eq[sl] = it; if (sl === 'main') onMainEquipChanged(); dressPlayer(); }
+      else { if (L?.cont) addTo(L.cont, it); else dropGround(it, gpos?.[0], gpos?.[1], gpos?.[2]); msg('No room'); }
+    } else sfx.pickup();
+  }
   refresh();
 }
 function defaultAction(it) {
   const d = ITEMS[it.t], L = locate(it);
   if (['food', 'drink', 'med'].includes(d.cat) && owned(it)) return consume(it);
-  if (d.cat === 'map') { closeInv(); if (d.bossMap) G.readBossMap?.(); else if (d.mineMap) G.readMineMap?.(); else if (d.noteKind) G.readNote?.(it); else G.openMap && G.openMap(); return; }
+  if (d.cat === 'map' && owned(it)) { closeInv(false); if (d.bossMap) G.readBossMap?.(); else if (d.mineMap) G.readMineMap?.(); else if (d.noteKind) G.readNote?.(it); else G.openMap && G.openMap(); return; }
   const sl = defaultSlotFor(d, P.eq); if (sl) { if (L?.slot) unequip(L.slot); else equip(it, sl); return; }
   quickMove(it);
 }
@@ -541,29 +574,70 @@ function preview(t) {
   if (t.type === 'hot') { t.el.classList.add('drop'); return; }
   const cont = contByKey(t.key); if (!cont) return;
   const d = ITEMS[drag.it.t], w = drag.rot ? d.h : d.w, h = drag.rot ? d.w : d.h;
-  const ok = t.key === 'ground' || fits(cont, drag.it, t.gx, t.gy, drag.rot) || stackTarget(cont, t.gx, t.gy, drag.it);
+  const ok = t.key === 'ground' || fits(cont, drag.it, t.gx, t.gy, drag.rot) || stackTarget(cont, t.gx, t.gy, drag.it, drag.rot);
   prevEl = el('div', 'prev' + (ok ? '' : ' bad'));
   if (t.key === 'ground') Object.assign(prevEl.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
   else Object.assign(prevEl.style, { left: t.gx * CELL + 'px', top: t.gy * CELL + 'px', width: w * CELL + 'px', height: h * CELL + 'px' });
   t.el.append(prevEl);
 }
-function stackTarget(cont, gx, gy, it = drag?.it) { if (!it) return null; const d = ITEMS[it.t]; if (!d.stack) return null; return cont.items.find((o) => o !== it && o.t === it.t && gx >= o.x && gy >= o.y && gx < o.x + dims(o)[0] && gy < o.y + dims(o)[1] && o.q < d.stack) || null; }
+function stackTarget(cont, gx, gy, it = drag?.it, rot = drag?.rot ?? !!it?.rot) {
+  if (!it) return null;
+  const d = ITEMS[it.t]; if (!d.stack) return null;
+  const iw = rot ? d.h : d.w, ih = rot ? d.w : d.h;
+  return cont.items.find((o) => {
+    if (o === it || o.t !== it.t || o.q >= d.stack) return false;
+    const [ow, oh] = dims(o);
+    return gx < o.x + ow && gx + iw > o.x && gy < o.y + oh && gy + ih > o.y;
+  }) || null;
+}
 function dropOn(t, cur = drag) {
   if (!t || !cur) return;
   const it = cur.it;
   if (t.type === 'slot') { equip(it, t.slot); return; }
-  if (t.type === 'hot') { if (!owned(it)) { detach(it); if (!give(it)) { dropGround(it); msg('No room'); refresh(); return; } } for (let i = 0; i < 5; i++) if (P.hot[i] === it.id) P.hot[i] = null; P.hot[t.i] = it.id; refresh(); return; }
-  const worn = !!locate(it)?.slot;
-  if (t.key === 'ground') { if (locate(it)?.ground) return; detach(it); dropGround(it); if (worn) spill(it); refresh(); sfx.pickup(); return; }
+  if (t.type === 'hot') {
+    let bind = it;
+    if (!owned(it)) {
+      const L = locate(it), ox = it.x, oy = it.y, orot = it.rot;
+      const gpos = L?.ground ? [L.ground.x, L.ground.z, L.ground.y] : null;
+      const beforeQ = new Map();
+      if (ITEMS[it.t].stack) for (const x of allOwned()) if (x.t === it.t) beforeQ.set(x, x.q);
+      detach(it);
+      if (!give(it)) {
+        if (L?.cont && fits(L.cont, it, ox, oy, orot)) { it.x = ox; it.y = oy; it.rot = orot; L.cont.items.push(it); }
+        else if (L?.cont && addTo(L.cont, it)) { /* restored to container */ }
+        else dropGround(it, gpos?.[0], gpos?.[1], gpos?.[2]);
+        msg('No room'); refresh(); return;
+      }
+      if (ITEMS[it.t].stack && it.q <= 0) {
+        bind = allOwned().find((x) => x.t === it.t && x.q > (beforeQ.get(x) || 0)) || allOwned().find((x) => x.t === it.t) || null;
+      }
+      sfx.pickup();
+    }
+    if (bind) {
+      for (let i = 0; i < 5; i++) if (P.hot[i] === bind.id) P.hot[i] = null;
+      P.hot[t.i] = bind.id;
+    }
+    refresh(); return;
+  }
+  const L = locate(it);
+  const worn = !!L?.slot;
+  if (t.key === 'ground') { if (L?.ground) return; detach(it); if (worn) spill(it); dropGround(it); refresh(); sfx.pickup(); return; }
   const cont = contByKey(t.key); if (!cont) return;
-  const st = stackTarget(cont, t.gx, t.gy, it);
+  const st = stackTarget(cont, t.gx, t.gy, it, cur.rot);
   if (st) { const m = Math.min(ITEMS[it.t].stack - st.q, it.q); st.q += m; it.q -= m; if (it.q <= 0) detach(it); refresh(); return; }
   if (!fits(cont, it, t.gx, t.gy, cur.rot)) return;
-  const L = locate(it);
   if (L?.cont !== cont) detach(it);
-  it.x = t.gx; it.y = t.gy; it.rot = cur.rot;
-  if (L?.cont !== cont) cont.items.push(it);
   if (worn) spill(it);
+  if (L?.cont !== cont) {
+    if (fits(cont, it, t.gx, t.gy, cur.rot)) { it.x = t.gx; it.y = t.gy; it.rot = cur.rot; cont.items.push(it); }
+    else {
+      const sp = findSpot(cont, it);
+      if (sp) { it.x = sp.x; it.y = sp.y; it.rot = sp.rot; cont.items.push(it); }
+      else if (!give(it)) { dropGround(it); msg(ITEMS[it.t].name + ' dropped'); }
+    }
+  } else {
+    it.x = t.gx; it.y = t.gy; it.rot = cur.rot;
+  }
   sfx.pickup(); refresh();
 }
 // ---------------- Move (from the actions menu): pick an item up and set it down elsewhere, without holding a button ----------------
@@ -603,7 +677,7 @@ function canDrop(t) {
   if (t.type === 'slot') return canEquipIn(d, t.slot);
   if (t.type === 'hot') return true;
   if (t.key === 'ground') return true;
-  const cont = contByKey(t.key); return !!cont && (fits(cont, it, t.gx, t.gy, drag.rot) || !!stackTarget(cont, t.gx, t.gy));
+  const cont = contByKey(t.key); return !!cont && (fits(cont, it, t.gx, t.gy, drag.rot) || !!stackTarget(cont, t.gx, t.gy, it, drag.rot));
 }
 function endMove() { cancelDrag(); refresh(); }
 function placeMove(t) {
@@ -743,9 +817,17 @@ export function initInvUI() {
       else ctxMenu(cur.it, e.clientX, e.clientY);
     }
   });
+  addEventListener('pointercancel', () => { if (drag && !drag.sticky) cancelDrag(); });
+  addEventListener('blur', () => { const was = drag?.sticky; if (drag) cancelDrag(); hideTip(); hideCtx(); if (was && INV.open) render(); });
   addEventListener('keydown', (e) => {
-    if (drag?.sticky && e.code === 'KeyR') { turnMove(); return; }
-    if (drag?.started && (e.code === 'KeyR')) { drag.rot = !drag.rot; drag.ox = 20; drag.oy = 20; ghostDraw(); const g = $('ghost'); g.style.left = drag.mx - 20 + 'px'; g.style.top = drag.my - 20 + 'px'; preview(targetAt(drag.mx, drag.my)); }
+    if (e.code !== 'KeyR' || e.repeat) return;
+    if (drag?.sticky) { turnMove(); return; }
+    if (drag?.started) {
+      const d = ITEMS[drag.it.t]; if (d.w === d.h) return;
+      drag.rot = !drag.rot; centre(); ghostDraw();
+      const g = $('ghost'); g.style.left = drag.mx - drag.ox + 'px'; g.style.top = drag.my - drag.oy + 'px';
+      preview(targetAt(drag.mx, drag.my));
+    }
   });
 }
 
@@ -793,12 +875,29 @@ export function interact() {
     case 'corpse': openInv({ name: t.c.name, cont: t.c.cont, x: t.c.x, z: t.c.z }); break;
     case 'ground': {
       const it = t.g.item, d = ITEMS[it.t], sl = defaultSlotFor(d, P.eq);
-      detach(it);
       const wantAuto = sl && !P.eq[sl] && d.cat !== 'torch' && (d.cat !== 'ammo' || ITEMS[P.eq.main?.t]?.ammo === it.t);
-      if (wantAuto) { P.eq[sl] = it; dressPlayer(); msg('Equipped ' + d.name); }
-      else if (give(it)) msg('Took ' + d.name);
-      else if (sl && !P.eq[sl] && d.cat === 'ammo') { P.eq[sl] = it; dressPlayer(); msg('Equipped ' + d.name); }
-      else { dropGround(it, t.g.x, t.g.z); msg(`No room. ${keyText('inv')} to sort your gear.`, '#d9963f'); return; }
+      const ammoFallback = !wantAuto && sl && !P.eq[sl] && d.cat === 'ammo';
+      if (wantAuto) {
+        detach(it, { ground: t.g });
+        P.eq[sl] = it;
+        if (sl === 'main') onMainEquipChanged();
+        dressPlayer(); msg('Equipped ' + d.name);
+      } else {
+        const q0 = it.q;
+        if (give(it)) {
+          detach(it, { ground: t.g });
+          msg('Took ' + d.name);
+        } else if (ammoFallback) {
+          detach(it, { ground: t.g });
+          P.eq[sl] = it;
+          dressPlayer(); msg('Equipped ' + d.name);
+        } else if (d.stack && it.q < q0) {
+          msg(`Took ${q0 - it.q} ${d.name} — no room for the rest`, '#d9963f');
+          P.state = 'pickup'; P.stT = 0; sfx.pickup(); refresh(); return;
+        } else {
+          msg(`No room. ${keyText('inv')} to sort your gear.`, '#d9963f'); return;
+        }
+      }
       P.state = 'pickup'; P.stT = 0; sfx.pickup(); refresh(); break;
     }
     case 'well': case 'river': drinkWater(t.kind, t.o); break;
@@ -841,9 +940,10 @@ export function interact() {
 }
 // fresh water heals a little, once a minute per well or stretch of river; waterskins are always topped up
 const waterCd = new Map();
+export function clearWaterCd() { waterCd.clear(); }
 function drinkWater(kind, src) {
   const skins = allOwned().filter((i) => i.t === 'waterskin' && i.liq < 100);
-  const key = src || kind + Math.round(P.pos.x / 40) + ',' + Math.round(P.pos.z / 40);
+  const key = src ? 'well:' + Math.round(src.x) + ',' + Math.round(src.z) : kind + Math.round(P.pos.x / 40) + ',' + Math.round(P.pos.z / 40);
   if (startUse(null, () => {
     if ((waterCd.get(key) || -1e9) < G.t) { waterCd.set(key, G.t + 60); healNow(5); }
     if (skins.length) { skins.forEach((s) => (s.liq = 100)); msg(`You drink, and fill ${skins.length > 1 ? 'your waterskins' : 'your waterskin'}`); } else msg('You drink deep');

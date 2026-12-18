@@ -1,12 +1,13 @@
 // Animals: farmyard beasts in their pens; deer, boar, foxes and badgers in the woods; wolves that hunt in packs; and the
 // big game: bears in the deep forest, mountain lions that stalk from the heights, and the great elk that guards its meadow.
-import { THREE, G, clamp, lerp, smooth, wrapA, dampA, damp, msg, rng, WORLD, fetchBin } from './core.js';
+import { THREE, G, clamp, lerp, smooth, wrapA, dampA, damp, fetchBin, claimBossBar, releaseBossBar } from './core.js';
 import { Builder, psx, TEX, scene, camera } from './gfx.js';
-import { W, groundH, terrainH, moveCircle, rayCast, losClear, sameRealm, forestAt, roadDist, occAt } from './world.js';
+import { W, groundH, terrainH, moveCircle, losClear, sameRealm } from './world.js';
 import { pushShadow } from './rig.js';
 import { sfx } from './audio.js';
 import { ITEMS, mkItem, addTo } from './items.js';
 import { hurtPlayer, bonuses } from './player.js';
+const _aref = { x: 0, z: 0 };
 
 // body: [width, height, length] at height h; leg: [length, thickness]; neck: [length, tilt (rad from vertical), width]; head: [w, h, l]
 // variants: weighted coats and builds (col/dark/light/mane/spot colours, mesh, scale, name, meat, antler)
@@ -186,7 +187,7 @@ class Beast {
     this.mesh = mesh; this.B = {}; bones.forEach((bn) => (this.B[bn.name] = bn)); this.rest = {}; bones.forEach((bn) => (this.rest[bn.name] = bn.position.clone()));
     this.bp = abs; this.root = new THREE.Group(); this.root.add(mesh); scene.add(this.root); this.scale = 1;
   }
-  dispose() { scene.remove(this.root); }
+  dispose() { if (this._disposed) return; this._disposed = true; this.mesh.skeleton?.dispose(); scene.remove(this.root); }
 }
 
 // ---------------- behaviour ----------------
@@ -198,10 +199,10 @@ export class Animal {
     if (forceVariant != null && vs[forceVariant]) vi = forceVariant;
     const V = (this.V = vs[vi]); this.name = V.name || S.name; this.demi = !!S.demi;
     this.rig = new Beast(kind, vi); const sc = (V.scale || 1) * (S.demi ? 0.95 + Math.random() * 0.12 : 0.9 + Math.random() * 0.2); this.rig.root.scale.setScalar(sc); this.rig.scale = sc;
-    this.pos = new THREE.Vector3(x, 0, z); this.y = groundH(x, z); this.yaw = Math.random() * 6.28; this.vel = { x: 0, z: 0 };
+    this.pos = new THREE.Vector3(x, 0, z); this.y = groundH(x, z); this.pos.y = this.y; this.yaw = Math.random() * 6.28; this.vel = { x: 0, z: 0 };
     this.hp = this.maxHp = S.hp * sc; this.rad = Math.max(0.2, S.body[0] * 0.6 + S.body[2] * 0.2) * sc;
     this.home = { x, z, r: spawn?.pen || (spawn?.wild ? 26 : 10) };
-    this.state = 'idle'; this.stT = 0; this.dur = 1 + Math.random() * 3; this.target = null; this.phase = Math.random() * 6; this.dead = false; this.alert = false;
+    this.state = 'idle'; this.stT = 0; this.dur = 1 + Math.random() * 3; this.target = null; this.phase = Math.random() * 6; this.dead = false; this.active = false; this.alert = false;
     this.type = kind; this.numY = S.num * sc; this.lockY = S.h * sc + 0.2; this.cd = 0; this.senseT = Math.random() * 0.3; this.soundT = 4 + Math.random() * 12; this.aggro = false; this.hitT = 0;
     this.poise = 0; this.jump = 0; this.calmT = 0; this.reared = false; this.pose = 0; this.jawO = 0;
   }
@@ -228,7 +229,7 @@ export class Animal {
   }
   die(from) {
     this.dead = true; this.state = 'dead'; this.stT = 0; this.vel.x = this.vel.z = 0; this.jump = 0; this.active = false;
-    if (G.bossBar === this) G.bossBar = null;
+    releaseBossBar(this);
     const cont = { w: 5, h: 4, items: [] };
     let meat = Math.max(1, Math.round((this.V.meat || this.S.meat) * this.rig.scale));
     while (meat > 0) { const q = Math.min(3, meat); addTo(cont, mkItem('rawmeat', { q })); meat -= q; }
@@ -242,7 +243,7 @@ export class Animal {
     if (G.player?.lock === this) G.player.lock = null;
   }
   flee(from, t) { if (this.S.dmg) return; const dx = this.pos.x - from.x, dz = this.pos.z - from.z, d = Math.hypot(dx, dz) || 1; this.state = 'flee'; this.stT = 0; this.dur = t; this.fleeDir = { x: dx / d, z: dz / d }; this.alert = true; }
-  retreat(from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, d = Math.hypot(dx, dz) || 1; this.aggro = false; this.state = 'flee'; this.stT = 0; this.dur = 7; this.fleeDir = { x: dx / d, z: dz / d }; this.calmT = G.t + 40; }
+  retreat(from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, d = Math.hypot(dx, dz) || 1; this.aggro = false; this.jump = 0; this.state = 'flee'; this.stT = 0; this.dur = 7; this.fleeDir = { x: dx / d, z: dz / d }; this.calmT = G.t + 40; }
   pick() {
     const a = Math.random() * 6.28, r = Math.random() * this.home.r;
     this.target = { x: this.home.x + Math.cos(a) * r, z: this.home.z + Math.sin(a) * r };
@@ -254,7 +255,11 @@ export class Animal {
     // senses
     const realmOk = sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9);
     this.senseT -= dt;
-    if (this.senseT <= 0 && !P.dead) {
+    if (P.dead) {
+      if (this.aggro || this.state === 'threat' || this.state === 'stalk' || this.state === 'charge' || this.state === 'pounce' || this.state === 'attack' || this.state === 'rear' || this.state === 'circle') {
+        this.aggro = false; this.alert = false; this.state = 'idle'; this.stT = 0; this.jump = 0; this.calmT = G.t + 8;
+      }
+    } else if (this.senseT <= 0) {
       this.senseT = 0.25;
       const calm = G.t < this.calmT, sm = 1 + bonuses().stealthMul;
       if (S.flee && this.state !== 'flee') {
@@ -269,14 +274,16 @@ export class Animal {
       }
       if (S.terr && !this.aggro && !calm && realmOk && dp < S.terr * (P.crouch ? 0.6 : 1) * sm && this.state !== 'threat' && this.state !== 'charge' && this.state !== 'recover' && losClear(this.pos.x, this.y + 1.1, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) { this.state = 'threat'; this.stT = 0; this.alert = true; cry(this.pos, K); }
       if (S.stalk && !this.aggro && !calm && realmOk && this.state !== 'stalk' && this.state !== 'pounce' && dp < S.stalk * sm && losClear(this.pos.x, this.y + 0.5, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) { this.state = 'stalk'; this.stT = 0; }
-      if (this.aggro && (dp > (K === 'badger' ? 16 : 45) || !realmOk || P.dead)) { this.aggro = false; this.state = 'idle'; this.stT = 0; this.calmT = G.t + 8; }
+      if (this.aggro && (dp > (K === 'badger' ? 16 : 45) || !realmOk)) { this.aggro = false; this.state = 'idle'; this.stT = 0; this.calmT = G.t + 8; }
     }
     // the big ones get the boss bar while they are fighting you
     if (this.demi) {
       const engaged = !P.dead && realmOk && dp < 40 && (this.aggro || this.state === 'threat' || this.state === 'charge' || this.state === 'rear');
-      this.active = engaged;
-      if (engaged && (!G.bossBar || G.bossBar === this || G.bossBar.dead || !G.bossBar.active)) G.bossBar = this;
-      else if (!engaged && G.bossBar === this) G.bossBar = null;
+      if (engaged !== this.active) {
+        this.active = engaged;
+        if (engaged) claimBossBar(this, { music: false, prio: 0 });
+        else releaseBossBar(this);
+      }
     }
     let spd = 0, face = null, turn = 0;
     switch (this.state) {
@@ -301,16 +308,18 @@ export class Animal {
         if (this.stT > 1.7) { this.state = 'chase'; this.stT = 0; this.roared = false; }
         break;
       case 'threat': {   // the elk lowers its antlers, stamps and bellows; come closer and it charges
+        if (!realmOk) { this.state = 'idle'; this.stT = 0; this.alert = false; break; }
         face = toP;
-        if (this.aggro && this.stT > 1.0) { this.startCharge(); break; }
+        if (this.aggro && this.stT > 1.0 && this.cd <= 0) { this.startCharge(); break; }
         if (this.stT > 2.0) {
-          if (dp < S.terr * 0.85) { this.aggro = true; this.startCharge(); }
+          if (dp < S.terr * 0.85 && this.cd <= 0) { this.aggro = true; this.startCharge(); }
           else if (dp > S.terr * 1.5) { this.state = 'idle'; this.stT = 0; this.alert = false; }
           else { this.stT = 1.0; cry(this.pos, K); }
         }
         break;
       }
       case 'stalk': {   // the lion creeps in low, then springs
+        if (!realmOk) { this.state = 'idle'; this.stT = 0; break; }
         face = toP; spd = S.walk * (dp > 15 ? 1.5 : 0.8);
         if (dp < 9 && this.cd <= 0) { this.state = 'pounce'; this.stT = 0; this.atkHit = false; this.chYaw = toP; }
         else if (dp > S.stalk * 1.3) { this.state = 'idle'; this.stT = 0; }
@@ -370,6 +379,7 @@ export class Animal {
       }
       case 'dead': break;
     }
+    if (this.state !== 'pounce') this.jump = 0;
     if (this.hitT > 0) spd *= 0.2;
     if (face !== null) this.yaw = dampA(this.yaw, face, turn || (this.state === 'flee' || this.state === 'chase' || this.state === 'threat' ? 7 : 3.5), dt);
     const tvx = Math.sin(this.yaw) * spd, tvz = Math.cos(this.yaw) * spd;
@@ -377,13 +387,26 @@ export class Animal {
     this.vel.x = damp(this.vel.x, tvx, acc, dt); this.vel.z = damp(this.vel.z, tvz, acc, dt);
     const ox = this.pos.x, oz = this.pos.z;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
-    this.bumped = moveCircle(this.pos, this.rad, this.y, S.h * this.rig.scale + 0.3);
+    _aref.x = ox; _aref.z = oz;
+    this.bumped = moveCircle(this.pos, this.rad, this.y, S.h * this.rig.scale + 0.3, _aref);
     if (this.bumped && this.state === 'walk') this.pick();
     if (this.home.r < 12 && this.spawn?.pen) { const hx = this.pos.x - this.home.x, hz = this.pos.z - this.home.z, hd = Math.hypot(hx, hz); if (hd > this.home.r) { this.pos.x = this.home.x + hx / hd * this.home.r; this.pos.z = this.home.z + hz / hd * this.home.r; } }
     const g = groundH(this.pos.x, this.pos.z);
     if (terrainH(this.pos.x, this.pos.z) < -0.4 && g === terrainH(this.pos.x, this.pos.z) || g - this.y > 1.0) { this.pos.x = ox; this.pos.z = oz; this.bumped = true; if (this.state === 'flee') this.fleeDir = { x: -this.fleeDir.z, z: this.fleeDir.x }; else if (this.state === 'walk') this.pick(); }
-    if (!P.dead && !this.dead) { const ex = this.pos.x - P.pos.x, ez = this.pos.z - P.pos.z, ed = Math.hypot(ex, ez), m = this.rad + 0.35; if (ed < m && ed > 1e-4 && Math.abs(P.y - this.y) < 1.5) { this.pos.x = P.pos.x + ex / ed * m; this.pos.z = P.pos.z + ez / ed * m; } }   // bodies don't overlap
+    if (!P.dead && !this.dead) {
+      const ex = this.pos.x - P.pos.x, ez = this.pos.z - P.pos.z, ed = Math.hypot(ex, ez), m = this.rad + 0.35;
+      if (ed < m && ed > 1e-4 && Math.abs(P.y - this.y) < 1.5) {
+        const sx = this.pos.x, sz = this.pos.z;
+        this.pos.x = P.pos.x + ex / ed * m; this.pos.z = P.pos.z + ez / ed * m;
+        _aref.x = sx; _aref.z = sz;
+        moveCircle(this.pos, this.rad, this.y, S.h * this.rig.scale + 0.3, _aref);
+        if (this.home.r < 12 && this.spawn?.pen) { const hx = this.pos.x - this.home.x, hz = this.pos.z - this.home.z, hd = Math.hypot(hx, hz); if (hd > this.home.r) { this.pos.x = this.home.x + hx / hd * this.home.r; this.pos.z = this.home.z + hz / hd * this.home.r; } }
+        const g2 = groundH(this.pos.x, this.pos.z);
+        if ((terrainH(this.pos.x, this.pos.z) < -0.4 && g2 === terrainH(this.pos.x, this.pos.z)) || g2 - this.y > 1.0) { this.pos.x = sx; this.pos.z = sz; }
+      }
+    }   // bodies don't overlap
     this.y = damp(this.y, groundH(this.pos.x, this.pos.z), 12, dt);
+    this.pos.y = this.y;
     this.speed = Math.hypot(this.vel.x, this.vel.z);
     // voice
     this.soundT -= dt; if (this.soundT <= 0) { this.soundT = (S.demi ? 10 : 6) + Math.random() * 16; if (dp < 40) cry(this.pos, K === 'wolf' && !this.aggro && G.light?.night > 0.5 ? 'wolf' : K === 'wolf' ? 'boar' : K); }
@@ -514,7 +537,7 @@ export function updateAnimals(dt) {
   for (let i = G.animals.length - 1; i >= 0; i--) {
     const a = G.animals[i];
     const d = Math.hypot(a.pos.x - P.pos.x, a.pos.z - P.pos.z);
-    if (d > 150 && !a.aggro) { if (G.bossBar === a) G.bossBar = null; a.rig.dispose(); if (a.spawn) a.spawn.next = G.t + 30; a.spawn && (a.spawn.out = Math.max(0, (a.spawn.out || 1) - 1)); G.animals.splice(i, 1); continue; }
+    if (d > 150 && !a.aggro) { releaseBossBar(a); a.rig.dispose(); if (a.spawn) { a.spawn.next = Math.max(a.spawn.next || 0, G.t + 30); a.spawn.out = Math.max(0, (a.spawn.out || 1) - 1); } G.animals.splice(i, 1); continue; }
     if (d < 120 || a.aggro) a.update(dt);
     const big = Math.max(1, a.S.h * 1.6) * a.rig.scale;
     sph.center.set(a.pos.x, a.y + 0.6 * big, a.pos.z); sph.radius = 1.6 * big;
@@ -523,37 +546,8 @@ export function updateAnimals(dt) {
   // carcasses still lie where they fell
   for (const c of G.corpses) if (c.an) { const a = c.an; a.stT += dt; if (a.stT < 1.2) a.animate(dt, true); }
 }
-// the bigger and rarer beasts keep to their own country: bears in deep forest, lions and goats on the heights,
-// the great elk on meadows at the forest's edge, foxes along the margins, badgers in the woods
-function extraSpawns() {
-  const L = W.animalSpawns; if (!L || W.streamed || L.some((s) => s.extra)) return;   // a streamed world scatters its beasts per chunk
-  try {
-    const r = rng(((W.seed || 7) ^ 0xbea575) >>> 0), sites = W.plan?.sites || [], E = WORLD - 50;
-    const far = (x, z, m) => !sites.some((s) => Math.hypot(s.x - x, s.z - z) < (s.r || 40) + m);
-    const hs = []; for (let i = 0; i < 500; i++) hs.push(terrainH((r() - 0.5) * 2 * E, (r() - 0.5) * 2 * E)); hs.sort((a, b) => a - b);
-    const high = hs[Math.floor(hs.length * 0.78)];
-    const want = { bear: 7, lion: 6, goat: 6, elk: 5, fox: 9, badger: 7 }, got = [];
-    for (let k = 0; k < 9000; k++) {
-      const x = (r() - 0.5) * 2 * E, z = (r() - 0.5) * 2 * E, th = terrainH(x, z);
-      if (th < 1.2 || occAt(x, z)) continue;
-      const f = forestAt(x, z), rd = roadDist(x, z);
-      const ok = (kind) => want[kind] > 0 && !got.some((g) => g.kind === kind && Math.hypot(g.x - x, g.z - z) < (kind === 'fox' || kind === 'badger' ? 60 : 110));
-      let kind = null;
-      if (f > 0.66 && rd > 30 && far(x, z, 60) && ok('bear')) kind = 'bear';
-      else if (th > high && rd > 18 && far(x, z, 50) && ok('lion')) kind = 'lion';
-      else if (th > high && f < 0.55 && far(x, z, 30) && ok('goat')) kind = 'goat';
-      else if (f > 0.47 && f < 0.6 && rd > 25 && far(x, z, 50) && ok('elk')) kind = 'elk';
-      else if (f > 0.42 && f < 0.62 && rd > 8 && far(x, z, 20) && ok('fox')) kind = 'fox';
-      else if (f > 0.56 && rd > 10 && far(x, z, 25) && ok('badger')) kind = 'badger';
-      if (!kind) continue;
-      want[kind]--; got.push({ x, z, kind });
-      L.push({ x, z, kind, n: kind === 'goat' ? 3 : 1, wild: true, extra: true });
-    }
-  } catch (e) { console.warn('animals: extra spawns', e); }
-}
 export function populate(initial) {
   const P = G.player; let alive = G.animals.length;
-  extraSpawns();
   if (alive >= MAXA) return;
   const cand = [], night = G.light?.night ?? 0;
   for (const s of W.animalSpawns) {
@@ -577,7 +571,15 @@ export function populate(initial) {
     }
   }
 }
-export function clearAnimals() { for (const a of G.animals) { if (G.bossBar === a) G.bossBar = null; a.rig.dispose(); } G.animals.length = 0; for (const s of W.animalSpawns) { s.next = 0; s.out = 0; } }
+export function clearAnimals() {
+  for (const a of G.animals) { releaseBossBar(a); a.rig.dispose(); }
+  G.animals.length = 0;
+  for (let i = G.corpses.length - 1; i >= 0; i--) {
+    const c = G.corpses[i];
+    if (c.an) { c.rig.dispose(); G.corpses.splice(i, 1); }
+  }
+  for (const s of W.animalSpawns) { s.next = 0; s.out = 0; }
+}
 export { SPEC as ANIMAL_SPEC, Beast };
 // something with a weapon hits: zombies, the warden and beasts all take hits the same way
 G.targets = () => { const L = G.zombies.concat(G.animals); if (G.boss && G.boss.alive) L.push(G.boss); for (const m of G.mods) if (m.targets) for (const t of m.targets()) L.push(t); return L; };

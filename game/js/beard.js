@@ -2,9 +2,9 @@
 // Reuses HairBuilder (4-sided locks, parallel-transported 3D braided tubes, brass/leather rings)
 // with REG.hair + det = 10 so every beard shares the exact hair strand grain, anisotropic sheen,
 // and hair-color tinting, while growing seamlessly out of the skin with zero clay-blob edges.
-import { clamp } from './core.js';
-import { BI, REG } from './rig.js';
-import { HairBuilder, computeNormals, h1, sm01 } from './hair.js';
+import { clamp, smooth } from './core.js';
+import { BI, REG } from './rig_defs.js';
+import { HairBuilder, computeNormals, h1 } from './hair.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const CACHE = new Map();
@@ -88,11 +88,11 @@ function faceSurfaceFrom(bodyPos, bodySi, bodySw) {
   // Natural cheek top edge height as a function of |az| (rises smoothly toward sideburns, dips gently under cheekbone)
   const cheekTopY = (absAz) => {
     if (absAz < 0.34) return 1.668; // below lower lip in front
-    const t = sm01(0.34, 1.44, absAz);
+    const t = smooth(0.34, 1.44, absAz);
     return 1.674 + 0.068 * Math.pow(t, 1.25);
   };
   // Jaw bottom height along the mandible (lowest at chin, slopes gently up toward jaw angle)
-  const jawBotY = (absAz) => 1.635 + 0.028 * sm01(0.28, 1.38, absAz);
+  const jawBotY = (absAz) => 1.635 + 0.028 * smooth(0.28, 1.38, absAz);
 
   FACE = { cx, cz, Y0, Y1, radAt, pt, cheekTopY, jawBotY };
   return FACE;
@@ -128,7 +128,7 @@ function addJawBed(hb, fs, cfg = {}) {
         const a = Math.abs(az);
         const yTop = cfg.topY ? cfg.topY(a) : fs.cheekTopY(a);
         const yJaw = fs.jawBotY(a);
-        const yBot = yJaw - dropChin * (1 - 0.58 * sm01(0.25, azMax, a));
+        const yBot = yJaw - dropChin * (1 - 0.58 * smooth(0.25, azMax, a));
         let p;
         // fv = 0: tucked -2.5mm inside skin at cheek edge; fv = 0.25..0.75: thick outer jaw body; fv = 1: tucked under chin
         if (fv <= 0.78) {
@@ -136,24 +136,24 @@ function addJawBed(hb, fs, cfg = {}) {
           const y = yTop + (yBot - yTop) * t;
           // Smooth feather-in at top edge & outer az edge so it blends into the skin organically
           const edgeFade = sgn === 0
-            ? sm01(0, 0.14, u) * sm01(1, 0.86, u)
-            : sm01(0, 0.18, u) * sm01(1, 0.85, u);
-          const fullness = Math.sin(t * PI * 0.72) * (0.65 + 0.35 * (1 - sm01(0.35, azMax, a)));
-          const off = -0.0028 * (1 - sm01(0, 0.28, t)) + thick * fullness * (0.45 + 0.55 * edgeFade);
+            ? smooth(0, 0.14, u) * smooth(1, 0.86, u)
+            : smooth(0, 0.18, u) * smooth(1, 0.85, u);
+          const fullness = Math.sin(t * PI * 0.72) * (0.65 + 0.35 * (1 - smooth(0.35, azMax, a)));
+          const off = -0.0028 * (1 - smooth(0, 0.28, t)) + thick * fullness * (0.45 + 0.55 * edgeFade);
           p = fs.pt(az, Math.max(1.618, y), off);
           if (y < 1.618) p[1] = y;
         } else {
           // Wrap cleanly back underneath the chin/jaw toward the neck
           const v = (fv - 0.78) / 0.22;
           const base = fs.pt(az, Math.max(1.618, yBot), thick * 0.38);
-          const back = underBack * (1 - 0.45 * sm01(0.35, azMax, a));
+          const back = underBack * (1 - 0.45 * smooth(0.35, azMax, a));
           p = [
             base[0] * (1 - 0.26 * v),
             yBot + 0.006 * v,
             base[2] - back * v,
           ];
         }
-        const ao = 0.50 + 0.28 * Math.sin(fv * PI * 0.78) - 0.16 * sm01(0.75, 1.0, fv);
+        const ao = 0.50 + 0.28 * Math.sin(fv * PI * 0.78) - 0.16 * smooth(0.75, 1.0, fv);
         row.push(hb.v(p, [u * (sgn === 0 ? 5.0 : 2.6), fv], ao, { bias: 1 }));
       }
       rows.push(row);
@@ -260,7 +260,7 @@ function addCheekLocks(hb, fs, cfg = {}) {
         const a = a0 + (a1 - a0) * Math.pow(t, 1.1);
         const y = yTop + (yEnd - yTop) * t;
         // Root tucked -1.5mm inside cheek skin so sideburn/cheek line merges seamlessly without a hard seam!
-        const grow = sm01(0, 0.30, t);
+        const grow = smooth(0, 0.30, t);
         const off = -0.0015 * (1 - grow) + thick * grow * (0.72 + 0.36 * Math.sin(t * PI * 0.75)) + flare * t * t;
         const p = fs.pt(sgn * a, Math.max(1.618, y), off);
         if (y < 1.618) {
@@ -331,7 +331,7 @@ function addChinLocks(hb, fs, cfg = {}) {
       const y = yStart + (yEnd - yStart) * Math.pow(t, 1.02);
       let p;
       if (y >= 1.634) {
-        const grow = sm01(0, 0.32, t);
+        const grow = smooth(0, 0.32, t);
         const off = -0.001 + (thick + layerOff) * (0.45 + 0.65 * grow);
         p = fs.pt(az0, y, off);
       } else {
@@ -343,10 +343,10 @@ function addChinLocks(hb, fs, cfg = {}) {
         if (fork > 0) {
           // Sweep locks cleanly outward toward the two twin beard points!
           const targetX = sgn * (0.032 + 0.008 * edgeT);
-          const pull = sm01(0.08, 0.85, v) * (0.72 - 0.25 * edgeT);
+          const pull = smooth(0.08, 0.85, v) * (0.72 - 0.25 * edgeT);
           xShift = (targetX - baseJaw[0] * xPull) * pull;
         }
-        const wv = wave * Math.sin(v * PI * 2.4 + i * 1.37) * sm01(0.1, 0.5, v);
+        const wv = wave * Math.sin(v * PI * 2.4 + i * 1.37) * smooth(0.1, 0.5, v);
         // Keep chest-length beards safely clear of the front chest (z >= 0.125 at chest height)
         const zFwd = baseJaw[2] + belly * Math.cos(az0 * 0.85) - 0.014 * v * v + (y < 1.56 ? (1.56 - y) * 0.12 : 0);
         p = [
@@ -426,7 +426,7 @@ function addBeardPlait(hb, startPos, len, radScale = 1.0, phBase = 0, sideSgn = 
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const sp = spine(t);
-      const env = sm01(0, 0.10, t) * (1 - 0.38 * t);
+      const env = smooth(0, 0.10, t) * (1 - 0.38 * t);
       const ang = t * weaves * TAU + phS;
       pts.push([
         sp[0] + Math.sin(ang) * 0.0105 * radScale * env,
@@ -481,7 +481,7 @@ function buildBeard(style, fs) {
     case 'goatee': {
       addMoustache(hb, fs, { sweep: 0.40, drop: 0.024, curl: 0.0, thick: 0.0068, layers: 5, full: false });
       addSoulPatch(hb, fs, { drop: 0.019, wScale: 1.15, count: 3 });
-      addJawBed(hb, fs, { azMax: 0.38, thick: 0.0085, dropChin: 0.020, underBack: 0.028, topY: (a) => 1.664 + 0.014 * sm01(0.22, 0.38, a) });
+      addJawBed(hb, fs, { azMax: 0.38, thick: 0.0085, dropChin: 0.020, underBack: 0.028, topY: (a) => 1.664 + 0.014 * smooth(0.22, 0.38, a) });
       // Corner connector locks bridging moustache wings smoothly down into chin beard
       for (const sgn of [-1, 1]) {
         for (let k = 0; k < 2; k++) {

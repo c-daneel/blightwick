@@ -3,9 +3,9 @@
 // coarse edge), so levels meet without cracks; a short skirt hides any sliver while tiles swap.
 // Each tile carries its own ground maps: natural grounds (dirt, rock, litter, sand; snow, scree, mud) and made grounds
 // (roads, cobbles, field soil, flagstones) painted from the roads and settlements built there.
-import { THREE, G, clamp, lerp, smooth, vnoise, WATER } from './core.js';
+import { THREE, clamp, lerp, smooth, vnoise } from './core.js';
 import { U, TEX, scene, ATMU } from './gfx.js';
-import { W, rawH, chunkHeights, hasHeights, CHUNK, roadDist, holeAt, holesIn, anyHoles, terrainEvents, frame, floorAt, CAVES } from './world.js';
+import { W, rawH, chunkHeights, hasHeights, CHUNK, roadDist, holeAt, holesIn, anyHoles, terrainEvents, frame, CAVES } from './world.js';
 import { forestAt, biomeAt, REGION } from './terra.js';
 import { regionRec, ensurePlan } from './gen.js';
 
@@ -15,7 +15,6 @@ export const TFAR = 1250;                 // nothing is drawn past this (the fog
 const TILES = new Map(), SHOWN = new Set();
 const tkey = (L, i, j) => L + ':' + i + ',' + j;
 const GROUP = new THREE.Group(); GROUP.name = 'terrain';
-let MAT_TPL = null;
 
 // ---------------- material ----------------
 // grass everywhere, other grounds height-blended over it from three splat maps (per tile)
@@ -227,14 +226,18 @@ function makeMesh(t) {
     tint[d * 3] = tint[e * 3]; tint[d * 3 + 1] = tint[e * 3 + 1]; tint[d * 3 + 2] = tint[e * 3 + 2];
   }
   const g = new THREE.BufferGeometry();
-  const HL = t.L <= 1 && anyHoles() ? holesIn(t.x0, t.z0, t.x0 + t.size, t.z0 + t.size) : [];
+  const rawHL = t.L <= 1 && anyHoles() ? holesIn(t.x0, t.z0, t.x0 + t.size, t.z0 + t.size) : [];
+  const HL = t.L === 0 ? rawHL : rawHL.filter((h) => !h.test);
   t.holes = HL.length > 0;
   if (!t.holes) {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aTint', new THREE.BufferAttribute(tint, 3));
     g.setIndex(INDEX || (INDEX = makeIndex()));
   } else holeMesh(t, g, HL, pos, nor, tint);
   g.computeBoundingSphere();
-  if (t.mesh) { t.mesh.geometry.dispose(); t.mesh.geometry = g; hmDone.delete(t.key); }
+  if (t.mesh) {
+    if (t.mesh.geometry.index === INDEX) t.mesh.geometry.setIndex(null);
+    t.mesh.geometry.dispose(); t.mesh.geometry = g; hmDone.delete(t.key);
+  }
   else {
     t.mat = terrainMat(t); t.mesh = new THREE.Mesh(g, t.mat);
     t.mesh.position.set(t.x0, 0, t.z0); t.mesh.updateMatrix(); t.mesh.matrixAutoUpdate = false; t.mesh.userData.noCast = true; t.mesh.visible = false;
@@ -346,10 +349,14 @@ function holeMesh(t, g, HL, pos, nor, tint) {
   g.setAttribute('position', new THREE.BufferAttribute(P2, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N2, 3)); g.setAttribute('aTint', new THREE.BufferAttribute(T2, 3));
   g.setIndex(new THREE.BufferAttribute(nv > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
 }
-function tileHasHoles(t) { for (let j = 0; j < Q; j += 1) for (let i = 0; i < Q; i += 1) if (holeAt(t.x0 + (i + 0.5) * t.cell, t.z0 + (j + 0.5) * t.cell)) return true; return false; }
 function disposeTile(t) {
-  if (t.mesh) { GROUP.remove(t.mesh); t.mesh.geometry.dispose(); t.mat.dispose(); t.mesh = null; t.mat = null; }
+  if (t.mesh) {
+    GROUP.remove(t.mesh);
+    if (t.mesh.geometry.index === INDEX) t.mesh.geometry.setIndex(null);
+    t.mesh.geometry.dispose(); t.mat.dispose(); t.mesh = null; t.mat = null;
+  }
   t.texA?.dispose(); t.texB?.dispose(); t.texC?.dispose(); t.texA = t.texB = t.texC = null; t.H = null; t.state = 0; t.gen = null;
+  hmDone.delete(t.key);
   SHOWN.delete(t.key); TILES.delete(t.key);
 }
 
@@ -435,15 +442,27 @@ function hmWrite(t, cx, cz) {
   const I0 = Math.max(Math.ceil(t.x0 / HMC), Math.ceil((cx - half) / HMC)), I1 = Math.min(Math.floor((t.x0 + t.size) / HMC), Math.floor((cx + half) / HMC) - 1);
   const J0 = Math.max(Math.ceil(t.z0 / HMC), Math.ceil((cz - half) / HMC)), J1 = Math.min(Math.floor((t.z0 + t.size) / HMC), Math.floor((cz + half) / HMC) - 1);
   const step = c / HMC;
+  if (step === 1) {
+    for (let J = J0; J <= J1; J++) {
+      const j = clamp(Math.round((J * HMC - t.z0) / c), 0, Q), v8 = J & (HM - 1), row = (j + 1) * n + 1;
+      for (let I = I0; I <= I1; I++) {
+        const u8 = I & (HM - 1), k = v8 * HM + u8;
+        if (hmI[k] === I && hmJ[k] === J && hmL[k] < t.L) continue;
+        const i = clamp(Math.round((I * HMC - t.x0) / c), 0, Q);
+        hmData[k] = toHalf(H[row + i]); hmI[k] = I; hmJ[k] = J; hmL[k] = t.L;
+      }
+    }
+    return;
+  }
   for (let J = J0; J <= J1; J++) {
-    const fz = (J * HMC - t.z0) / c, j = Math.min(Math.floor(fz), Q - 1), v = fz - j, v8 = J & (HM - 1);
+    const fz = (J * HMC - t.z0) / c, j = clamp(Math.floor(fz), 0, Q - 1), v = fz - j, v8 = J & (HM - 1);
     for (let I = I0; I <= I1; I++) {
       const u8 = I & (HM - 1), k = v8 * HM + u8;
       if (hmI[k] === I && hmJ[k] === J && hmL[k] < t.L) continue;
-      const fx = (I * HMC - t.x0) / c, i = Math.min(Math.floor(fx), Q - 1), u = fx - i;
+      const fx = (I * HMC - t.x0) / c, i = clamp(Math.floor(fx), 0, Q - 1), u = fx - i;
       const h00 = H[(j + 1) * n + i + 1], h10 = H[(j + 1) * n + i + 2], h01 = H[(j + 2) * n + i + 1], h11 = H[(j + 2) * n + i + 2];
       // same triangle split as the mesh
-      const h = step === 1 ? h00 : (u > v ? h00 + (h10 - h00) * u + (h11 - h10) * v : h00 + (h11 - h01) * u + (h01 - h00) * v);
+      const h = u > v ? h00 + (h10 - h00) * u + (h11 - h10) * v : h00 + (h11 - h01) * u + (h01 - h00) * v;
       hmData[k] = toHalf(h); hmI[k] = I; hmJ[k] = J; hmL[k] = t.L;
     }
   }
@@ -475,7 +494,7 @@ export function terrainWork(x, z, maxDist = Infinity) {
   if (Math.abs(x - hmX) > 128 || Math.abs(z - hmZ) > 128) hmDirty = true;
   const jobs = [];
   for (const t of want) {
-    if (t.state === 2) continue;
+    if (t.state >= 1) continue;
     const d = rectDist(t, x, z);
     if (d > maxDist) continue;
     jobs.push({ key: 'T' + t.key, pri: d * (t.L ? 1 : 0.5), run: () => tileJob(t) });
@@ -491,9 +510,14 @@ export function terrainWork(x, z, maxDist = Infinity) {
 }
 function* tileJob(t) {
   if (t.state === 2) return;
-  // the regions under the tile plan their places first, a slice at a time (their plateaus shape the ground)
-  for (let j = Math.floor((t.z0 - 8) / REGION); j <= Math.floor((t.z0 + t.size + 8) / REGION); j++) for (let i = Math.floor((t.x0 - 8) / REGION); i <= Math.floor((t.x0 + t.size + 8) / REGION); i++) yield* ensurePlan(regionRec(i, j));
-  if (!t.gen) t.gen = buildTile(t); yield* t.gen; t.gen = null; cover();
+  try {
+    // the regions under the tile plan their places first, a slice at a time (their plateaus shape the ground)
+    const m = Math.max(CHUNK, t.cell);
+    for (let j = Math.floor((t.z0 - m) / REGION); j <= Math.floor((t.z0 + t.size + m) / REGION); j++) for (let i = Math.floor((t.x0 - m) / REGION); i <= Math.floor((t.x0 + t.size + m) / REGION); i++) yield* ensurePlan(regionRec(i, j));
+    if (!t.gen) t.gen = buildTile(t); yield* t.gen; t.gen = null; cover();
+  } finally {
+    if (t.state === 1) { disposeTile(t); t.state = 0; }
+  }
 }
 function* remesh(t) { t.dirtyMesh = false; yield; makeMesh(t); t.mesh.visible = SHOWN.has(t.key); hmDone.delete(t.key); cover(); }
 function* repaint(t) { if (!t.dirtyB || t.state !== 2) return; yield* paintMade(t); }

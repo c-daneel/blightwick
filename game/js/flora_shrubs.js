@@ -1,10 +1,10 @@
 // Style B (Tiered Boughs) + Style D (Painterly Soft-Normal) 3D shrub, heather, and mosslog builders for Blightwick.
 // Pure 3D solid geometry using MATS.TS atlas tiles ('bark', 'canopy', 'white') with ZERO flat alpha cutout cards.
-import { rng, clamp, lerp } from './core.js';
+import { rng, clamp, lerp, invRotY } from './core.js';
 import {
   Part, addTube, sampleCurve, addCurvedBranch, rootFlute,
   addTierPad, addSoftPuff, addGem, addShelfMushroom, getFloraLod,
-  palette3, add, mul, norm, cross,
+  palette3, add, mul, tangentBasis,
 } from './flora_lib.js';
 
 // ---------------- shared palettes & helpers ----------------
@@ -58,11 +58,6 @@ function makeFoliageCol(pal, crownC, ylo, yhi, maxR, jitter = 1.0) {
   return (p) => palette3(p, crownC, ylo, yhi, maxR, pal.bot, pal.mid, pal.top, jitter);
 }
 
-function rotXZ(x, z, ang) {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  return [x * c - z * s, x * s + z * c];
-}
-
 // Crooked dark woody shrub stems anchored down to y = -0.10 so dark bark peeks subtly beneath overhanging pillows
 function addWoodyStems(solid, r, cfg) {
   const {
@@ -112,13 +107,16 @@ function placeCushion(solid, pads, spec) {
   const surf = kind === 'puff'
     ? addSoftPuff(solid, c, rx, ry, rz, opts)
     : addTierPad(solid, c, rx, ry, rz, opts);
-  const bf = bottomFlat ?? (kind === 'puff' ? 0.68 : 0.44);
-  pads.push({ surf, c, rx, ry, rz, bottomFlat: bf });
+  if (pads) {
+    const bf = bottomFlat ?? (kind === 'puff' ? 0.68 : 0.44);
+    pads.push({ surf, c, rx, ry, rz, bottomFlat: bf });
+  }
   return surf;
 }
 
 // Pick well-spaced, genuinely exposed outer surface anchors across overlapping cushions (zero buried/hidden clusters)
 function sampleExposedAnchors(pads, count, r, { minY = 0.25, minNy = 0.0, initDist = 0.28, buryThresh = 0.76 } = {}) {
+  if (getFloraLod() > 0 || !pads) return [];
   const candidates = [];
   for (let pi = 0; pi < pads.length; pi++) {
     const { surf } = pads[pi];
@@ -160,17 +158,10 @@ function sampleExposedAnchors(pads, count, r, { minY = 0.25, minNy = 0.0, initDi
   return chosen;
 }
 
-function tangentBasis(n) {
-  const ref = Math.abs(n[1]) < 0.90 ? [0, 1, 0] : [1, 0, 0];
-  const t1 = norm(cross(ref, n));
-  const t2 = norm(cross(n, t1));
-  return [t1, t2];
-}
-
 // ================ 1. BUSH (variant 0: low spreading shrub ~0.95m H x 1.55m W; variant 1: fuller multi-tier ~1.12m H x 1.80m W) ================
 export function buildBush(seed, variant = 0) {
-  const r = rng(seed), solid = new Part(), pads = [];
-  const yaw0 = r() * Math.PI * 2;
+  const r = rng(seed), solid = new Part();
+  const yaw0 = r() * Math.PI * 2, cy0 = Math.cos(yaw0), sy0 = Math.sin(yaw0);
   const barkCol = makeBarkCol(-0.10, 0.70, 0.40, 0.64, [0.92, 0.80, 0.66]);
 
   if (variant === 0) {
@@ -188,9 +179,9 @@ export function buildBush(seed, variant = 0) {
       { kind: 'pad', x: 0.02, y: 0.57, z: 0.01, rx: 0.48, ry: 0.38, rz: 0.45, subdiv: 2, bf: 0.50, uvs: 1.65, fw: 0.34, jit: 1.04 },
     ];
     specs.forEach((s, i) => {
-      const [rxp, rzp] = rotXZ(s.x, s.z, yaw0);
+      const [rxp, rzp] = invRotY(s.x, s.z, cy0, sy0);
       const jx = (r() - 0.5) * 0.04, jy = (r() - 0.5) * 0.03, jz = (r() - 0.5) * 0.04;
-      placeCushion(solid, pads, {
+      placeCushion(solid, null, {
         kind: s.kind,
         c: [rxp + jx, s.y + jy, rzp + jz],
         rx: s.rx * (0.96 + r() * 0.08),
@@ -222,9 +213,9 @@ export function buildBush(seed, variant = 0) {
       { kind: 'puff', x: -0.04, y: 0.72, z: 0.08, rx: 0.50, ry: 0.41, rz: 0.48, subdiv: 2, bf: 0.50, uvs: 1.75, fw: 0.26, jit: 1.05 },
     ];
     specs.forEach((s, i) => {
-      const [rxp, rzp] = rotXZ(s.x, s.z, yaw0);
+      const [rxp, rzp] = invRotY(s.x, s.z, cy0, sy0);
       const jx = (r() - 0.5) * 0.04, jy = (r() - 0.5) * 0.03, jz = (r() - 0.5) * 0.04;
-      placeCushion(solid, pads, {
+      placeCushion(solid, null, {
         kind: s.kind,
         c: [rxp + jx, s.y + jy, rzp + jz],
         rx: s.rx * (0.96 + r() * 0.08),
@@ -246,8 +237,9 @@ export function buildBush(seed, variant = 0) {
 
 // ================ 2. BERRY: Lush rounded-tiered wild berry bush (H ~ 1.15m, W ~ 1.90m, 18 ruby-red 3D berry clusters) ================
 export function buildBerry(seed) {
-  const r = rng(seed), solid = new Part(), pads = [];
-  const yaw0 = r() * Math.PI * 2;
+  const lod = getFloraLod();
+  const r = rng(seed), solid = new Part(), pads = lod === 0 ? [] : null;
+  const yaw0 = r() * Math.PI * 2, cy0 = Math.cos(yaw0), sy0 = Math.sin(yaw0);
   const crownC = [0, 0.24, 0];
   const barkCol = makeBarkCol(-0.10, 0.65, 0.36, 0.58, [0.88, 0.76, 0.64]);
 
@@ -267,7 +259,7 @@ export function buildBerry(seed) {
     { kind: 'puff', x: 0.06, y: 0.72, z: -0.04, rx: 0.52, ry: 0.41, rz: 0.50, subdiv: 2, bf: 0.50, uvs: 1.75, fw: 0.26, jit: 1.05 },
   ];
   specs.forEach((s, i) => {
-    const [rxp, rzp] = rotXZ(s.x, s.z, yaw0);
+    const [rxp, rzp] = invRotY(s.x, s.z, cy0, sy0);
     const jx = (r() - 0.5) * 0.04, jy = (r() - 0.5) * 0.03, jz = (r() - 0.5) * 0.04;
     placeCushion(solid, pads, {
       kind: s.kind,
@@ -285,6 +277,8 @@ export function buildBerry(seed) {
       colFn: makeFoliageCol(PAL.berry, crownC, 0.10, 1.08, 0.92, s.jit),
     });
   });
+
+  if (lod > 0) return { solid: solid.toGeometry(), cards: null };
 
   // 18 crisp clusters of 2-3 bright ruby-red 3D berries studded visibly around outer upper surface (y > 0.32)
   const anchors = sampleExposedAnchors(pads, 18, r, { minY: 0.34, minNy: -0.05, initDist: 0.34, buryThresh: 0.78 });
@@ -314,8 +308,9 @@ export function buildBerry(seed) {
 
 // ================ 3. GORSE: Prickly golden-flowering moorland shrub (H ~ 1.12m, W ~ 1.65m, 38 paired golden blossom clusters) ================
 export function buildGorse(seed) {
-  const r = rng(seed), solid = new Part(), pads = [];
-  const yaw0 = r() * Math.PI * 2;
+  const lod = getFloraLod();
+  const r = rng(seed), solid = new Part(), pads = lod === 0 ? [] : null;
+  const yaw0 = r() * Math.PI * 2, cy0 = Math.cos(yaw0), sy0 = Math.sin(yaw0);
   const crownC = [0, 0.22, 0];
   const barkCol = makeBarkCol(-0.10, 0.62, 0.34, 0.56, [0.84, 0.76, 0.62]);
 
@@ -334,7 +329,7 @@ export function buildGorse(seed) {
     { kind: 'pad', x: 0.03, y: 0.65, z: -0.02, rx: 0.48, ry: 0.38, rz: 0.46, subdiv: 2, bf: 0.48, uvs: 1.65, fw: 0.48, jit: 1.05 },
   ];
   specs.forEach((s, i) => {
-    const [rxp, rzp] = rotXZ(s.x, s.z, yaw0);
+    const [rxp, rzp] = invRotY(s.x, s.z, cy0, sy0);
     const jx = (r() - 0.5) * 0.04, jy = (r() - 0.5) * 0.03, jz = (r() - 0.5) * 0.04;
     placeCushion(solid, pads, {
       kind: s.kind,
@@ -352,6 +347,8 @@ export function buildGorse(seed) {
       colFn: makeFoliageCol(PAL.gorse, crownC, 0.10, 1.05, 0.82, s.jit),
     });
   });
+
+  if (lod > 0) return { solid: solid.toGeometry(), cards: null };
 
   // 26 sculpted 3D golden-yellow gorse blossom clusters (paired 2-bud little clusters) around upper sunlit surfaces
   const anchors = sampleExposedAnchors(pads, 26, r, { minY: 0.34, minNy: 0.10, initDist: 0.28, buryThresh: 0.76 });
@@ -379,8 +376,9 @@ export function buildGorse(seed) {
 
 // ================ 4. HEATHER: Low spreading moorland heather hummock (H ~ 0.52m, W ~ 1.50m, soft plush lavender/plum floral cushions) ================
 export function buildHeather(seed) {
-  const r = rng(seed), solid = new Part(), pads = [];
-  const yaw0 = r() * Math.PI * 2;
+  const lod = getFloraLod();
+  const r = rng(seed), solid = new Part(), pads = lod === 0 ? [] : null;
+  const yaw0 = r() * Math.PI * 2, cy0 = Math.cos(yaw0), sy0 = Math.sin(yaw0);
   const crownC = [0, -0.06, 0];
   const barkCol = makeBarkCol(-0.10, 0.28, 0.34, 0.54, [0.82, 0.70, 0.64]);
 
@@ -399,7 +397,7 @@ export function buildHeather(seed) {
     { kind: 'puff', x: 0.19, y: 0.12, z: -0.37, rx: 0.36, ry: 0.15, rz: 0.35, subdiv: 1, bf: 0.44, uvs: 1.65, jit: 0.95 },
   ];
   specs.forEach((s, i) => {
-    const [rxp, rzp] = rotXZ(s.x, s.z, yaw0);
+    const [rxp, rzp] = invRotY(s.x, s.z, cy0, sy0);
     const jx = (r() - 0.5) * 0.03, jy = (r() - 0.5) * 0.015, jz = (r() - 0.5) * 0.03;
     placeCushion(solid, pads, {
       kind: s.kind,
@@ -418,7 +416,7 @@ export function buildHeather(seed) {
   });
 
   // 5 textured Style B+D moorland heather-plum foliage crown pillows ('canopy' tile so it shares crisp painted leaf detail — zero smooth frosting!)
-  const bloomPads = [];
+  const bloomPads = lod === 0 ? [] : null;
   const bloomSpecs = [
     { x: 0.02, y: 0.27, z: -0.02, rx: 0.28, ry: 0.14, rz: 0.26, tint: [1.02, 0.98, 1.04], jit: 1.03 },
     { x: 0.30, y: 0.22, z: 0.14, rx: 0.22, ry: 0.12, rz: 0.21, tint: [0.96, 0.94, 1.06], jit: 1.00 },
@@ -427,7 +425,7 @@ export function buildHeather(seed) {
     { x: 0.18, y: 0.20, z: -0.31, rx: 0.20, ry: 0.11, rz: 0.19, tint: [1.05, 0.92, 0.98], jit: 0.97 },
   ];
   bloomSpecs.forEach((b, i) => {
-    const [rxp, rzp] = rotXZ(b.x, b.z, yaw0);
+    const [rxp, rzp] = invRotY(b.x, b.z, cy0, sy0);
     const bc = [rxp + (r() - 0.5) * 0.03, b.y + (r() - 0.5) * 0.015, rzp + (r() - 0.5) * 0.03];
     const rx = b.rx * (0.94 + r() * 0.12);
     const ry = b.ry * (0.94 + r() * 0.12);
@@ -449,8 +447,10 @@ export function buildHeather(seed) {
         return [base[0] * b.tint[0], base[1] * b.tint[1], base[2] * b.tint[2], 1];
       },
     });
-    bloomPads.push({ surf, c: bc, rx, ry, rz, bottomFlat: 0.44 });
+    if (bloomPads) bloomPads.push({ surf, c: bc, rx, ry, rz, bottomFlat: 0.44 });
   });
+
+  if (lod > 0) return { solid: solid.toGeometry(), cards: null };
 
   // 16 crisp low-poly paired moorland heather blossom clusters (rich heather-violet, dusty plum & muted lilac!)
   const anchors = sampleExposedAnchors([...bloomPads, ...pads], 16, r, { minY: 0.19, minNy: 0.18, initDist: 0.24, buryThresh: 0.78 });
@@ -481,7 +481,7 @@ export function buildHeather(seed) {
 
 // ================ 5. HEDGEROW: Compact village/roadside medieval hedgerow shrub (H ~ 1.25m, W ~ 1.95m along X) ================
 export function buildHedgerow(seed) {
-  const r = rng(seed), solid = new Part(), pads = [];
+  const r = rng(seed), solid = new Part();
   const barkCol = makeBarkCol(-0.10, 0.72, 0.36, 0.58, [0.88, 0.76, 0.64]);
 
   // 5 dark woody base stems spaced along the elongated hedge line
@@ -516,7 +516,7 @@ export function buildHedgerow(seed) {
     const cy = s.y + (r() - 0.5) * 0.025;
     const cz = s.z + (r() - 0.5) * 0.04;
     const localCrown = [cx * 0.45, 0.24, 0];
-    placeCushion(solid, pads, {
+    placeCushion(solid, null, {
       kind: s.kind,
       c: [cx, cy, cz],
       rx: s.rx * (0.97 + r() * 0.06),
@@ -538,7 +538,7 @@ export function buildHedgerow(seed) {
 
 // ================ 6. MOSSLOG: Handcrafted fallen mossy oak log (L ~ 2.25m along X, H ~ 0.55m, moss pillows, 6 shelf mushrooms, 3 tufts, 4 toadstools) ================
 export function buildMossLog(seed) {
-  const r = rng(seed), solid = new Part(), pads = [];
+  const r = rng(seed), solid = new Part();
 
   // Weathered damp fallen-oak bark shading (darker near damp soil, warmer sunlit top)
   const logCol = (p) => {
@@ -615,7 +615,7 @@ export function buildMossLog(seed) {
     const { p } = sampleLog(m.t);
     const c = [p[0], p[1] + m.dy, p[2] + m.dz];
     const localCrown = [c[0], c[1] - 0.18, c[2]];
-    placeCushion(solid, pads, {
+    placeCushion(solid, null, {
       kind: m.kind,
       c,
       rx: m.rx * (0.96 + r() * 0.08),

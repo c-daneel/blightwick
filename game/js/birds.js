@@ -2,7 +2,7 @@
 // bursting up when you come close; bats take their place at night; mallards dabble on the meres and fly a circuit when
 // startled; barn owls quarter the land after dark. Birds on the ground or the water can be shot or struck for feathers.
 // Meshes: chars/animals.bin bird_* (assets/animals_build.py), skeleton root, body, head, wl, wl2, wr, wr2, tail.
-import { THREE, G, clamp, damp, dampA, WATER } from './core.js';
+import { THREE, G, clamp, damp, dampA, wrapA, WATER } from './core.js';
 import { psx, TEX, scene, camera } from './gfx.js';
 import { W, T, groundH, terrainH } from './world.js';
 import { sfx } from './audio.js';
@@ -47,7 +47,6 @@ function geo(kind, vi) {
   return (GEO[key] = { geo: g, m });
 }
 
-const up = new THREE.Vector3(0, 1, 0);
 class Bird {
   constructor(kind, vi, x, y, z) {
     const gg = geo(kind, vi); this.ok = !!gg; if (!gg) return;
@@ -64,7 +63,13 @@ class Bird {
     this.hp = this.maxHp = kind === 'duck' ? 6 : 4; this.rad = kind === 'raven' ? 0.32 : 0.25; this.numY = kind === 'owl' ? 0.45 : 0.32; this.rig = { scale: 1 };
     this.seed = Math.random() * 100; this.orbit = 6 + Math.random() * 9; this.alt = Math.random() * 4; this.dir = Math.random() < 0.5 ? 1 : -1; this.spd = 4 + Math.random() * 1.5;
   }
-  dispose() { if (this.mesh) scene.remove(this.mesh); }
+  dispose() {
+    if (this.mesh) {
+      this.mesh.skeleton?.dispose();
+      scene.remove(this.mesh);
+      this.mesh = null;
+    }
+  }
   // fly toward a point with smooth steering; returns the distance left
   steer(tx, ty, tz, speed, k, dt) {
     const dx = tx - this.pos.x, dy = ty - this.y, dz = tz - this.pos.z, d = Math.hypot(dx, dy, dz) || 1;
@@ -78,10 +83,21 @@ class Bird {
     if (this.hp <= 0) this.die(); else { this.state = 'takeoff'; this.stT = 0; }
   }
   die() {
-    this.dead = true; this.state = 'fall'; this.stT = 0; this.vel.set(0, Math.min(0, this.vel.y), 0);
-    if (this.kind === 'crow' || this.kind === 'raven') sfx.caw(this.pos);
+    this.dead = true; this.frozen = false; this.state = 'fall'; this.stT = 0; this.vel.set(0, Math.min(0, this.vel.y), 0);
+    if ((this.kind === 'crow' || this.kind === 'raven') && !G.inCave) sfx.caw(this.pos);
   }
   settle() {   // a carcass to search
+    if (this.mesh) {
+      const B = this.B;
+      this.foldA = 1;
+      B.wl.rotation.set(0, 1.45, -0.12); B.wr.rotation.set(0, -1.45, 0.12);
+      B.wl2.rotation.set(0, 0.15, 0); B.wr2.rotation.set(0, -0.15, 0);
+      B.wl.scale.set(0.5, 1, 1); B.wr.scale.set(0.5, 1, 1);
+      B.head.rotation.x = 0;
+      B.tail.rotation.x = 0.25;
+      this.mesh.position.set(this.pos.x, this.y, this.pos.z);
+      this.mesh.rotation.set(0, this.yaw, 1.5);
+    }
     const cont = { w: 3, h: 3, items: [] };
     if (this.kind !== 'bat') addTo(cont, mkItem('feather', { q: (this.kind === 'duck' ? 4 : 3) + Math.floor(Math.random() * 3) }));
     if (this.kind === 'duck' || this.kind === 'owl') addTo(cont, mkItem('rawmeat', { q: 1 }));
@@ -107,7 +123,8 @@ class Bird {
     B.head.rotation.x = damp(B.head.rotation.x, peck, 10, dt);
     B.tail.rotation.x = flying ? -0.1 : 0.25;
     this.pitch = flying ? clamp(-climb * 0.12, -0.5, 0.5) : 0;
-    if (st === 'fall' || st === 'dead') { this.mesh.rotation.set(0, this.yaw, Math.min(1.5, this.stT * 4)); }
+    if (st === 'fall') { this.mesh.rotation.set(0, this.yaw, Math.min(1.5, this.stT * 4)); }
+    else if (st === 'dead') { this.mesh.rotation.set(0, this.yaw, 1.5); }
     else this.mesh.rotation.set(this.pitch, this.yaw, this.bank, 'YXZ');
     this.mesh.position.set(this.pos.x, this.y, this.pos.z);
   }
@@ -159,16 +176,24 @@ function update(dt) {
     const near = (W.crows || []).map((s) => ({ s, d: Math.hypot(s[0] - cp.x, s[2] - cp.z) })).filter((n) => n.d < 170).sort((a, b) => a.d - b.d).slice(0, 4).map((n) => n.s);
     for (let i = flocks.length - 1; i >= 0; i--) { const f = flocks[i]; if (!near.includes(f.s) || f.night !== night && f.birds.every((b) => b.state !== 'ground' || b.dead)) { for (const b of f.birds) if (!b.corpse) b.dispose(); flocks.splice(i, 1); } }
     for (const s of near) if (!flocks.some((f) => f.s === s)) { const f = makeFlock(s, night); if (f) flocks.push(f); }
-    const lakes = (T.lakes || []).filter((l) => Math.hypot(l.x - cp.x, l.z - cp.z) < l.r + 140).slice(0, 2);
+    const lakes = (T.lakes || [])
+      .map((l) => ({ l, d: Math.hypot(l.x - cp.x, l.z - cp.z) - l.r }))
+      .filter((e) => e.d < 140)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 2)
+      .map((e) => e.l);
     for (let i = ponds.length - 1; i >= 0; i--) if (!lakes.includes(ponds[i].l)) { for (const b of ponds[i].birds) if (!b.corpse) b.dispose(); ponds.splice(i, 1); }
     for (const l of lakes) if (!ponds.some((p) => p.l === l)) { const p = makePond(l); if (p) ponds.push(p); }
-    // owls quarter the land at night
+    // owls quarter the land at night (prune settled corpses already owned by G.corpses; count only live non-frozen owls)
+    for (let i = owls.length - 1; i >= 0; i--) if (owls[i].corpse) owls.splice(i, 1);
+    const liveOwls = () => owls.filter((o) => !o.dead && !o.frozen).length;
     const want = night ? 2 : 0;
-    for (let i = owls.length - 1; i >= 0; i--) { const o = owls[i]; if (!o.dead && !o.frozen && (owls.filter((q) => !q.frozen).length > want || Math.hypot(o.pos.x - P.pos.x, o.pos.z - P.pos.z) > 140)) { o.dispose(); owls.splice(i, 1); } }
-    while (owls.filter((o) => !o.frozen).length < want) { const a = Math.random() * 6.28, x = P.pos.x + Math.cos(a) * 60, z = P.pos.z + Math.sin(a) * 60, o = new Bird('owl', 0, x, groundH(x, z) + 12, z); if (!o.ok) break; o.centre = { x, z }; o.orbit = 18 + Math.random() * 14; o.spd = 5; owls.push(o); }
+    for (let i = owls.length - 1; i >= 0; i--) { const o = owls[i]; if (!o.dead && !o.frozen && (liveOwls() > want || Math.hypot(o.pos.x - P.pos.x, o.pos.z - P.pos.z) > 140)) { o.dispose(); owls.splice(i, 1); } }
+    while (liveOwls() < want) { const a = Math.random() * 6.28, x = P.pos.x + Math.cos(a) * 60, z = P.pos.z + Math.sin(a) * 60, o = new Bird('owl', 0, x, groundH(x, z) + 12, z); if (!o.ok) break; o.centre = { x, z }; o.orbit = 18 + Math.random() * 14; o.spd = 5; owls.push(o); }
   }
   const pdx = (b) => Math.hypot(b.pos.x - P.pos.x, b.pos.z - P.pos.z);
-  const scared = (b, r) => !P.dead && pdx(b) < r * (P.crouch ? 0.5 : P.sprinting ? 1.6 : 1) || G.noise.some((n) => Math.hypot(n.x - b.pos.x, n.z - b.pos.z) < n.r);
+  const scared = (b, r) => (!P.dead && !G.inCave && pdx(b) < r * (P.crouch ? 0.5 : P.sprinting ? 1.6 : 1))
+    || G.noise.some((n) => !n.inCave && Math.hypot(n.x - b.pos.x, n.z - b.pos.z) < n.r);
   for (const f of flocks) {
     const [rx, ry, rz] = f.s;
     let burst = false;
@@ -207,8 +232,19 @@ function update(dt) {
         }
       }
     }
-    if (burst) { let n = 0; for (const b of f.birds) if (b.state === 'ground' || b.state === 'land') { b.state = 'takeoff'; b.stT = -Math.random() * 0.3; n++; } if (n && f.kind !== 'bat') sfx.caw(f.birds[0].pos); }
-    if (f.kind !== 'bat') { cawT -= dt / Math.max(1, flocks.length); if (cawT <= 0) { cawT = 4 + Math.random() * 9; if (Math.hypot(rx - cp.x, rz - cp.z) < 90) sfx.caw({ x: rx, z: rz }); } }
+    if (burst) {
+      let lead = null;
+      for (const b of f.birds) if (!b.dead && (b.state === 'ground' || b.state === 'land')) { b.state = 'takeoff'; b.stT = -Math.random() * 0.3; if (!lead) lead = b; }
+      if (lead && f.kind !== 'bat' && !G.inCave) sfx.caw(lead.pos);
+    }
+    const liveBird = f.birds.find((b) => !b.dead);
+    if (f.kind !== 'bat' && liveBird) {
+      cawT -= dt / Math.max(1, flocks.length);
+      if (cawT <= 0) {
+        cawT = 4 + Math.random() * 9;
+        if (!G.inCave && Math.hypot(liveBird.pos.x - cp.x, liveBird.pos.z - cp.z) < 90) sfx.caw(liveBird.pos);
+      }
+    }
   }
   for (const p of ponds) for (const b of p.birds) {
     if (b.corpse) continue;
@@ -219,7 +255,7 @@ function update(dt) {
         const dx = b.to.x - b.pos.x, dz = b.to.z - b.pos.z, d = Math.hypot(dx, dz) || 1, s = Math.sin(G.t * 0.5 + b.seed) > 0.3 ? 0.35 : 0;
         b.vel.set(damp(b.vel.x, dx / d * s, 2, dt), 0, damp(b.vel.z, dz / d * s, 2, dt));
         b.y = WATER - 0.03 + Math.sin(G.t * 2 + b.seed) * 0.01;
-        if (scared(b, 13)) { for (const o of p.birds) if (o.state === 'swim') { o.state = 'takeoff'; o.stT = -Math.random() * 0.4; } sfx.quack?.(b.pos); }
+        if (scared(b, 13)) { for (const o of p.birds) if (!o.dead && o.state === 'swim') { o.state = 'takeoff'; o.stT = -Math.random() * 0.4; } if (!G.inCave) sfx.quack?.(b.pos); }
         break;
       }
       case 'takeoff': b.steer(b.pos.x + b.vel.x + Math.sin(b.yaw), b.y + 3, b.pos.z + b.vel.z + Math.cos(b.yaw), 7, 3, dt); if (b.stT > 1.8) { b.state = 'fly'; b.stT = 0; } break;
@@ -240,24 +276,30 @@ function update(dt) {
     if (o.corpse || o.frozen) continue;
     o.stT += dt;
     if (o.state === 'takeoff') { o.state = 'fly'; o.stT = 0; }
-    if (Math.random() < dt * 0.06 && Math.hypot(o.pos.x - cp.x, o.pos.z - cp.z) < 70) sfx.hoot?.(o.pos);
+    if (!o.dead && !G.inCave && Math.random() < dt * 0.06 && Math.hypot(o.pos.x - cp.x, o.pos.z - cp.z) < 70) sfx.hoot?.(o.pos);
     if (o.state === 'fly') { const c = o.centre, a = Math.atan2(o.pos.z - c.z, o.pos.x - c.x) + 0.35, gy = groundH(o.pos.x, o.pos.z); o.steer(c.x + Math.cos(a) * o.orbit, Math.max(gy + 5, groundH(c.x, c.z) + 9) + Math.sin(G.t * 0.3 + o.seed) * 2, c.z + Math.sin(a) * o.orbit, o.spd, 1.5, dt); }
   }
   // move, face the way they fly, fall when shot, and draw
   for (const b of allBirds()) {
-    if (b.corpse) continue;
+    if (!b.mesh) continue;
+    const d = Math.hypot(b.pos.x - cp.x, b.pos.z - cp.z);
+    if (b.corpse) { b.mesh.visible = d < 160; continue; }
     if (b.state === 'fall') {
-      b.vel.y -= 14 * dt; b.y += b.vel.y * dt; b.stT += dt;
+      b.vel.y -= 14 * dt; b.y += b.vel.y * dt;
       const g = Math.max(groundH(b.pos.x, b.pos.z), WATER - 0.05);
-      if (b.y <= g) { b.y = g; b.state = 'dead'; b.settle(); }
+      if (b.y <= g) { b.y = g; b.state = 'dead'; b.settle(); b.mesh.visible = d < 160; continue; }
     } else if (b.state !== 'ground' && b.state !== 'dead' && !b.frozen) {
       b.pos.x += b.vel.x * dt; b.pos.z += b.vel.z * dt; b.y += b.vel.y * dt;
       if (b.state !== 'swim') { const g = groundH(b.pos.x, b.pos.z) + 0.3; if (b.y < g && b.state !== 'land') b.y = g; }
       const sp = Math.hypot(b.vel.x, b.vel.z);
-      if (sp > 0.05) { const ny = Math.atan2(b.vel.x, b.vel.z), turn = ((ny - b.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI; b.bank = damp(b.bank, b.state === 'swim' ? 0 : clamp(-turn * 2.5, -0.7, 0.7), 4, dt); b.yaw = dampA(b.yaw, ny, b.state === 'swim' ? 2 : 6, dt); }
+      if (sp > 0.05) { const ny = Math.atan2(b.vel.x, b.vel.z), turn = wrapA(ny - b.yaw); b.bank = damp(b.bank, b.state === 'swim' ? 0 : clamp(-turn * 2.5, -0.7, 0.7), 4, dt); b.yaw = dampA(b.yaw, ny, b.state === 'swim' ? 2 : 6, dt); }
     }
-    const d = Math.hypot(b.pos.x - cp.x, b.pos.z - cp.z);
     b.mesh.visible = d < 160; if (b.mesh.visible) b.pose(dt);
+  }
+  for (let i = owls.length - 1; i >= 0; i--) if (owls[i].corpse) owls.splice(i, 1);
+  for (const c of G.corpses) {
+    const b = c.bird;
+    if (b && b.mesh) b.mesh.visible = Math.hypot(b.pos.x - cp.x, b.pos.z - cp.z) < 160;
   }
 }
 function clear() {

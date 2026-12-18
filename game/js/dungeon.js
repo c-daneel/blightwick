@@ -3,7 +3,7 @@
 import { THREE, G, WATER, rng, clamp, pick } from './core.js';
 import { Builder, addLight } from './gfx.js';
 import {
-  W, B, frame, lbox, addCol, addFloor, ownScene, addTerrainHole, addShortcutPair,
+  W, B, OWN, frame, lbox, addCol, addFloor, ownScene, addTerrainHole, addShortcutPair,
   addContainer, groundLoot, groundItem, pChest, pCrate, pBarrel, pTable, addFire, waterPatch,
 } from './world.js';
 import { ITEMS, mkItem, addTo } from './items.js';
@@ -186,7 +186,7 @@ function buildRoyalDoorMesh(x, y, z) {
   bb.build(grp);
   grp.position.set(x, y, z);
   grp.updateMatrixWorld(true);
-  return ownScene(grp);
+  return ownScene(grp, () => grp.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); }));
 }
 
 // Helper: carved heraldic wall banner mounted flush on a solid stone wall face (x, z on inner wall face; local +Z into room)
@@ -327,8 +327,8 @@ export function decorateRoom(kind, rx, rz, fy, h, r, withLight, exits = null) {
     pCrate(F, 3.5, 3.2, fy, 'armory', true);
     pCrate(F, 2.6, 3.6, fy, 'military', false);
     pBarrel(F, -3.8, -2.5, fy, 'military', false);
-    // Decorative steel-banded shield racks on corners
-    lbox(F, 'metal', 3.9, fy + 0.9, -2.2, 0.16, 1.5, 1.2, { col: C_IRON }, true);
+    // Decorative steel-banded shield racks on corners (kept clear of East doorway lane)
+    lbox(F, 'metal', 3.9, fy + 0.9, -2.6, 0.16, 1.5, 1.0, { col: C_IRON }, true);
     groundLoot(rx + (r() - 0.5) * 2.2, fy + 0.05, rz + (r() - 0.5) * 2.2, 'armory', 0.72);
     placeRoomBanner(rx, rz, fy, h, exits, ['n', 's', 'e', 'w'], C_CRIMSON, C_GOLD, 2.2, 0.95);
     if (withLight) dungeonBrazier(rx - 2.3, fy, rz - 2.2, true, 0xff9840, 14, 1.15);
@@ -467,8 +467,8 @@ function buildKingsChamber(rx, rz, fy, h, r) {
   addCol(rx + deskLx, rz + deskLz, 0.72, 1.25, 0, fy, fy + 0.90);
   // Decorative parchment scroll beside the interactable dragonmap
   lbox(F, 'white', deskLx + 0.1, fy + 0.83, deskLz - 0.65, 0.62, 0.03, 0.48, { rot: 0.18, col: [0.86, 0.80, 0.64, 0.3] });
-  // Guaranteed King's War-Map (`dragonmap`) visibly sitting on the royal desk!
-  groundItem(rx + deskLx - 0.1, fy + 0.92, rz + deskLz + 0.1, 'dragonmap');
+  // Guaranteed King's War-Map (`dragonmap`) visibly seated flush on the royal desk!
+  groundItem(rx + deskLx - 0.1, fy + 0.82, rz + deskLz + 0.1, 'dragonmap');
 
   // The King's Royal Chest — ornate gilded iron-bound chest pre-populated with Anti-Dragonfire Shield & royal plate!
   const chestLx = 2.9, chestLz = -3.65;
@@ -523,16 +523,16 @@ function buildKingsChamber(rx, rz, fy, h, r) {
 }
 
 // Build Level 3 Sovereign's Crypt / Marshal's Vault (22 x 22 m, 6.8 m vaulted boss arena!)
-function buildMarshalsVault(ax0, az0, y3, vaultH, entryEastSide, r) {
+function buildMarshalsVault(ax0, az0, y3, vaultH, entryEastSide, r, castleId = null) {
   const S = CELL * 2; // 22 m
   const cx = ax0 + S * 0.5;
   const cz = az0 + S * 0.5;
   const F = frame(cx, cz, 0);
 
-  // Vault floor & soaring ceiling slab
+  // Vault floor & soaring ceiling slab (exact S + WALL_T footprint so it never pokes into Level 2 walls)
   addDeck(ax0, ax0 + S, az0, az0 + S, y3, false, null, 'stone', C_FLOOR, C_CEIL);
-  B.box('mossstone', cx, y3 + vaultH + 0.25, cz, S + 0.6, 0.5, S + 0.6, 0, { col: C_CEIL, uvs: 3 });
-  addCol(cx, cz, S * 0.5 + 0.3, S * 0.5 + 0.3, 0, y3 + vaultH, y3 + vaultH + 0.5);
+  B.box('mossstone', cx, y3 + vaultH + 0.25, cz, S + WALL_T, 0.5, S + WALL_T, 0, { col: C_CEIL, uvs: 3 });
+  addCol(cx, cz, (S + WALL_T) * 0.5, (S + WALL_T) * 0.5, 0, y3 + vaultH, y3 + vaultH + 0.5);
 
   // Vaulted stone ceiling rib arches crisscrossing the 6.8 m tall hall (staggered in Y so intersections never Z-fight)
   for (const off of [-5.5, 0, 5.5]) {
@@ -577,9 +577,13 @@ function buildMarshalsVault(ax0, az0, y3, vaultH, entryEastSide, r) {
     dungeonBrazier(cx + bx, y3, cz + bz, lit, 0xff5a28, 17, 1.4);
   }
 
-  // Crimson carpet runner & raised Royal Dais along the far wall opposite the entrance
+  // Crimson carpet L-runner + grand center runner connecting the portal (z = -5.5) cleanly to the Royal Dais (z = 0)
   const daisDir = entryEastSide ? -1 : 1; // far X side
-  lbox(F, 'cloth', -daisDir * 0.855, y3 + 0.03, -2.5, 14.29, 0.04, 3.2, { col: C_CRIMSON });
+  const pDir = -daisDir;                  // portal X side
+  lbox(F, 'cloth', pDir * 9.55, y3 + 0.03, -5.5, 2.9, 0.04, 2.8, { col: C_CRIMSON });
+  lbox(F, 'cloth', pDir * 9.3, y3 + 0.03, -1.35, 2.4, 0.04, 5.5, { col: C_CRIMSON });
+  lbox(F, 'cloth', pDir * 0.9, y3 + 0.03, 0, 14.4, 0.04, 2.8, { col: C_CRIMSON });
+  lbox(F, 'cloth', daisDir * 7.11, y3 + 0.50, 0, 1.62, 0.04, 2.8, { col: C_CRIMSON });
   const daisX = daisDir * 8.2;
   lbox(F, 'stone', daisX, y3 + 0.24, 0, 3.8, 0.48, 9.6, { col: C_STONE_L }, true);
   addFloor(cx + daisX, cz, 1.95, 4.85, 0, y3 + 0.48, true);
@@ -606,7 +610,8 @@ function buildMarshalsVault(ax0, az0, y3, vaultH, entryEastSide, r) {
   B.detail = false;
 
   // Progression Boss #3: The Lord Marshal!
-  W.spawns.push({ x: cx + daisDir * 2.2, z: cz, y: y3, zone: 'castle_marshal', next: 0, indoor: true, boss: true });
+  const cid = castleId || OWN?.id || '0';
+  W.spawns.push({ x: cx + daisDir * 2.2, z: cz, y: y3, zone: 'castle_marshal', castleId: cid, bossId: 'mb:marshal:' + cid, next: 0, indoor: true, boss: true });
 }
 
 export function buildCastleDungeon(cx, cz, baseY, seed, castleId) {
@@ -899,7 +904,7 @@ export function buildCastleDungeon(cx, cz, baseY, seed, castleId) {
   // Build The Sovereign's Crypt / Marshal's Vault (22 x 22 m, 6.8 m vaulted Boss #3 arena!)
   const vaultX0 = gx0 + (arenaEast ? 3 : 0) * CELL;
   const vaultZ0 = gz0 + 2 * CELL;
-  buildMarshalsVault(vaultX0, vaultZ0, y3, vaultH, !arenaEast, r);
+  buildMarshalsVault(vaultX0, vaultZ0, y3, vaultH, !arenaEast, r, castleId);
 
   // Souls-style Deep Counterweight Lift Shortcut: Level 1 Entry Antechamber (3,0) <-> Level 3 Approach Gallery (2,2) outside Marshal's Vault
   addShortcutPair({

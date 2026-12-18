@@ -3,12 +3,12 @@
 import { THREE, G, rng } from './js/core.js';
 import { initRenderer, loadAssets as loadGfxAssets, makeTextures, updateSky, Builder, MATS, U, TEX, scene as gfxScene, renderer } from './js/gfx.js';
 import './js/outfit.js';
-import { capeStep, capeSettle } from './js/cape.js';
-import { hairStep, hairSettle } from './js/hair.js';
-import { heldMesh, seatHeld, heldTick, READY2, BOW_REST } from './js/arms.js';
+import { capeStep } from './js/cape.js';
+import { hairStep } from './js/hair.js';
+import { heldMesh, heldTick, READY2, BOW_REST } from './js/arms.js';
 import { bowMesh } from './js/ranged.js';
 import { ITEMS, itemMesh } from './js/items.js';
-import { Rig, HAIRS, BEARDS, HAT_PART, loadChars, locomotion, layer } from './js/rig.js';
+import { Rig, HAIRS, BEARDS, loadChars, locomotion, layer } from './js/rig.js';
 import { dressPlayer, DEFAULT_LOOK } from './js/player.js';
 import { Zombie, TYPES as ZTYPES, ZCLASS, NAMES as ZNAMES } from './js/zombies.js';
 import { loadAnimals, ANIMAL_SPEC, Beast } from './js/animals.js';
@@ -75,6 +75,7 @@ const state = {
   light: 'day',
   style: 'village',
   wear: 'mannequin-m',
+  hairSex: 'm',
   entries: [],
   filtered: [],
   cache: new Map(), // key -> { url, dims, tris, err }
@@ -116,16 +117,9 @@ function computeMetrics(root) {
     const g = o.geometry;
     if (g.index) tris += g.index.count / 3;
     else if (g.attributes.position) tris += g.attributes.position.count / 3;
-    if (o.isSkinnedMesh) {
-      // SkinnedMesh bounding box in pose: compute from vertex positions in bone space if small, else computeBoundingBox
-      if (!g.boundingBox) g.computeBoundingBox();
-      tmp.copy(g.boundingBox).applyMatrix4(o.matrixWorld);
-      box.union(tmp);
-    } else {
-      if (!g.boundingBox) g.computeBoundingBox();
-      tmp.copy(g.boundingBox).applyMatrix4(o.matrixWorld);
-      box.union(tmp);
-    }
+    if (!g.boundingBox) g.computeBoundingBox();
+    tmp.copy(g.boundingBox).applyMatrix4(o.matrixWorld);
+    box.union(tmp);
   });
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(1, 1, 1));
   const size = new THREE.Vector3();
@@ -190,14 +184,12 @@ function buildMannequinItem(id, d, sex = 'm', focusHead = false) {
     head: d.cat === 'head' ? { t: id } : null,
     cloak: d.cat === 'cloak' ? { t: id } : null,
     back: d.cat === 'back' ? { t: id } : null,
-    main: d.cat === 'weapon' ? { t: id } : null,
-    off: d.cat === 'shield' || d.cat === 'torch' ? { t: id } : null,
   };
   const look = { ...DEFAULT_LOOK, sex, build: 'average', hair: sex === 'f' ? 'long' : 'short', beard: 'none' };
   const rig = new Rig(1, look, { eq }, { cape: true });
   dressPlayer(rig, eq);
   rig.place(0, 0, 0, 0, 0, false);
-  const pose = locomotion({ phase: 0, speed: 0, armed: !!eq.main, shield: d.cat === 'shield', torch: d.cat === 'torch', leg: rig.leg }, rig.base);
+  const pose = locomotion({ phase: 0, speed: 0, leg: rig.leg }, rig.base);
   rig.apply(pose);
   rig.root.updateMatrixWorld(true);
   for (let i = 0; i < 12; i++) {
@@ -300,7 +292,7 @@ function buildSpiderPreview(scheme) {
   return {
     root,
     showFloor: true,
-    cleanup: () => { rig.mesh.geometry?.dispose?.(); },
+    cleanup: () => rig.dispose(),
   };
 }
 
@@ -419,19 +411,26 @@ function buildWorldStructure(fn, opts = {}) {
   const own = { cols: [], floors: [], ceilings: [], holes: [], inter: [], chests: [], ground: [], lights: [], zSpawns: [], aSpawns: [], dyn: [], sceneObjs: [], marks: [], fireObjs: [] };
   const grp = new THREE.Group();
   const prevCrows = W.crows ? W.crows.length : 0;
-  const prevBoss = W.bossSpot;
+  const prevCastle = W.castle;
+  const prevBossAt = W.bossAt;
   const prevBailey = W.bailey;
   const prevFog = W.fogGate;
+  const prevLootKeys = new Set(Object.keys(W.loot));
+  const prevLootAtKeys = new Set(Object.keys(W.lootAt));
   useCtx({ B, R: rng(opts.seed || 7777), CY: flatY, own, style: opts.style || state.style, group: grp });
   try {
     fn({ B, own, grp, flatY, style: opts.style || state.style });
     B.build(grp, MATS);
     for (const o of own.sceneObjs) grp.add(o);
   } finally {
+    useCtx(null);
     dropOwner(own);
+    for (const k of Object.keys(W.loot)) if (!prevLootKeys.has(k)) delete W.loot[k];
+    for (const k of Object.keys(W.lootAt)) if (!prevLootAtKeys.has(k)) delete W.lootAt[k];
     ARCHI_BUILT.length = 0;
     if (W.crows) W.crows.length = prevCrows;
-    W.bossSpot = prevBoss;
+    W.castle = prevCastle;
+    W.bossAt = prevBossAt;
     W.bailey = prevBailey;
     W.fogGate = prevFog;
     setFlatTerrain(null);
@@ -797,9 +796,9 @@ function discoverAllEntries() {
     ['standingStone', 'Standing Stone', 'props', 'Carved solitary monolith', () => buildWorldStructure(() => standingStone(0, 0, 0, 1.2))],
     ['bannerPole', 'Heraldic Banner', 'props', 'City banner standard', () => buildWorldStructure(() => bannerPole(0, 0, 0, 0, HERALD))],
     ['field_wheat', 'Wheat Crop Field', 'props', '8×6m swaying wheat patch', () => buildWorldStructure(() => field(0, 0, 8, 6, 0, 'wheat'))],
-    ['shortcut_lift', 'Dungeon Shortcut Lift', 'props', 'Unlockable iron counterweighted lift', () => ({ root: buildShortcutMesh('lift', true), showFloor: true, disposeGeos: true, cleanup: () => {} })],
-    ['shortcut_hoist', 'Mine Shortcut Hoist', 'props', 'Unlockable timber mine-shaft hoist', () => ({ root: buildShortcutMesh('hoist', true), showFloor: true, disposeGeos: true, cleanup: () => {} })],
-    ['shortcut_rope', 'Cave Rope Hoist', 'props', 'Unlockable cave pulley hoist', () => ({ root: buildShortcutMesh('rope', true), showFloor: true, disposeGeos: true, cleanup: () => {} })],
+    ['shortcut_lift', 'Dungeon Shortcut Lift', 'props', 'Unlockable iron counterweighted lift', () => { const s = buildShortcutMesh('lift', true); return { root: s.grp, showFloor: true, disposeGeos: true, cleanup: () => s.lampMat?.dispose() }; }],
+    ['shortcut_hoist', 'Mine Shortcut Hoist', 'props', 'Unlockable timber mine-shaft hoist', () => { const s = buildShortcutMesh('hoist', true); return { root: s.grp, showFloor: true, disposeGeos: true, cleanup: () => s.lampMat?.dispose() }; }],
+    ['shortcut_rope', 'Cave Rope Hoist', 'props', 'Unlockable cave pulley hoist', () => { const s = buildShortcutMesh('rope', true); return { root: s.grp, showFloor: true, disposeGeos: true, cleanup: () => s.lampMat?.dispose() }; }],
   ];
   for (const [id, name, sub, desc, build] of STANDALONE) {
     all.push({
@@ -855,8 +854,8 @@ function discoverAllEntries() {
       uid: `hair:${h}`, cat: 'hair', sub: 'hairstyles', id: `hair/${h}`,
       name: `Hair — ${label}`, badge: 'hair', stats: '4-angle bust preview',
       desc: 'Character hairstyle with lightweight strand physics.',
-      kv: [['Style', label]], wearable: true,
-      build: (opts = {}) => buildHairBust(h, 'none', opts.sex || (state.wear === 'mannequin-f' ? 'f' : 'm')),
+      kv: [['Style', label]], hairModel: true,
+      build: (opts = {}) => buildHairBust(h, 'none', opts.sex || state.hairSex),
     });
   }
   for (const b of BEARDS) {
@@ -976,7 +975,7 @@ function renderEntrySheet(entry, opts = {}) {
 }
 
 function cacheKeyFor(entry) {
-  const extra = entry.archi ? `:${state.style}` : entry.wearable ? `:${state.wear}` : '';
+  const extra = entry.archi ? `:${state.style}` : entry.hairModel ? `:${state.hairSex}` : entry.wearable ? `:${state.wear}` : '';
   return `${entry.uid}:${state.light}${extra}`;
 }
 
@@ -1043,7 +1042,8 @@ function syncControls() {
     st.append(b);
   }
   $('selStyle').classList.toggle('hide', state.cat !== 'buildings');
-  $('selWear').classList.toggle('hide', state.cat !== 'items' && state.cat !== 'hair');
+  $('selWear').classList.toggle('hide', state.cat !== 'items');
+  $('selSex').classList.toggle('hide', state.cat !== 'hair' || state.sub === 'beards');
 }
 
 function updateProgress() {
@@ -1173,7 +1173,7 @@ const modalState = {
   lastY: 0,
   raf: 0,
   light: 'day',
-  sex: 'm',
+  wear: 'mannequin-m',
   style: 'village',
 };
 
@@ -1195,7 +1195,7 @@ function rebuildModalMesh() {
     modalState.built = null;
   }
   applyStudioLight(modalState.light);
-  const opts = { light: modalState.light, sex: modalState.sex, style: modalState.style, wear: modalState.sex === 'f' ? 'mannequin-f' : 'mannequin-m' };
+  const opts = { light: modalState.light, sex: modalState.wear === 'mannequin-f' ? 'f' : 'm', style: modalState.style, wear: modalState.wear };
   const built = modalState.entry.build(opts);
   holder.add(built.root);
   const metrics = centerOnFloor(built.root, { keepY: !!built.focusBox });
@@ -1240,7 +1240,7 @@ function openModal(entry) {
   modalState.wire = false;
   modalState.floor = true;
   modalState.light = state.light;
-  modalState.sex = state.wear === 'mannequin-f' ? 'f' : 'm';
+  modalState.wear = entry.hairModel ? (state.hairSex === 'f' ? 'mannequin-f' : 'mannequin-m') : state.wear;
   modalState.style = state.style;
 
   $('mTitle').textContent = entry.name;
@@ -1248,9 +1248,11 @@ function openModal(entry) {
   $('mDesc').textContent = entry.desc || '';
   $('mDesc').classList.toggle('hide', !entry.desc);
   $('mLight').value = modalState.light;
-  $('mSex').value = modalState.sex;
+  const meshOpt = $('mSex').querySelector('option[value="mesh"]');
+  if (meshOpt) { meshOpt.hidden = !entry.wearable; meshOpt.disabled = !entry.wearable; }
+  $('mSex').value = modalState.wear;
   $('mStyle').value = modalState.style;
-  $('mSexRow').classList.toggle('hide', !entry.wearable);
+  $('mSexRow').classList.toggle('hide', !entry.wearable && !entry.hairModel);
   $('mStyleRow').classList.toggle('hide', !entry.archi);
   $('mSpin').textContent = 'Auto-Spin: Off';
   $('mWire').textContent = 'Wireframe: Off';
@@ -1292,6 +1294,7 @@ function wireEvents() {
   $('selLight').addEventListener('change', (e) => { state.light = e.target.value; renderGrid(); });
   $('selStyle').addEventListener('change', (e) => { state.style = e.target.value; renderGrid(); });
   $('selWear').addEventListener('change', (e) => { state.wear = e.target.value; renderGrid(); });
+  $('selSex').addEventListener('change', (e) => { state.hairSex = e.target.value; renderGrid(); });
   $('btnRenderAll').addEventListener('click', () => { for (const e of state.filtered) enqueue(e, false); });
   $('btnRerender').addEventListener('click', () => {
     for (const e of state.filtered) state.cache.delete(cacheKeyFor(e));
@@ -1333,7 +1336,7 @@ function wireEvents() {
   $('mWire').onclick = () => { modalState.wire = !modalState.wire; $('mWire').textContent = 'Wireframe: ' + (modalState.wire ? 'On' : 'Off'); setWireframe(modalState.built?.root, modalState.wire); };
   $('mGrid').onclick = () => { modalState.floor = !modalState.floor; $('mGrid').textContent = 'Floor: ' + (modalState.floor ? 'On' : 'Off'); if (modalState.metrics) positionFloor(modalState.metrics, modalState.floor && modalState.built?.showFloor !== false); };
   $('mLight').onchange = (e) => { modalState.light = e.target.value; applyStudioLight(modalState.light); };
-  $('mSex').onchange = (e) => { modalState.sex = e.target.value; rebuildModalMesh(); };
+  $('mSex').onchange = (e) => { modalState.wear = e.target.value; rebuildModalMesh(); };
   $('mStyle').onchange = (e) => { modalState.style = e.target.value; rebuildModalMesh(); };
 
   $('mDlStrip').onclick = () => {
@@ -1345,7 +1348,7 @@ function wireEvents() {
     holder.clear();
     disposeTemp(modalState.built);
     modalState.built = null;
-    const res = renderEntrySheet(entry, { tileW: 600, tileH: 450, hiRes: true, light: modalState.light, sex: modalState.sex, style: modalState.style, wear: modalState.sex === 'f' ? 'mannequin-f' : 'mannequin-m' });
+    const res = renderEntrySheet(entry, { tileW: 600, tileH: 450, hiRes: true, light: modalState.light, sex: modalState.wear === 'mannequin-f' ? 'f' : 'm', style: modalState.style, wear: modalState.wear });
     downloadDataUrl(res.url, `blightwick_${entry.id.replace(/[^\w-]+/g, '_')}_4angle.png`);
     if (wasOpen) rebuildModalMesh();
   };
@@ -1362,11 +1365,6 @@ async function boot() {
   try {
     // Initialize shared renderer (with preserveDrawingBuffer so PNG exports & drawImage always capture crisp frames)
     initRenderer(glCanvas);
-    // Remove the full-screen game vignettes appended by initRenderer
-    for (const el of [...document.querySelectorAll('body > div')]) {
-      if (el.id) continue;
-      if (el.style?.position === 'fixed') el.remove();
-    }
     renderer.shadowMap.enabled = false;
 
     msg('Loading textures, character rigs, animals, and trees…');

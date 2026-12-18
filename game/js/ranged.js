@@ -1,9 +1,8 @@
 // Bows, crossbows and throwing knives: where the crosshair points, arrows in flight, and what they strike.
-import { THREE, G, clamp, lerp, emitNoise } from './core.js';
+import { THREE, G, lerp, emitNoise } from './core.js';
 import { scene, camera, MATS, Builder } from './gfx.js';
-import { W, groundH, terrainH, rayCast, caveRay, inCaveAt } from './world.js';
-import { ITEMS, mkItem, itemGeo } from './items.js';
-import { bonuses } from './player.js';
+import { groundH, surfaceH, rayCast, caveRay, inCaveAt } from './world.js';
+import { mkItem, itemGeo } from './items.js';
 import { sfx } from './audio.js';
 
 export const GRAV = 7.5;
@@ -30,22 +29,30 @@ function remove(i) { const p = proj[i]; scene.remove(p.mesh); proj.splice(i, 1);
 function strand(p, x, y, z) {
   if (Math.random() > p.keep) return;
   const t = p.kind === 'knife' ? 'throwknife' : p.kind;   // arrows, bolts and javelins are their own items
-  G.inv?.dropGround(mkItem(t, { q: 1 }), x, z);
+  G.inv?.dropGround(mkItem(t, { q: 1 }), x, z, y);
 }
 const A = new THREE.Vector3(), Bv = new THREE.Vector3(), H = new THREE.Vector3();
 function hitTargets(p, a, b) {
   const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 0.2));
+  let best = null, bestT = Infinity;
   for (const z of G.targets()) {
-    if (z.dead || z.type === 'boss' && !z.active) continue;
+    if (z.dead || (z === G.boss && !z.active)) continue;
     const zx = z.pos.x, zz = z.pos.z, top = z.numY ? z.numY - 0.05 : 1.85 * (z.rig?.scale || 1), r = (z.rad || 0.4) + 0.12;
     if (Math.abs(zx - a.x) > 6 + r && Math.abs(zx - b.x) > 6 + r) continue;
+    if (Math.abs(zz - a.z) > 6 + r && Math.abs(zz - b.z) > 6 + r) continue;
     for (let i = 0; i <= steps; i++) {
-      H.lerpVectors(a, b, i / steps);
+      const t = i / steps;
+      if (t >= bestT) break;
+      H.lerpVectors(a, b, t);
       if (H.y < z.y + 0.05 || H.y > z.y + top) continue;
-      if ((H.x - zx) * (H.x - zx) + (H.z - zz) * (H.z - zz) < r * r) return { z, at: H.clone() };
+      if ((H.x - zx) * (H.x - zx) + (H.z - zz) * (H.z - zz) < r * r) {
+        bestT = t;
+        best = { z, at: H.clone() };
+        break;
+      }
     }
   }
-  return null;
+  return best;
 }
 export function updateRanged(dt) {
   for (let i = proj.length - 1; i >= 0; i--) {
@@ -62,7 +69,7 @@ export function updateRanged(dt) {
       const cf = caveRay(A.x, A.y, A.z, Bv.x, Bv.y, Bv.z);
       if (cf < f) {
         const hx = lerp(A.x, Bv.x, cf), hy = lerp(A.y, Bv.y, cf), hz = lerp(A.z, Bv.z, cf);
-        if (terrainH(hx, hz) > hy + 0.2) f = cf;
+        if (surfaceH(hx, hz) > hy + 0.2) f = cf;
       }
     }
     const gy = groundH(Bv.x, Bv.z, Bv.y);
@@ -86,7 +93,7 @@ export function updateRanged(dt) {
   }
 }
 function strike(p, z, at) {
-  const P = G.player, sc = z.rig?.scale || 1, b = bonuses();
+  const P = G.player, sc = z.rig?.scale || 1, b = G.bonuses ? G.bonuses() : { rangedDmgMul: 0, critChance: 0, killHeal: 0 };
   const head = !z.numY && (z.type === 'boss' ? at.y > z.y + 2.25 : at.y > z.y + 1.52 * sc);
   const unaware = !z.alert && z.type !== 'boss';
   let dmg = p.dmg * (head ? 2.2 : 1) * (unaware ? 1.6 : 1) * (0.92 + Math.random() * 0.16);
@@ -122,7 +129,7 @@ export function aimPoint(maxD = 170) {
         if (cf < 1) {
           const cd = d0 + (e - d0) * cf;
           const hx = cpos.x + cdir.x * cd, hy = cpos.y + cdir.y * cd, hz = cpos.z + cdir.z * cd;
-          if (terrainH(hx, hz) > hy + 0.2) hitD = Math.min(hitD, cd);
+          if (surfaceH(hx, hz) > hy + 0.2) hitD = Math.min(hitD, cd);
         }
       }
     }
@@ -134,35 +141,46 @@ export function aimPoint(maxD = 170) {
     if (tmp.y < gy && gy - tmp.y < 3.5) { best = d; break; }
   }
   // creatures along the line
+  const hl2 = cdir.x * cdir.x + cdir.z * cdir.z;
   for (const z of G.targets()) {
-    if (z.dead) continue;
+    if (z.dead || (z === G.boss && !z.active)) continue;
     const top = z.numY ? z.numY : 1.85 * (z.rig?.scale || 1), r = (z.rad || 0.4) + 0.15;
-    const vx = z.pos.x - cpos.x, vz = z.pos.z - cpos.z, t = vx * cdir.x + vz * cdir.z; if (t < 1 || t > best) continue;
-    const hl = Math.hypot(cdir.x, cdir.z) || 1, tt = t / (hl * hl);
+    const vx = z.pos.x - cpos.x, vz = z.pos.z - cpos.z;
+    const tt = hl2 > 1e-6 ? (vx * cdir.x + vz * cdir.z) / hl2 : (cdir.y !== 0 ? (z.y + top * 0.5 - cpos.y) / cdir.y : -1);
+    if (tt < 1 || tt > best) continue;
     tmp.copy(cpos).addScaledVector(cdir, tt);
     if (Math.hypot(tmp.x - z.pos.x, tmp.z - z.pos.z) < r && tmp.y > z.y && tmp.y < z.y + top) best = Math.min(best, tt);
   }
   return cpos.clone().addScaledVector(cdir, best);
 }
 // launch direction from 'from' that drops onto 'to' (aim high to make up for the arc)
-export function solveDir(from, to, speed) {
-  const dx = to.x - from.x, dz = to.z - from.z, dh = Math.hypot(dx, dz), t = dh / speed;
-  const dy = to.y - from.y + 0.5 * GRAV * t * t;
-  return new THREE.Vector3(dx, dy, dz).normalize();
+export function solveDir(from, to, speed, g = GRAV) {
+  const dx = to.x - from.x, dz = to.z - from.z, dh = Math.hypot(dx, dz), t = speed > 0 ? dh / speed : 0;
+  const dy = to.y - from.y + 0.5 * g * t * t;
+  const v = new THREE.Vector3(dx, dy, dz);
+  if (v.lengthSq() < 1e-10) v.set(0, 0, 1);
+  return v.normalize();
 }
 
 // ---------------- the bow in the hand: the string pulls back as it is drawn ----------------
+let _strGeo = null;
+function strGeo() {
+  if (_strGeo) return _strGeo;
+  const sb = new Builder(1e6);
+  sb.box('white', 0, 0, 0.5, 0.005, 0.005, 1, 0, { col: [0.88, 0.86, 0.8, 1], seg: 9, uvs: 9 });
+  return (_strGeo = sb.one('white'));
+}
 export function bowMesh(t) {
-  const d = ITEMS[t], L = t === 'warbow' ? 0.86 : 0.68;
-  const g = new THREE.Group(), wood = new THREE.Mesh(itemGeo(t), MATS.white); g.add(wood);
-  const sb = new Builder(1e6); sb.box('white', 0, 0, 0.5, 0.005, 0.005, 1, 0, { col: [0.88, 0.86, 0.8, 1], seg: 9, uvs: 9 });
-  const sg = sb.one('white'), s1 = new THREE.Mesh(sg, MATS.white), s2 = new THREE.Mesh(sg, MATS.white); g.add(s1, s2);
+  const L = t === 'warbow' ? 0.86 : 0.68;
+  const g = new THREE.Group(), wood = new THREE.Mesh(itemGeo(t, true), MATS.white); g.add(wood);
+  const sg = strGeo(), s1 = new THREE.Mesh(sg, MATS.white), s2 = new THREE.Mesh(sg, MATS.white); g.add(s1, s2);
   const arrow = new THREE.Mesh(projGeo('arrow'), MATS.white); g.add(arrow); arrow.visible = false;
-  const tipA = new THREE.Vector3(0, 0.13, L), tipB = new THREE.Vector3(0, 0.13, -L), nock = new THREE.Vector3();
+  const tipA = new THREE.Vector3(0, 0.13, L), tipB = new THREE.Vector3(0, 0.13, -L), nock = new THREE.Vector3(), nockW = new THREE.Vector3();
   g.userData.setDraw = (k, nocked) => {
     nock.set(0, 0.13 + 0.5 * k, 0);
-    for (const [s, tip] of [[s1, tipA], [s2, tipB]]) { s.position.copy(tip); s.lookAt(nock.clone().applyMatrix4(g.matrixWorld)); s.scale.set(1, 1, tip.distanceTo(nock)); }
-    arrow.visible = nocked; arrow.position.set(0.012, nock.y, 0); arrow.rotation.set(Math.PI / 2, 0, 0); arrow.position.y = nock.y - 0.66;
+    nockW.copy(nock).applyMatrix4(g.matrixWorld);
+    for (const [s, tip] of [[s1, tipA], [s2, tipB]]) { s.position.copy(tip); s.lookAt(nockW); s.scale.set(1, 1, tip.distanceTo(nock)); }
+    arrow.visible = nocked; arrow.position.set(0.012, nock.y - 0.66, 0); arrow.rotation.set(Math.PI / 2, 0, 0);
   };
   // the strings aim in world space, so the group needs a world matrix before the first draw
   g.userData.setDraw(0, false);

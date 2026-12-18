@@ -1,10 +1,10 @@
-import { THREE, G, WORLD, CITY_H, clamp, lerp, smooth, wrapA, dampA, damp, rng, msg, emitNoise } from './core.js';
+import { THREE, G, clamp, lerp, wrapA, dampA, damp, rng, msg, emitNoise, claimBossBar, releaseBossBar } from './core.js';
 import { W, CAVES, groundH, terrainH, supportAt, moveCircle, rayCast, caveRay, losClear, sameRealm, inCaveAt, navCell, isIndoor, navBlocked, natural, forestAt, isWater, REGION } from './world.js';
 import { regionRec } from './gen.js';
-import { Rig, stepRate, locomotion, CLIPS, kf, hitPose, deathPose, layer, KNEEL, HAIRS, BEARDS, REST_ROLL, clipRoll, deg, FOE_KINDS, plantFeet, BI } from './rig.js';
-import { outfitBoxes } from './outfit.js';
+import { Rig, HAT_PART, stepRate, locomotion, CLIPS, kf, hitPose, deathPose, layer, KNEEL, BEARDS, REST_ROLL, clipRoll, FOE_KINDS, plantFeet } from './rig.js';
 import { camera, U, scene, TEX, MATS, Builder, addLight } from './gfx.js';
 const setV = (v, x, z) => { v.x = x; v.z = z; return v; };
+const _mref = { x: 0, z: 0 }, _pref = { x: 0, z: 0 };
 const frustum = new THREE.Frustum(), projM = new THREE.Matrix4(), sph = new THREE.Sphere(new THREE.Vector3(), 2.4);
 import { ITEMS, mkItem, itemMesh, rollItem, addTo } from './items.js';
 import { capeStep, capeSettle } from './cape.js';
@@ -13,6 +13,7 @@ import { heldMesh, seatHeld, seatShield, heldTick, styleClip, READY2, BOW_REST }
 import { P, hurtPlayer, bonuses } from './player.js';
 import { bowMesh, solveDir, GRAV } from './ranged.js';
 import { sfx } from './audio.js';
+import { slain, markSlain } from './monsters_lib.js';
 
 // ---------------- flow field toward the player: breadth-first search on the 0.5 m nav grid ----------------
 // No heap, no allocation: a visit stamp replaces clearing, and it is rebuilt only when the player has moved
@@ -23,7 +24,8 @@ let fx0 = 0, fz0 = 0, fT = -9, fpx = 1e9, fpz = 1e9, stampId = 1;
 const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 function buildFlow() {
   if (Math.hypot(P.pos.x - fpx, P.pos.z - fpz) < 1 && G.t - fT < 0.6) return;
-  let chasing = false; for (const z of G.zombies) if (z.alert && !z.dead) { chasing = true; break; }
+  let chasing = !!(G.boss && !G.boss.dead && G.boss.alert);
+  if (!chasing) for (const z of G.zombies) if (z.alert && !z.dead) { chasing = true; break; }
   if (!chasing) return;
   const r = W.NAVR;
   const pi = Math.floor(P.pos.x / r), pj = Math.floor(P.pos.z / r);
@@ -55,8 +57,8 @@ function flowDir(x, z) {
   for (let k = 0; k < 8; k++) {
     const ox = NB[k][0], oz = NB[k][1], n = (cj + oz) * FW + ci + ox;
     if (fstamp[n] !== stampId) continue;
-    const d = fdist[n]; if (d > best) continue;
-    const l = ox && oz ? 1.4142 : 1, sc = (ox * hx + oz * hz) / (hl * l) - (d < best ? 0 : 0.5);
+    const d = fdist[n]; if (d > best || (here < 65535 && d >= here)) continue;
+    const l = ox && oz ? 1.4142 : 1, sc = (ox * hx + oz * hz) / (hl * l);
     if (d < best || sc > score) { best = d; score = sc; bx = ox; bz = oz; }
   }
   if (!bx && !bz) return null;
@@ -148,7 +150,7 @@ export const TYPES = {
 // the newer arms in the hands of the living foes (two-handers get both hands and their own movesets)
 TYPES.goblin.arms.push('cleaver', 'messer', 'quarterstaff');
 TYPES.skeleton.arms.push('halberd', 'glaive', 'morningstar', 'flail', 'estoc', 'poleaxe', 'messer', 'zweihander');
-TYPES.dwarf.arms.push('daneaxe', 'warpick', 'poleaxe', 'morningstar', 'warpick');
+TYPES.dwarf.arms.push('daneaxe', 'warpick', 'poleaxe', 'morningstar');
 const RAGS = [[0.45, 0.4, 0.33], [0.36, 0.32, 0.28], [0.5, 0.42, 0.3], [0.3, 0.33, 0.28], [0.42, 0.25, 0.2], [0.55, 0.52, 0.45]];
 const LINEN = [[0.78, 0.74, 0.62], [0.72, 0.7, 0.62], [0.82, 0.78, 0.68]];
 const DYES = [[0.48, 0.09, 0.08], [0.13, 0.17, 0.42], [0.15, 0.32, 0.16], [0.36, 0.13, 0.36], [0.58, 0.44, 0.13], [0.1, 0.1, 0.12]];
@@ -367,7 +369,25 @@ export const FCOL = {
 };
 let zid = 0;
 const IXS = 6, IXC = 9, IXH = 12; // pose channels (spine, chest, head) in rig.js order
-const glowMat = (c) => new THREE.SpriteMaterial({ map: TEX.glow, color: c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const GLOW_MATS = new Map();
+const glowMat = (c) => {
+  let m = GLOW_MATS.get(c);
+  if (!m) {
+    m = new THREE.SpriteMaterial({ map: TEX.glow, color: c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    GLOW_MATS.set(c, m);
+  }
+  return m;
+};
+const fxGlowMat = (c) => new THREE.SpriteMaterial({ map: TEX.glow, color: c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+function spawnBossId(s) {
+  if (!s || (!s.boss && !s.bossId)) return null;
+  if (s.bossId) return s.bossId;
+  if (s.caveId) return 'mb:cave:' + s.caveId;
+  if (s.zone === 'basement_boss') return 'mb:watch:' + Math.round(s.x) + ',' + Math.round(s.z);
+  if (s.zone === 'mine_foreman') return 'mb:foreman:' + Math.round(s.x) + ',' + Math.round(s.z);
+  if (s.zone === 'castle_marshal') return 'mb:marshal:' + Math.round(s.x) + ',' + Math.round(s.z);
+  return 'mb:' + (s.zone || 'boss') + ':' + Math.round(s.x) + ',' + Math.round(s.z);
+}
 export class Zombie {
   constructor(type, x, z, spawn) {
     const T = TYPES[type]; this.type = type; this.T = T; this.id = zid++;
@@ -419,7 +439,7 @@ export class Zombie {
     if (T.bow) { const m = bowMesh(T.bow); this.rig.seat(m, 'l'); this.rig.attach('main', m, 'lHand'); this.bowM = m; this.weapon = T.bow; }
     const shCh = T.shield === true ? 1 : T.shield;
     if (shCh && !this.two && r() < shCh) {
-      const st = this.type === 'marshal' ? 'heater' : this.type === 'dreadknight' || this.type === 'cryptreaver' ? (r() < 0.5 ? 'roundshield' : 'heater') : (r() < 0.5 ? 'buckler' : 'roundshield');
+      const st = this.type === 'dreadknight' || this.type === 'cryptreaver' ? (r() < 0.5 ? 'roundshield' : 'heater') : (r() < 0.5 ? 'buckler' : 'roundshield');
       this.rig.attach('off', seatShield(this.rig, itemMesh(st), st), 'lHand'); this.shield = true;
     }
   }
@@ -467,16 +487,14 @@ export class Zombie {
       const sw = seatHeld(itemMesh('wardblade'), 'wardblade', this.rig); this.rig.attach('main', sw, 'rHand');
     }
     if (T.heavyArms) {
-      if (this.type === 'marshal') this.rig.attach('head', itemMesh(ITEMS.marshalhelm ? 'marshalhelm' : 'greathelm'), 'head');
-      else if (this.type === 'dreadknight') this.rig.attach('head', itemMesh(D.wear?.head?.t || 'greathelm'), 'head');
-      else if (this.type === 'castellan') this.rig.attach('head', itemMesh('greathelm'), 'head');
-      else if (this.type === 'foreman') this.rig.attach('head', itemMesh('kettlehat'), 'head');
+      const ht = D.wear?.head?.t;
+      if (ht && !HAT_PART[ht] && ITEMS[ht]) this.rig.attach('head', itemMesh(ht), 'head');
       this.equipArms(r);
       const eye = this.type === 'marshal' ? 0xffd858 : this.type === 'foreman' ? 0xff8828 : this.type === 'blacksmith' ? 0xff9438 : this.type === 'castellan' ? 0xffd455 : this.type === 'jailer' ? 0xff4433 : this.type === 'dreadknight' ? 0xffc860 : this.type === 'plagueknight' ? 0x88e060 : 0;
       if (eye && TEX.glow) {
-        const hb = this.rig.rest.head, hz = (this.type === 'marshal' || this.type === 'dreadknight' || this.type === 'castellan') ? 0.135 : 0.08;
+        const hz = (this.type === 'marshal' || this.type === 'dreadknight' || this.type === 'castellan') ? 0.135 : 0.08;
         const sc = this.type === 'marshal' ? 0.102 : this.type === 'foreman' ? 0.098 : (this.type === 'castellan' || this.type === 'jailer') ? 0.088 : 0.075;
-        for (const s of [1, -1]) { const sp = new THREE.Sprite(glowMat(eye)); sp.scale.setScalar(sc); sp.position.set(s * 0.032, 1.735 - hb[1], hz); this.rig.B.head.add(sp); }
+        for (const s of [1, -1]) { const sp = new THREE.Sprite(glowMat(eye)); sp.scale.setScalar(sc); sp.position.set(s * 0.032, 0.135, hz); this.rig.B.head.add(sp); }
       }
       if (this.type === 'foreman') this.light = addLight(this.pos.x, this.y + 1.6 * this.rig.scale, this.pos.z, 0xff9638, 7.5, 0.95, true);
       if (this.type === 'marshal') {
@@ -491,38 +509,48 @@ export class Zombie {
     }
     this.cols = c; this.rig.paint(c);
   }
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.active = false;
+    releaseBossBar(this);
+    if (this.light) { const i = G.lights.indexOf(this.light); if (i >= 0) G.lights.splice(i, 1); this.light = null; }
+    this.rig.dispose();
+  }
   // ---------- damage ----------
-  takeHit(dmg, poise, from, o) {
+  takeHit(dmg, poise, from, o = {}) {
     if (this.dead) return;
     const T = this.T, big = this.type === 'boss' || T.elite;
     dmg *= 1 - T.armor * (1 - (o.ap || 0));
     if (T.bones) { if (o.ranged) dmg *= 0.55; if (o.heavy) dmg *= 1.25; }
     // a raised shield turns what comes from the front
     const bc = T.blockCh ?? 0.65;
-    if (this.shield && !o.over && this.state !== 'attack' && this.state !== 'stagger' && Math.abs(wrapA(Math.atan2(from.x - this.pos.x, from.z - this.pos.z) - this.yaw)) < 1.0 && Math.random() < (o.heavy ? bc * 0.55 : bc)) {
+    if (this.shield && !o.over && this.state !== 'attack' && this.state !== 'stagger' && this.state !== 'hit' && Math.abs(wrapA(Math.atan2(from.x - this.pos.x, from.z - this.pos.z) - this.yaw)) < 1.0 && Math.random() < (o.heavy ? bc * 0.55 : bc)) {
       dmg *= 0.2; poise *= 0.6; sfx.clang(); this.blockT = 0.5;
     }
     if (T.regen) this.regenT = 0;
     this.hp -= dmg; G.spawnDmg && G.spawnDmg(this, dmg, { crit: o.back || o.head || o.crit, label: o.back ? 'Backstab' : o.head ? 'Headshot' : o.crit ? 'Crit' : '' });
     if (!T.bones) G.blood && G.blood(this.pos.x, this.y + 1.2 * this.rig.scale, this.pos.z, o.heavy ? 8 : 4); else sfx.thud(1);
     sfx.flesh(o.heavy);
-    if (!this.alert) this.becomeAlert(true, true);
     if (this.hp <= 0) { this.die(from); return; }
+    if (!this.alert) this.becomeAlert(true, true);
     this.poiseAcc += poise; this.poiseT = 3;
     if (this.poiseAcc >= T.poise) { this.poiseAcc = 0; this.state = 'stagger'; this.stT = 0; this.stDur = big ? 1.6 : 1.1; this.knock(from, (o.heavy ? 1.2 : 0.7) / (big ? 2.5 : 1)); }
-    else if (this.state !== 'attack' || this.type === 'peasant' && this.stT / this.atkDur < 0.45 || this.type === 'goblin' || this.type === 'imp') { if (!big) { this.state = 'hit'; this.stT = 0; this.stDur = 0.38; this.knock(from, 0.35); } }
+    else if (this.state !== 'stagger' && (this.state !== 'attack' || (this.type === 'peasant' && this.stT / this.atkDur < 0.45) || this.type === 'goblin' || this.type === 'imp')) { if (!big) { this.state = 'hit'; this.stT = 0; this.stDur = 0.38; this.knock(from, 0.35); } }
   }
   knock(from, amt) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.vel.x += dx / l * amt * 5; this.vel.z += dz / l * amt * 5; }
   die(from) {
     this.dead = true; this.state = 'dead'; this.stT = 0; this.fwd = Math.random() < 0.4;
     if (P.lock === this) P.lock = null;
     sfx.zdie(this.pos);
-    if (this.spawn) this.spawn.next = G.t + (this.spawn.boss ? 1800 : 300 + Math.random() * 200);
-    if (this.type === 'boss') { G.onBossDead && G.onBossDead(this); return; }
+    const bossId = spawnBossId(this.spawn);
+    if (bossId) { markSlain(bossId); this.spawn.next = 1e12; }
+    else if (this.spawn) this.spawn.next = G.t + (this.spawn.boss ? 1e12 : 300 + Math.random() * 200);
+    if (this.type === 'boss') { this.alive = false; this.active = false; releaseBossBar(this); G.onBossDead && G.onBossDead(this); return; }
     const T = this.T, r = rng(this.id * 7919 + 13), luck = bonuses().lootLuck; const cont = { w: 5, h: T.elite ? 5 : 4, items: [] };
     if (this.foe) {
-      if (G.bossBar === this) G.bossBar = null;
-      if (T.elite) { this.active = false; sfx.bossMusic && sfx.bossMusic(false); sfx.victory && sfx.victory(); msg(T.name + ' is slain', '#e0c070'); G.showVictory?.(T.name, 900); G.clearBossMarker?.({ x: this.pos.x, z: this.pos.z, zone: this.spawn?.zone, type: this.type, caveId: this.spawn?.caveId }); }
+      releaseBossBar(this);
+      if (T.elite) { this.active = false; sfx.victory && sfx.victory(); msg(T.name + ' is slain', '#e0c070'); G.showVictory?.(T.name, 900); G.clearBossMarker?.({ x: this.pos.x, z: this.pos.z, zone: this.spawn?.zone, type: this.type, caveId: this.spawn?.caveId }); }
       if (this.type === 'imp') burst(this.pos.x, this.y + 0.6 * this.rig.scale, this.pos.z, 1.1, 0xff8030);
       if (this.type === 'troll' && ITEMS.trollclub) { const tc = mkItem('trollclub', { cond: 55 + Math.floor(Math.random() * 35) }); if (!addTo(cont, tc)) cont.items.push(tc); }
       if (this.type === 'blacksmith' && ITEMS.smithhammer) { const sh = mkItem('smithhammer', { cond: 65 + Math.floor(r() * 30) }); if (!addTo(cont, sh)) cont.items.push(sh); }
@@ -560,9 +588,11 @@ export class Zombie {
     if (this.state === 'idle' || this.state === 'wander' || this.state === 'investigate') { this.state = 'chase'; this.stT = 0; }
     if (!silent) sfx.zalert(this.pos);
     if (this.foe && this.T.elite && !this.active) {
-      this.active = true; if (!G.bossBar || G.bossBar.dead || !G.bossBar.active) G.bossBar = this;
-      sfx.bossRoar && sfx.bossRoar(); sfx.bossMusic && sfx.bossMusic(true); msg(this.T.name, '#c9b27a');
-      this.state = 'chase'; this.startAttack('fRoar'); this.cd = 0.4;
+      this.active = true;
+      const prio = (this.type === 'marshal' || this.type === 'foreman') ? 3 : 2;
+      claimBossBar(this, { music: true, prio });
+      sfx.bossRoar && sfx.bossRoar(); msg(this.T.name, '#c9b27a');
+      this.state = 'chase'; this.startAttack('fRoar'); this.nextCd = 0.4;
     }
     for (const o of G.zombies) {
       if (o === this || o.alert || o.dead) continue;
@@ -591,15 +621,18 @@ export class Zombie {
     if (P.torchLit) range = Math.max(range, (P.eq.off && ITEMS[P.eq.off.t]?.draw) || 24);
     if (P.sprinting) range *= 1.15;
     range *= 1 + bonuses().stealthMul;
+    let spotted = false;
     if (realmOk && d < range) {
       const fa = Math.abs(wrapA(Math.atan2(dx, dz) - this.yaw));
       const inCone = fa < 1.15 || d < 2.4;
       if (inCone && losClear(this.pos.x, this.y + 1.5, this.pos.z, P.pos.x, P.y + 1.3, P.pos.z)) {
+        spotted = true;
         this.aware += (1.4 - d / range) * 0.6 * (P.crouchK > 0.5 ? 0.6 : 1);
         if (this.aware >= 1) { this.becomeAlert(); return; }
         if (this.aware > 0.35 && this.state !== 'investigate') { this.goal = { x: P.pos.x, z: P.pos.z }; this.state = 'investigate'; this.stT = 0; }
       }
-    } else this.aware = Math.max(0, this.aware - 0.05);
+    }
+    if (!spotted) this.aware = Math.max(0, this.aware - 0.05);
     for (const n of G.noise) {
       const ny = n.y ?? P.y;
       if (!sameRealm(this.pos.x, this.y, this.pos.z, n.x, ny, n.z, isBoss ? 3.2 : 5.5)) continue;
@@ -639,18 +672,19 @@ export class Zombie {
         const gx = g.x - this.pos.x, gz = g.z - this.pos.z, gd = Math.hypot(gx, gz);
         spd = (this.state === 'wander' ? T.walk : T.walk * 1.9) * (this.slow || 1);
         tv = setV(this.tv, gx / (gd || 1), gz / (gd || 1));
-        if (gd < 1 || this.stT > 14) { if (this.state === 'investigate') this.home = { x: this.pos.x, z: this.pos.z }; this.state = 'idle'; this.stT = 0; this.goal = null; }
+        if (gd < 1 || this.stT > 14) { if (this.state === 'investigate' && !this.spawn?.boss && !this.spawn?.guaranteed && !this.den && !this.T.elite) this.home = { x: this.pos.x, z: this.pos.z }; this.state = 'idle'; this.stT = 0; this.goal = null; }
         break;
       }
       case 'chase': {
         if (!this.alert) { this.state = 'investigate'; this.stT = 0; break; }
         spd = T.run * (this.type === 'boss' && this.hp < this.maxHp / 2 ? 1.15 : 1) * (this.slow || 1);
-        if (this.sees && d < 22 && (this.losT > G.t || (this.direct = rayCast(this.pos.x, this.y + 0.6, this.pos.z, P.pos.x, P.y + 0.6, P.pos.z) > 0.99, this.losT = G.t + 0.2, this.direct)) && this.direct) tv = setV(this.tv, dx / d, dz / d);
+        const dirRange = T.ai === 'archer' ? 28 : 22, invD = 1 / (d || 1);
+        if (this.sees && d < dirRange && (this.losT > G.t || (this.direct = rayCast(this.pos.x, this.y + 0.6, this.pos.z, P.pos.x, P.y + 0.6, P.pos.z) > 0.99, this.losT = G.t + 0.2, this.direct)) && this.direct) tv = setV(this.tv, dx * invD, dz * invD);
         else { const f = flowDir(this.pos.x, this.pos.z); tv = f ? setV(this.tv, f.x, f.z) : null; if (!tv && this.lastSeen) { const lx = this.lastSeen.x - this.pos.x, lz = this.lastSeen.z - this.pos.z, ll = Math.hypot(lx, lz) || 1; tv = setV(this.tv, lx / ll, lz / ll); } }
-        if (this.type === 'boss') { this.bossThink(d, dx, dz); break; }
+        if (this.type === 'boss') { this.bossThink(dt, d, dx, dz); break; }
         if (this.foe) { const o = this.foeThink(dt, d, dx, dz, tv); tv = o.tv; spd = o.spd; if (o.face != null) face = o.face; break; }
         if (d < 1.75 && this.cd <= 0 && !P.dead) this.startAttack('zSwipe');
-        else if (d > 2.6 && d < 4.2 && this.cd <= 0 && this.sees && Math.random() < dt * 0.6) this.startAttack('zLunge');
+        else if (d > 2.6 && d < 4.2 && this.cd <= 0 && !P.dead && this.sees && Math.random() < dt * 0.6) this.startAttack('zLunge');
         if (d < 1.2) spd = 0;
         break;
       }
@@ -688,10 +722,10 @@ export class Zombie {
           }
         }
         // Phase 2 Oathbreaker empower burst at peak of fRoar (gives ~1.55 s to strike & roll out!)
-        if (this.type === 'marshal' && this.atk === 'fRoar' && !this.roarBoom && t >= 0.72) {
+        if (this.type === 'marshal' && this.atk === 'fRoar' && this.p2Roar && !this.roarBoom && t >= 0.72) {
           this.roarBoom = true;
           G.shock && G.shock(this.pos.x, this.y, this.pos.z);
-          sfx.slam(); G.camShake && G.camShake(0.38);
+          sfx.slam(); G.camShake?.(0.38);
           burst(this.pos.x, this.y + 1.3 * this.rig.scale, this.pos.z, 2.0, 0xffc844);
           if (d < 3.2 && Math.abs(P.y - this.y) < 2.2) hurtPlayer(T.dmg * 0.75, this.pos, { heavy: true, bleed: 0 });
         }
@@ -714,12 +748,13 @@ export class Zombie {
         if (this.stT >= this.atkDur) {
           this.state = 'chase'; this.stT = 0;
           const mP2 = this.type === 'marshal' && this.hp < this.maxHp * 0.55;
-          this.cd = this.type === 'marshal' ? (mP2 ? 0.85 + Math.random() * 0.40 : 1.05 + Math.random() * 0.45)
+          this.cd = this.nextCd ?? (this.type === 'marshal' ? (mP2 ? 0.85 + Math.random() * 0.40 : 1.05 + Math.random() * 0.45)
             : this.type === 'boss' ? 0.5 + Math.random() * 0.9
             : this.T.elite ? 0.4 + Math.random() * 0.8
             : this.T.strong ? 0.3 + Math.random() * 0.65
-            : this.foe ? 0.35 + Math.random() * 0.9 : 0.6 + Math.random() * 1.2;
-          this.after && this.after();
+            : this.foe ? 0.35 + Math.random() * 0.9 : 0.6 + Math.random() * 1.2);
+          this.nextCd = null;
+          if (this.after) { const fn = this.after; this.after = null; if (!P.dead) fn(); }
         }
         break;
       }
@@ -742,14 +777,15 @@ export class Zombie {
       const turn = this.state === 'attack' ? (aClip?.breath && this.stT / this.atkDur >= aClip.act[0] ? 1.1 : this.type === 'boss' ? 5.5 : 7.5) : 7;
       this.yaw = dampA(this.yaw, face, turn, dt);
     }
+    const ox = this.pos.x, oz = this.pos.z;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
-    moveCircle(this.pos, this.rad, this.y, 1.7 * this.rig.scale);
+    moveCircle(this.pos, this.rad, this.y, 1.7 * this.rig.scale, setV(_mref, ox, oz));
     if (this.light) {
       if (this.type === 'foreman') this.light.pos.set(this.pos.x + Math.sin(this.yaw + 0.55) * 0.42, this.y + 1.48 * this.rig.scale + Math.sin(G.t * 4.2 + this.id) * 0.06, this.pos.z + Math.cos(this.yaw + 0.55) * 0.42);
       else this.light.pos.set(this.pos.x, this.y + 1.6 * this.rig.scale, this.pos.z);
     }
     // keep the player and the dead apart (only on the same floor)
-    if (!P.dead && Math.abs(this.y - P.y) < 1.7) { const px = this.pos.x - P.pos.x, pz = this.pos.z - P.pos.z, pd = Math.hypot(px, pz), mn = this.rad + 0.34; if (pd < mn && pd > 1e-4 && P.state !== 'roll') { const push = (mn - pd) * 0.5; this.pos.x += px / pd * push; this.pos.z += pz / pd * push; P.pos.x -= px / pd * push; P.pos.z -= pz / pd * push; moveCircle(this.pos, this.rad, this.y, 1.7 * this.rig.scale); moveCircle(P.pos, 0.36, P.y); } }   // a crowd cannot shove anyone through a fence
+    if (!P.dead && Math.abs(this.y - P.y) < 1.7) { const px = this.pos.x - P.pos.x, pz = this.pos.z - P.pos.z, pd = Math.hypot(px, pz), mn = this.rad + 0.34; if (pd < mn && pd > 1e-4 && P.state !== 'roll') { const push = (mn - pd) * 0.5, zx0 = this.pos.x, zz0 = this.pos.z, px0 = P.pos.x, pz0 = P.pos.z; this.pos.x += px / pd * push; this.pos.z += pz / pd * push; P.pos.x -= px / pd * push; P.pos.z -= pz / pd * push; moveCircle(this.pos, this.rad, this.y, 1.7 * this.rig.scale, setV(_mref, zx0, zz0)); moveCircle(P.pos, 0.36, P.y, 1.75, setV(_pref, px0, pz0)); } }   // a crowd cannot shove anyone through a fence
     if (this.type === 'boss' && W.bailey) { const b = W.bailey; this.pos.x = clamp(this.pos.x, b.x0 + 1, b.x1 - 1); this.pos.z = clamp(this.pos.z, b.z0 + 1, b.z1 - 1.5); }
     const gy = supportAt(this.pos.x, this.pos.z, this.y); this.y = damp(this.y, gy, 15, dt);
     this.animate(dt);
@@ -761,7 +797,7 @@ export class Zombie {
     this.atkTgt = { x: P.pos.x, y: P.y, z: P.pos.z };
     this.atkDist = clamp(Math.hypot(P.pos.x - this.pos.x, P.pos.z - this.pos.z) - 1.15, 1.8, CLIPS[name].move || 3.5);
     const T = this.T, sp = this.type === 'boss' && this.hp < this.maxHp / 2 ? 1.2 : this.type === 'marshal' ? (this.hp < this.maxHp * 0.55 ? 1.06 : 0.94) : this.type === 'foreman' ? (this.hp < this.maxHp / 2 ? 1.16 : 0.96) : this.type === 'guard' ? 1.05 : T.elite ? (this.hp < this.maxHp / 2 ? 1.12 : 0.95) : this.type === 'cryptreaver' ? 1.12 : this.type === 'berserker' ? (this.enraged ? 1.18 : 1.0) : this.type === 'ashfiend' ? 1.15 : this.type === 'goblin' || this.type === 'imp' ? 1.2 : this.type === 'dwarf' ? 0.95 : 1;
-    this.atkDur = CLIPS[name].dur / sp; this.after = null;
+    this.atkDur = CLIPS[name].dur / sp; this.after = null; this.nextCd = null;
     if (name === 'fRoar') { this.atkHit = true; return; }
     if (this.foe && !T.elite && ['slash1', 'slash2', 'heavy', 'thrust', 'heavyThrust', 'whirlGreat', 'whirlFlail'].includes(this.atkGen)) sfx.swing(0.8); else sfx.zattack(this.pos, this.type === 'boss' || T.elite || T.strong);
   }
@@ -801,8 +837,8 @@ export class Zombie {
     let hit = d < R && ang < arc && Math.abs(P.y - this.y) < 1.8 * Math.max(1, this.rig.scale);
     if (slammer && clip === 'bSlam') {
       const k = boss ? 2.8 : 1.9 * this.rig.scale, ix = this.pos.x + Math.sin(this.yaw) * k, iz = this.pos.z + Math.cos(this.yaw) * k;
-      G.shock && G.shock(ix, this.y, iz); sfx.slam(); G.camShake(boss ? 0.35 : 0.25);
-      if (!hit && Math.hypot(P.pos.x - ix, P.pos.z - iz) < (this.type === 'foreman' ? 3.4 : big ? 3.2 : 2.6)) { this.atkHit = true; hurtPlayer(boss ? 18 : T.dmg * 0.55, { x: ix, z: iz }, { heavy: true, bleed: 0 }); return; }
+      G.shock && G.shock(ix, this.y, iz); sfx.slam(); G.camShake?.(boss ? 0.35 : 0.25);
+      if (!hit && Math.abs(P.y - this.y) < 2.2 && Math.hypot(P.pos.x - ix, P.pos.z - iz) < (this.type === 'foreman' ? 3.4 : big ? 3.2 : 2.6)) { this.atkHit = true; hurtPlayer(boss ? 18 : T.dmg * 0.55, { x: ix, z: iz }, { heavy: true, bleed: 0 }); return; }
     }
     if (!hit) { if (slammer && clip === 'bSlam') this.atkHit = true; return; }
     this.atkHit = true;
@@ -813,11 +849,11 @@ export class Zombie {
     if (res === 'block' && !big && this.type !== 'guard' && this.type !== 'dwarf' && T.ai !== 'knight' && T.ai !== 'berserker') { this.state = 'hit'; this.stT = 0; this.stDur = 0.55; }
   }
   // ---------- the living foes ----------
-  disengage() { this.active = false; if (G.bossBar === this) G.bossBar = null; if (this.T.elite) sfx.bossMusic && sfx.bossMusic(false); }
+  disengage() { this.active = false; releaseBossBar(this); }
   foeThink(dt, d, dx, dz, path) {
-    const T = this.T, o = this.fo || (this.fo = { tv: null, spd: 0, face: null }), toP = setV(this.tv, dx / (d || 1), dz / (d || 1));
+    const T = this.T, o = this.fo || (this.fo = { tv: null, spd: 0, face: null }), invD = 1 / (d || 1);
     o.tv = path; o.spd = T.run; o.face = null;
-    const away = (k, side = 0) => { const s = this.flank * side; o.tv = setV(this.tv, -dx / d + -dz / d * s, -dz / d + dx / d * s); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l; o.spd = k; o.face = Math.atan2(dx, dz); };
+    const away = (k, side = 0) => { const s = this.flank * side; o.tv = setV(this.tv, -dx * invD + -dz * invD * s, -dz * invD + dx * invD * s); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l; o.spd = k; o.face = Math.atan2(dx, dz); };
     const can = this.cd <= 0 && !P.dead;
     switch (T.ai) {
       case 'pack': { // goblins: come at the flanks, stab, skip back out; run when badly hurt
@@ -842,8 +878,8 @@ export class Zombie {
       case 'archer': { // keep a bowshot off, give ground, loose when there is a clear line
         if (d < 2 && can) { this.startAttack('punchR'); return o; }
         if (d < 6) away(T.walk * 2.2, 0.5);
-        else if (d < 18 && this.sees) { o.tv = setV(this.tv, -dz / d * this.flank, dx / d * this.flank); o.spd = T.walk * 0.7; o.face = Math.atan2(dx, dz); if (Math.random() < dt * 0.3) this.flank = -this.flank; }
-        if (d >= 3.5 && d < 28 && this.sees && can && this.direct !== false) { this.startAttack('fShoot'); this.cd = 1.4 + Math.random() * 1.6; }
+        else if (d < 18 && this.sees) { o.tv = setV(this.tv, -dz * invD * this.flank, dx * invD * this.flank); o.spd = T.walk * 0.7; o.face = Math.atan2(dx, dz); if (Math.random() < dt * 0.3) this.flank = -this.flank; }
+        if (d >= 3.5 && d < 28 && this.sees && can && this.direct !== false) { this.startAttack('fShoot'); this.nextCd = 1.4 + Math.random() * 1.6; }
         return o;
       }
       case 'brute': { // dwarves: a steady advance, axe overhead, a shoulder charge at a gap
@@ -855,7 +891,7 @@ export class Zombie {
       case 'darter': { // imps: weave in, claw, spring away; spit fire from range
         if (this.backT > 0) { this.backT -= dt; away(T.run, 1.2); return o; }
         const w = Math.sin(G.t * 3.1 + this.dart) * 0.9;
-        o.tv = setV(this.tv, dx / d - dz / d * w, dz / d + dx / d * w); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l;
+        o.tv = setV(this.tv, dx * invD - dz * invD * w, dz * invD + dx * invD * w); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l;
         if (d > 5 && d < 16 && this.sees && !(this.fireCd > 0) && can) { this.startAttack('fThrow'); this.fireCd = 3.5 + Math.random() * 3; return o; }
         if (d < T.reach + 0.2 && can) { this.startAttack('fClaw'); this.after = () => { this.backT = 0.8 + Math.random() * 0.7; this.dart = Math.random() * 6; }; }
         return o;
@@ -926,9 +962,9 @@ export class Zombie {
       case 'berserker': { // ironclad berserker: heavy cleaves & shoulder charges; bloodrage below 55% HP unlocks whirl + shockwave slam
         if (!this.enraged && this.hp < this.maxHp * 0.55) {
           this.enraged = true;
-          this.startAttack('fRoar'); this.cd = 0.25;
+          this.startAttack('fRoar'); this.nextCd = 0.25;
           sfx.foe && sfx.foe(this.pos, 'berserker', true);
-          G.camShake && G.camShake(0.18);
+          G.camShake?.(0.18);
           return o;
         }
         if (this.enraged) o.spd = T.run * 1.12;
@@ -1031,7 +1067,7 @@ export class Zombie {
       case 'stalker': { // ash stalker: rapid flanking predator with claw combos, leaping pounces, fire breath, and twin ember volleys
         if (d < 9 && d > 2.4 && this.sees) {
           const w = (this.flank * 0.55) + Math.sin(G.t * 2.8 + this.dart) * 0.45;
-          o.tv = setV(this.tv, dx / d - dz / d * w, dz / d + dx / d * w); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l;
+          o.tv = setV(this.tv, dx * invD - dz * invD * w, dz * invD + dx * invD * w); const l = Math.hypot(o.tv.x, o.tv.z) || 1; o.tv.x /= l; o.tv.z /= l;
         }
         if (d < 1.45) o.spd = 0;
         if (!can) return o;
@@ -1042,7 +1078,7 @@ export class Zombie {
             this.cd = 0; this.startAttack('fClaw'); this.after = () => { this.flank = -this.flank; };
           };
           else this.after = () => { this.flank = -this.flank; };
-        } else if (d >= 3.0 && d < 6.5 && this.sees && !(this.fireCd > 0) && Math.random() < 0.45) {
+        } else if (d >= 3.0 && d < 6.5 && this.sees && !(this.fireCd > 0) && Math.random() < dt * 2.5) {
           this.startAttack('fBreath'); this.atkDur *= 0.8; this.fireCd = 5.5 + Math.random() * 2.5;
         } else if (d >= 4.0 && d <= 8.2 && this.sees && Math.random() < dt * 1.5) {
           this.startAttack('zLunge');
@@ -1055,10 +1091,10 @@ export class Zombie {
         const p2 = this.hp < this.maxHp * 0.55;
         if (p2 && !this.p2Roar) {
           this.p2Roar = true;
-          this.startAttack('fRoar'); this.cd = 0.3;
+          this.startAttack('fRoar'); this.nextCd = 0.3;
           sfx.bossRoar && sfx.bossRoar();
           sfx.foe && sfx.foe(this.pos, 'foreman', true);
-          G.camShake && G.camShake(0.3);
+          G.camShake?.(0.3);
           return o;
         }
         if (p2) o.spd = T.run * 1.2;
@@ -1103,10 +1139,10 @@ export class Zombie {
         const p2 = this.hp < this.maxHp * 0.55;
         if (p2 && !this.p2Roar) {
           this.p2Roar = true;
-          this.startAttack('fRoar'); this.atkDur = 2.2; this.cd = 0.65;
+          this.startAttack('fRoar'); this.atkDur = 2.2; this.nextCd = 0.65;
           sfx.bossRoar && sfx.bossRoar();
           sfx.foe && sfx.foe(this.pos, 'marshal', true);
-          G.camShake && G.camShake(0.28);
+          G.camShake?.(0.28);
           burst(this.pos.x, this.y + 1.4 * this.rig.scale, this.pos.z, 1.5, 0xffd858);
           return o;
         }
@@ -1114,7 +1150,7 @@ export class Zombie {
         if (!can) {
           if (Math.random() < dt * 0.45) this.flank = -this.flank;
           const dir = Math.sign(this.flank || 1);
-          const nx = dx / (d || 1), nz = dz / (d || 1);
+          const nx = dx * invD, nz = dz * invD;
           if (d < 6.8 && this.sees) {
             const radPush = d < 3.4 ? -0.35 : d > 5.0 ? 0.35 : 0;
             const sx = -nz * dir + nx * radPush, sz = nx * dir + nz * radPush, sl = Math.hypot(sx, sz) || 1;
@@ -1241,12 +1277,12 @@ export class Zombie {
     const ang = Math.abs(wrapA(Math.atan2(dx, dz) - this.yaw));
     if (d < 7.5 && ang < 0.42 && Math.abs(P.y - this.y) < 3 && losClear(mouth.x, mouth.y, mouth.z, P.pos.x, P.y + 1, P.pos.z)) hurtPlayer(this.T.fire * 0.32, this.pos, { heavy: false, bleed: 0, fire: true });
   }
-  bossThink(d, dx, dz) {
-    if (!this.active) return;
+  bossThink(dt, d, dx, dz) {
+    if (!this.active || P.dead) return;
     if (this.cd > 0) return;
     const p2 = this.hp < this.maxHp / 2;
     if (d < 3.3) { this.startAttack(Math.random() < (p2 ? 0.45 : 0.35) ? 'bSlam' : 'bSweep'); if (p2 && Math.random() < 0.5) this.after = () => { this.cd = 0; this.startAttack('bSweep'); this.after = null; }; }
-    else if (d > 7 && Math.random() < 0.02) { this.startAttack('bSlam'); this.atkDur *= 0.9; }
+    else if (d > 7 && Math.random() < dt * 1.2) { this.startAttack('bSlam'); this.atkDur *= 0.9; }
   }
   // small touches over the walk: a goblin's head on a swivel, a demon's wings half open, an ogre's lumbering sway
   foePose(dt, P0) {
@@ -1273,7 +1309,7 @@ export class Zombie {
     sph.center.set(this.pos.x, this.y + 1, this.pos.z); sph.radius = 2.4 * this.rig.scale;
     const near = fd < Math.min(U.uFog.value.y + 4, 170), vis = near && frustum.intersectsSphere(sph);
     this.rig.root.visible = near;
-    let drawYaw = this.yaw, jumpY = 0, flipA = 0;
+    let drawYaw = this.yaw, jumpY = 0;
     const aClip = this.state === 'attack' ? CLIPS[this.atk] : null;
     if (aClip) {
       const wt = clamp(this.stT / this.atkDur, 0, 1);
@@ -1286,10 +1322,6 @@ export class Zombie {
       if (aClip.jump && wt >= aClip.jump[0] && wt <= aClip.jump[1]) {
         const u = clamp((wt - aClip.jump[0]) / (aClip.jump[1] - aClip.jump[0]), 0, 1);
         jumpY = 4 * u * (1 - u) * aClip.jump[2];
-      }
-      if (aClip.flip && wt >= aClip.flip[0] && wt <= aClip.flip[1]) {
-        const u = clamp((wt - aClip.flip[0]) / (aClip.flip[1] - aClip.flip[0]), 0, 1);
-        flipA = Math.PI * 2 * (u * u * (3 - 2 * u));
       }
     }
     this.rig.place(this.pos.x, this.y + jumpY, this.pos.z, drawYaw, this.y, vis && fd < 40);
@@ -1335,7 +1367,7 @@ export class Zombie {
     if (this.bowM && this.state !== 'attack' && !this.dead) layer(base, base, BOW_REST, 1);
     let pose = base;
     switch (this.state) {
-      case 'attack': pose = kf(CLIPS[this.atk].keys, clamp(this.stT / this.atkDur, 0, 1), base, out); if (flipA) pose[BI.hips * 3] += flipA; if (this.rig.held.main && !this.bowM) this.rig.held.main.rotation.z = clipRoll(CLIPS[this.atk], clamp(this.stT / this.atkDur, 0, 1)); break;
+      case 'attack': pose = kf(CLIPS[this.atk].keys, clamp(this.stT / this.atkDur, 0, 1), base, out); if (this.rig.held.main && !this.bowM) this.rig.held.main.rotation.z = clipRoll(CLIPS[this.atk], clamp(this.stT / this.atkDur, 0, 1)); break;
       case 'hit': pose = hitPose(this.stT / this.stDur, base, false, out); break;
       case 'stagger': pose = hitPose(this.stT / this.stDur, base, true, out); break;
       case 'dead': pose = deathPose(clamp(this.stT / 1.0, 0, 1), base, this.fwd, out); this.posed = this.stT > 1.0; break;
@@ -1349,7 +1381,7 @@ export class Zombie {
     if (this.weapon && (this.two || this.wstyle === 'flail')) heldTick(this.rig, this.weapon, dt, (this.dead || (this.state === 'attack' && this.atk === 'mKnife')) ? 0 : 1);
     if (this.rig.cape) capeStep(this.rig, dt, { ground: this.y, lite: fd > 12, far: fd > 32 });
     if (this.rig.hairPhys) hairStep(this.rig, dt, { far: fd > 24 });
-    this.rig.mat.uniforms.uSunMul.value = this.indoor ? 0.12 : 1;
+    if (!this.dead) this.rig.mat.uniforms.uSunMul.value = this.indoor ? 0.12 : 1;
   }
 }
 
@@ -1403,20 +1435,20 @@ function shoot(kind, from, dir, speed, dmg, owner) {
 }
 // short-lived glowing puffs: breath, bursts, embers
 function flame(at, fx, fz, sc = 1, ember = false) {
-  const m = new THREE.Sprite(glowMat(ember ? 0xff6020 : 0xffa050)); m.position.copy(at); m.scale.setScalar(0.25 * sc); scene.add(m);
+  const m = new THREE.Sprite(fxGlowMat(ember ? 0xff6020 : 0xffa050)); m.position.copy(at); m.scale.setScalar(0.25 * sc); scene.add(m);
   const sp = ember ? 0.4 : 7 + Math.random() * 3;
   FX.push({ m, vx: fx * sp + (Math.random() - 0.5) * 1.2, vy: ember ? 1.2 + Math.random() : 0.4 + Math.random() * 0.8, vz: fz * sp + (Math.random() - 0.5) * 1.2, t: 0, life: ember ? 0.9 : 0.55, s0: 0.25 * sc, s1: (ember ? 0.35 : 1.5) * sc });
 }
 function burst(x, y, z, sc = 1, col = 0xff8030) {
-  for (let i = 0; i < 10; i++) { const a = Math.random() * 6.28, m = new THREE.Sprite(glowMat(col)); m.position.set(x, y, z); scene.add(m); FX.push({ m, vx: Math.cos(a) * 3 * sc, vy: 1 + Math.random() * 2.5, vz: Math.sin(a) * 3 * sc, t: 0, life: 0.5, s0: 0.4 * sc, s1: 1.0 * sc }); }
+  for (let i = 0; i < 10; i++) { const a = Math.random() * 6.28, m = new THREE.Sprite(fxGlowMat(col)); m.position.set(x, y, z); scene.add(m); FX.push({ m, vx: Math.cos(a) * 3 * sc, vy: 1 + Math.random() * 2.5, vz: Math.sin(a) * 3 * sc, t: 0, life: 0.5, s0: 0.4 * sc, s1: 1.0 * sc }); }
 }
-function dropShot(i) { const s = SHOTS[i]; scene.remove(s.mesh); if (s.mesh.material !== MATS.white && s.mesh.material !== MATS.emis) s.mesh.material.dispose(); if (s.light) { const k = G.lights.indexOf(s.light); if (k >= 0) G.lights.splice(k, 1); } SHOTS.splice(i, 1); }
+function dropShot(i) { const s = SHOTS[i]; scene.remove(s.mesh); if (s.light) { const k = G.lights.indexOf(s.light); if (k >= 0) G.lights.splice(k, 1); } SHOTS.splice(i, 1); }
 const SA = new THREE.Vector3(), SB = new THREE.Vector3(), SH = new THREE.Vector3();
 function hitsPlayer(a, b, r2 = 0.2) {
-  if (P.dead) return false;
+  if (P.dead) return -1;
   const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 0.15));
-  for (let i = 0; i <= steps; i++) { SH.lerpVectors(a, b, i / steps); if (SH.y > P.y + 0.05 && SH.y < P.y + 1.85 && (SH.x - P.pos.x) ** 2 + (SH.z - P.pos.z) ** 2 < r2) return true; }
-  return false;
+  for (let i = 0; i <= steps; i++) { const f = i / steps; SH.lerpVectors(a, b, f); if (SH.y > P.y + 0.05 && SH.y < P.y + 1.85 && (SH.x - P.pos.x) ** 2 + (SH.z - P.pos.z) ** 2 < r2) return f; }
+  return -1;
 }
 function updateShots(dt) {
   for (let i = SHOTS.length - 1; i >= 0; i--) {
@@ -1424,24 +1456,30 @@ function updateShots(dt) {
     if (s.stuck) { if (s.life > 6) dropShot(i); continue; }
     if (s.life > (s.kind === 'wave' ? 1.8 : 4)) { dropShot(i); continue; }
     SA.copy(s.pos); s.vel.y -= (s.kind === 'arrow' ? GRAV : s.kind === 'knife' ? GRAV * 0.45 : s.kind === 'wave' ? 0 : 1.2) * dt; SB.copy(s.pos).addScaledVector(s.vel, dt);
-    if (hitsPlayer(SA, SB, s.kind === 'wave' ? 0.72 : s.kind === 'knife' ? 0.26 : 0.2)) {
-      const src = s.owner ? s.owner.pos : SA;
-      hurtPlayer(s.dmg, { x: src.x, z: src.z }, { heavy: s.kind === 'fire' || s.kind === 'wave', bleed: (s.kind === 'arrow' || s.kind === 'knife') ? 0.3 : 0, fire: s.kind === 'fire' || s.kind === 'wave' });
-      if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y, SB.z, s.kind === 'wave' ? 1.15 : 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); sfx.ignite(); } else sfx.thunk();
-      dropShot(i); continue;
-    }
     const inC = inCaveAt(SA.x, SA.z, SA.y - 0.9);
-    let f = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z);
+    let wf = rayCast(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z);
     if (CAVES.length && (inC || SA.y < terrainH(SA.x, SA.z) - 0.5)) {
       const cf = caveRay(SA.x, SA.y, SA.z, SB.x, SB.y, SB.z, 0.05);
-      if (cf < f) f = cf;
+      if (cf < wf) wf = cf;
     }
     const gy = groundH(SB.x, SB.z, SB.y);
     const groundHit = SB.y < gy && (gy - SB.y < 3.5 || (!inC && SA.y >= gy - 0.5));
     const rockFallback = !groundHit && SB.y < gy && gy - SB.y >= 3.5;
-    if (f < 1 || groundHit || rockFallback) {
-      if (f < 1) SB.lerpVectors(SA, SB, f);
-      else if (groundHit) SB.y = gy + 0.02;
+    let gf = 1;
+    if (groundHit) { const dySeg = SA.y - SB.y; gf = dySeg > 1e-4 ? clamp((SA.y - gy) / dySeg, 0, 1) : 0; }
+    else if (rockFallback) gf = 0;
+    const stopF = Math.min(wf, gf);
+    const pf = hitsPlayer(SA, SB, s.kind === 'wave' ? 0.72 : s.kind === 'knife' ? 0.26 : 0.2);
+    if (pf >= 0 && pf <= stopF) {
+      SH.lerpVectors(SA, SB, pf);
+      const src = s.owner ? s.owner.pos : SA;
+      hurtPlayer(s.dmg, { x: src.x, z: src.z }, { heavy: s.kind === 'fire' || s.kind === 'wave', bleed: (s.kind === 'arrow' || s.kind === 'knife') ? 0.3 : 0, fire: s.kind === 'fire' || s.kind === 'wave' });
+      if (s.kind === 'fire' || s.kind === 'wave') { burst(SH.x, SH.y, SH.z, s.kind === 'wave' ? 1.15 : 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); sfx.ignite(); } else sfx.thunk();
+      dropShot(i); continue;
+    }
+    if (wf < 1 || groundHit || rockFallback) {
+      if (wf < 1 && wf <= gf) SB.lerpVectors(SA, SB, wf);
+      else if (groundHit) { SB.lerpVectors(SA, SB, gf); SB.y = groundH(SB.x, SB.z, SB.y) + 0.02; }
       else SB.copy(SA);
       if (s.kind === 'fire' || s.kind === 'wave') { burst(SB.x, SB.y + 0.1, SB.z, 0.8, s.kind === 'wave' ? 0xffd452 : 0xff8030); emitNoise(SB.x, SB.z, 8, 'z', SB.y, inCaveAt(SB.x, SB.z, SB.y)); dropShot(i); }
       else { sfx.thunk(); s.pos.copy(SB); s.mesh.position.copy(SB); if (s.light) { const k = G.lights.indexOf(s.light); if (k >= 0) G.lights.splice(k, 1); s.light = null; } s.stuck = true; s.life = 0; }
@@ -1534,7 +1572,11 @@ function regionDens(rec) {
   // goblin camps deep in the woods, dwarf holds and an ogre on the high ground
   const cand = [];
   for (let i = 0; i < 300; i++) { const x = rec.x0 + 40 + r() * (REGION - 80), z = rec.z0 + 40 + r() * (REGION - 80); cand.push({ x, z, h: natural(x, z), f: forestAt(x, z) }); }
-  if (has('goblin')) for (const c of cand.filter((c) => c.f > 0.62).sort(() => r() - 0.5)) { if (out.filter((d) => d.tag === 'camp').length >= 3) break; if (lonely(c.x, c.z, 90) && spaced(c.x, c.z, 140)) den(c.x, c.z, 7, () => mix(['goblin'], 3 + rand(4)), { tag: 'camp' }); }
+  if (has('goblin')) {
+    const wood = cand.filter((c) => c.f > 0.62);
+    for (let i = wood.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [wood[i], wood[j]] = [wood[j], wood[i]]; }
+    for (const c of wood) { if (out.filter((d) => d.tag === 'camp').length >= 3) break; if (lonely(c.x, c.z, 90) && spaced(c.x, c.z, 140)) den(c.x, c.z, 7, () => mix(['goblin'], 3 + rand(4)), { tag: 'camp' }); }
+  }
   const high = cand.filter((c) => lonely(c.x, c.z, 110) && c.h > 25).sort((a, b) => b.h - a.h);
   if (has('dwarf')) for (const c of high) {
     if (out.filter((d) => d.tag === 'hold').length >= 2) break;
@@ -1591,6 +1633,8 @@ export function spawnAround(initial) {
   // guaranteed boss & landmark guardian spawns (watchtower basements, deep caves, town/city blacksmith forges) bypass MAXZ cap
   for (const s of W.spawns) {
     if ((!s.boss && !s.guaranteed) || s.next > G.t) continue;
+    const bossId = spawnBossId(s);
+    if (bossId && slain(bossId)) continue;
     const d = Math.hypot(s.x - P.pos.x, s.z - P.pos.z);
     const mn = s.boss ? 6 : (initial ? 14 : 22);
     if (d < mn || d > 95) continue;
@@ -1616,7 +1660,8 @@ export function spawnAround(initial) {
     if (n <= 0) break;
     s.next = G.t + 25;
     if (Math.random() > (CHANCE[s.zone] ?? 0.5)) continue;
-    const z = new Zombie(pickType(s.zone), s.x + (Math.random() - 0.5), s.z + (Math.random() - 0.5), s);
+    const jx = s.y !== undefined ? 0 : (Math.random() - 0.5), jz = s.y !== undefined ? 0 : (Math.random() - 0.5);
+    const z = new Zombie(pickType(s.zone), s.x + jx, s.z + jz, s);
     G.zombies.push(z); n--;
   }
 }
@@ -1629,28 +1674,48 @@ export function updateZombies(dt) {
   if (G.boss) G.boss.update(dt);
   // tidy corpses
   for (let i = G.corpses.length - 1; i >= 0; i--) {
-    const c = G.corpses[i]; if (c.player) continue;
+    const c = G.corpses[i]; if (c.player || c.persist || c.t >= 1e12) continue;
     const far = Math.hypot(c.x - P.pos.x, c.z - P.pos.z) > 45;
-    if (far && G.t - c.t > 90) { c.rig.dispose(); G.corpses.splice(i, 1); const zi = G.zombies.indexOf(c.zo); if (zi >= 0) G.zombies.splice(zi, 1); }
+    if (far && G.t - c.t > 90) {
+      if (c.zo) c.zo.dispose(); else c.rig.dispose();
+      G.corpses.splice(i, 1);
+      if (c.zo) { const zi = G.zombies.indexOf(c.zo); if (zi >= 0) G.zombies.splice(zi, 1); }
+    }
   }
-  for (let i = G.zombies.length - 1; i >= 0; i--) { const z = G.zombies[i]; if (z.dead && !G.corpses.some((c) => c.zo === z)) { if (z.stT > 1) { z.rig.dispose(); G.zombies.splice(i, 1); } } }
-  G.noise.length = 0;
+  for (let i = G.zombies.length - 1; i >= 0; i--) { const z = G.zombies[i]; if (z.dead && !G.corpses.some((c) => c.zo === z)) { if (z.stT > 1) { z.dispose(); G.zombies.splice(i, 1); } } }
 }
 function despawn() {
   for (let i = G.zombies.length - 1; i >= 0; i--) {
     const z = G.zombies[i]; if (z.dead) continue;
     const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z);
-    if (d > 115 && !z.alert) { z.rig.dispose(); if (z.light) { const k = G.lights.indexOf(z.light); if (k >= 0) G.lights.splice(k, 1); } if (z.spawn) z.spawn.next = G.t + 20; G.zombies.splice(i, 1); }
+    if (d > 115 && !z.alert) { z.dispose(); if (z.spawn && z.spawn.next < 1e11) z.spawn.next = G.t + 20; G.zombies.splice(i, 1); }
   }
 }
-export function clearZombies() { for (const z of G.zombies) { z.rig.dispose(); if (z.light) { const i = G.lights.indexOf(z.light); if (i >= 0) G.lights.splice(i, 1); } } G.zombies.length = 0; clearShots(); for (const L of DENR.values()) for (const d of L) { d.members = []; d.next = 0; } for (const c of G.corpses) if (!c.player) c.rig.dispose(); G.corpses = G.corpses.filter((c) => c.player); }
+export function clearZombies() {
+  for (const z of G.zombies) z.dispose();
+  G.zombies.length = 0;
+  clearShots();
+  for (const L of DENR.values()) for (const d of L) { d.members = []; d.next = 0; }
+  for (let i = G.corpses.length - 1; i >= 0; i--) {
+    const c = G.corpses[i];
+    if (c.zo) { c.zo.dispose(); G.corpses.splice(i, 1); }
+  }
+  for (const s of W.spawns) if (s.next < 1e11) s.next = 0;
+}
 
 // ---------------- boss ----------------
 export function makeBoss() {
   if (G.bossDead) return;
   const b = new Zombie('boss', W.bossAt[0], W.bossAt[1], null); b.yaw = 0; b.active = false; b.alive = true; b.alert = false; b.state = 'idle';
-  b.sense = function () { if (this.active && !P.dead) { this.alert = true; this.sees = true; this.lastSeen = { x: P.pos.x, z: P.pos.z }; } };
+  b.sense = function () { if (this.active && !P.dead) { this.alert = true; this.sees = true; this.lastSeen = { x: P.pos.x, z: P.pos.z }; } else { this.alert = false; this.sees = false; } };
   G.boss = b; b.name = W.castle?.boss || 'Ser Aldric, the Rotted Warden';
 }
-export function wakeBoss() { const b = G.boss; if (!b || b.dead) return; b.active = true; b.alert = true; b.state = 'chase'; b.stT = 0; b.cd = 1.2; sfx.bossRoar(); sfx.bossMusic(true); }
-export function resetBoss() { const b = G.boss; if (!b || b.dead) return; b.hp = b.maxHp; b.pos.set(W.bossAt[0], 0, W.bossAt[1]); b.active = false; b.alert = false; b.state = 'idle'; b.vel.x = b.vel.z = 0; b.yaw = 0; sfx.bossMusic(false); }
+export function wakeBoss() { const b = G.boss; if (!b || b.dead) return; b.active = true; b.alert = true; b.state = 'chase'; b.stT = 0; b.cd = 1.2; claimBossBar(b, { music: true, prio: 3 }); sfx.bossRoar(); }
+export function resetBoss() {
+  const b = G.boss; if (!b || b.dead) return;
+  b.hp = b.maxHp; b.pos.set(W.bossAt[0], 0, W.bossAt[1]); b.y = groundH(W.bossAt[0], W.bossAt[1]);
+  b.active = false; b.alert = false; b.sees = false; b.state = 'idle';
+  b.stT = 0; b.cd = 0; b.nextCd = null; b.poiseAcc = 0; b.poiseT = 0; b.after = null; b.lastSeen = null; b.lostT = 0; b.lodAcc = 0;
+  b.vel.x = b.vel.z = 0; b.yaw = 0;
+  releaseBossBar(b);
+}

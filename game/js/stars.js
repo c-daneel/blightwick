@@ -70,13 +70,14 @@ let starMat = null;
 let loadProm = null;
 
 export function loadStars() {
+  if (starMesh) return Promise.resolve(starMesh);
   if (loadProm) return loadProm;
   loadProm = (async () => {
     try {
       const bin = await fetchBin('data/stars.bin');
       const dv = new DataView(bin);
       const count = Math.floor(bin.byteLength / 8);
-      if (count <= 0) return null;
+      if (count <= 0) { loadProm = null; return null; }
 
       const pos = new Float32Array(count * 3);
       const colMag = new Float32Array(count * 4);
@@ -163,7 +164,7 @@ export function loadStars() {
 
             // 3. Twilight emergence: brightest stars appear first at dusk, mag 6.7 dark-sky stars emerge in full night
             float limMag = mix(-1.8, 6.95, smoothstep(0.04, 0.96, uNight));
-            float vis = smoothstep(limMag + 0.45, limMag - 0.55, effMag);
+            float vis = 1.0 - smoothstep(limMag - 0.55, limMag + 0.45, effMag);
             vis *= smoothstep(0.004, 0.055, y);
 
             // 4. Cloud & high cirrus occlusion matching skyMat in gfx.js
@@ -203,7 +204,7 @@ export function loadStars() {
             vCol = mix(aStar.rgb, aStar.rgb * vec3(1.18, 0.88, 0.62), redK);
             vBright = bCore;
             // Only bright stars (mag < 2.2) produce a soft naked-eye optical scatter halo; faint stars stay crisp pinpoints
-            vHalo = smoothstep(2.6, -1.0, effMag);
+            vHalo = 1.0 - smoothstep(-1.0, 2.6, effMag);
 
             vec4 p = projectionMatrix * modelViewMatrix * vec4(d * 1150.0, 1.0);
             gl_Position = p.xyww;
@@ -252,6 +253,7 @@ export function loadStars() {
       return starMesh;
     } catch (err) {
       console.warn('stars: catalog not loaded', err);
+      loadProm = null;
       return null;
     }
   })();

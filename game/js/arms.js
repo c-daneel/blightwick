@@ -25,7 +25,12 @@ export function armIK(B, side, T, A, pole, k = 1, GRIP = GRIP_L) {
   const elbow = () => {
     vD.copy(vW).sub(vS); let d = vD.length(); vD.divideScalar(d || 1); d = clamp(d, Math.abs(a - b) + 1e-4, a + b - 1e-4);
     const ca = (a * a + d * d - b * b) / (2 * a * d), sa = Math.sqrt(Math.max(0, 1 - ca * ca));
-    vN.copy(pole).sub(vS); vN.addScaledVector(vD, -vN.dot(vD)); if (vN.lengthSq() < 1e-10) vN.set(0, -1, 0).addScaledVector(vD, vD.y); vN.normalize();
+    vN.copy(pole).sub(vS); vN.addScaledVector(vD, -vN.dot(vD));
+    if (vN.lengthSq() < 1e-10) {
+      if (Math.abs(vD.y) > 0.99) vN.set(0, 0, -1).addScaledVector(vD, vD.z);
+      else vN.set(0, -1, 0).addScaledVector(vD, vD.y);
+    }
+    vN.normalize();
     vE.copy(vS).addScaledVector(vD, a * ca).addScaledVector(vN, a * sa);
     vW.copy(vS).addScaledVector(vD, d);
   };
@@ -394,7 +399,6 @@ export function heldMesh(t) {
 // seat it in the right hand's fist (the rig's, or a standard hand's), which closes d.hold metres up it from its origin
 const GRIP_R = gripPoint('r');
 export function seatHeld(m, t, rig = null) { m.position.copy(rig ? rig.grip.r : GRIP_R); m.position.z -= ITEMS[t]?.hold || 0; m.rotation.z = REST_ROLL; return m; }
-export const isTwo = (t) => !!ITEMS[t]?.two;
 // a shield rides the left hand, its boards out past the back of the hand along the forearm (a buckler's over the fist),
 // the fist closed on a grip bar across its back. Returns the group to attach to 'lHand': [centre (hand frame), half thickness]
 const SHIELD_AT = { buckler: [[0.068, -0.085, 0], 0.015], roundshield: [[0.09, 0.11, 0.02], 0.0175], heater: [[0.09, 0.11, 0.02], 0.02], dragonshield: [[0.09, 0.11, 0.02], 0.02], chitinshield: [[0.09, 0.11, 0.02], 0.02], veinshield: [[0.092, 0.115, 0.02], 0.024] };

@@ -1,29 +1,35 @@
-import { THREE, G, VERSION, CITY_H, clamp, damp, msg, smooth, keyText, setInputDevice, onInputDevice } from './core.js';
+import { G, VERSION, clamp, damp, msg, keyText, setInputDevice, onInputDevice, clearBossBars, releaseBossBar } from './core.js';
 import { initRenderer, makeTextures, loadAssets, resize, render, updateSky, updateLights, camera, U, MATS, postU, scene, renderer, renderScale, SHADOW_R, gpuMs } from './gfx.js';
 import { loadStars, updateStars } from './stars.js';
-import { initWorld, updateWorld, loadTrees, W, groundH, losClear, grassRange, ckeyXZ, noteTaken, cullNear } from './world.js';
+import { initWorld, updateWorld, loadTrees, W, groundH, losClear, grassRange, ckeyXZ, noteTaken, cullNear, resetWorldSession } from './world.js';
 import { renderIcons, ITEMS, mkItem, addTo, setUid, migrateItems } from './items.js';
-import { P, CAM, initPlayer, spawnPlayer, startKit, updatePlayer, updateCamera, dressPlayer, syncEquipStats, setLook, previewTick, DEFAULT_LOOK, DEFAULT_FACE, normalizeLook, SKINS, HAIRC, lookScale } from './player.js';
+import { P, CAM, initPlayer, spawnPlayer, startKit, updatePlayer, updateCamera, dressPlayer, syncEquipStats, setLook, previewTick, DEFAULT_FACE, normalizeLook, SKINS, HAIRC, lookScale } from './player.js';
 import { Rig, deathPose, locomotion, flushShadows, HAIRS, BEARDS, loadChars } from './rig.js';
 import { updateZombies, spawnAround, clearZombies, makeBoss, wakeBoss, resetBoss } from './zombies.js';
-import { initAudio, updateAudio, setVolume, sfx } from './audio.js';
-import { updateAtmos } from './atmos.js';
+import { initAudio, updateAudio, setVolume, setAudioPaused, sfx } from './audio.js';
+import { updateAtmos, resetWeather } from './atmos.js';
 import { capeSettle } from './cape.js';
-import { INV, initInvUI, openInv, closeInv, interact, useHot, dumpAll, updateGround, refresh, findById } from './inventory.js';
-import { initHud, updateHud, updateFx, bigText, hideBig, showDeathBanner, showVictoryBanner, drawMap, updateNums, mapCursorMove, mapCursorSet, mapCursorToggle, mapRemoveNear, mapClearMarkers, syncCompassMarkers } from './hud.js';
-import { initLife, updateLife } from './life.js';
+import { INV, initInvUI, openInv, closeInv, interact, useHot, dumpAll, updateGround, refresh, clearWaterCd } from './inventory.js';
+import { initHud, updateHud, updateFx, resetHud, hideBig, showDeathBanner, showVictoryBanner, drawMap, updateNums, mapCursorMove, mapCursorSet, mapCursorToggle, mapRemoveNear, mapClearMarkers, syncCompassMarkers } from './hud.js';
+import { initLife, updateLife, resetLife } from './life.js';
 import { updateAnimals, populate, clearAnimals, loadAnimals } from './animals.js';
 import './birds.js';
 import './monsters.js';
+import { clearSlainData, getMonsterLootMap, saveMonsterLootMap } from './monsters_lib.js';
 import './mines_creatures.js';
 import './treasures.js';
 import { updateRanged, clearProjectiles } from './ranged.js';
-import { updateCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
-import { TOUCH, initTouch, syncTouchMode, updateTouchUI, isMobileDevice } from './touch.js?v=2';
+import { updateCamp, clearCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
+import { TOUCH, initTouch, syncTouchMode, updateTouchUI, resetTouchState, isMobileDevice } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'blightwick.save.v2', OLDSAVE = 'blightwick.save.v1', SET = isMobileDevice() ? 'blightwick.settings.mobile.v1' : 'blightwick.settings.v1', WKEY = 'blightwick.world.v1', LKEY = 'blightwick.look.v1', AKEY = 'blightwick.autostart';
-const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+G.onBossMusic = (on) => sfx.bossMusic(on);
 
 // ---------------- input ----------------
 G.input = { move: { x: 0, y: 0 }, lookX: 0, lookY: 0, pressed: new Set(), held: { sprint: false, block: false } };
@@ -33,30 +39,34 @@ const canvas = $('view');
 function press(a) { G.input.pressed.add(a); }
 addEventListener('keydown', (e) => {
   if (e.code !== 'F3') setInputDevice(false);
-  if (e.target && e.target.tagName === 'INPUT') return;
+  if (e.code === 'Escape') {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) e.target.blur();
+    if (e.repeat) return;
+    if (G.mode === 'create') { e.preventDefault(); closeCreator(); return; }
+    if (G.mode !== 'play') { e.preventDefault(); panel('ctlPanel', false); panel('setPanel', false); return; }
+    e.preventDefault(); escape(); return;
+  }
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return;
   keys.add(e.code);
-  if (e.code === 'Escape' && G.mode === 'create') { closeCreator(); return; }
-  if (e.code === 'Escape' && G.mode !== 'play') { panel('ctlPanel', false); panel('setPanel', false); return; }
   if (G.mode !== 'play') return;
-  if (e.code === 'Escape') { e.preventDefault(); escape(); return; }
   if (G.paused) return;
-  if (e.code === 'Tab' || e.code === 'KeyI') { e.preventDefault(); if (INV.open) closeInv(); else if (mapOpen) toggleMap(); else if (!P.dead) journal(lastTab); return; }
-  if (e.code === 'KeyM') { if (mapOpen) toggleMap(); else journal('map'); return; }
+  if (e.code === 'Tab' || e.code === 'KeyI') { e.preventDefault(); if (INV.open) { closeInv(); journalBar(); } else if (mapOpen) toggleMap(); else if (!P.dead) journal(lastTab); return; }
+  if (e.code === 'KeyM') { if (mapOpen) toggleMap(); else if (!P.dead) journal('map'); return; }
   if ((INV.open || mapOpen) && (e.code === 'KeyQ' || e.code === 'KeyE') && !e.repeat) { journalStep(e.code === 'KeyE' ? 1 : -1); return; }
   if (INV.open || mapOpen) return;
   if (!document.pointerLockElement && e.code !== 'F3') lockPointer();
   const map = { Space: 'roll', KeyX: 'jump', KeyF: 'heavy', KeyR: 'skill', KeyZ: 'swap', KeyQ: 'lock', KeyE: 'interact', KeyC: 'crouch', KeyT: 'torch', KeyG: 'throw' };
   if (map[e.code]) { press(map[e.code]); e.preventDefault(); }
-  if (/^Digit[1-5]$/.test(e.code)) useHot(+e.code[5] - 1);
+  if (/^Digit[1-5]$/.test(e.code) && !G.menuOpen() && !P.dead) useHot(+e.code[5] - 1);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); G.input.held.block = false; mouseBtn.clear(); });
+addEventListener('blur', () => { keys.clear(); G.input.held.block = false; mouseBtn.clear(); if (cr) { cr.drag = false; cr.dragId = null; cr.spin = 0; } });
 const mouseBtn = new Set();
 canvas.addEventListener('mousedown', (e) => {
   if (G.touch) return;
   setInputDevice(false);
-  if (G.mode !== 'play' || INV.open || G.paused) return;
+  if (G.mode !== 'play' || G.menuOpen()) return;
   if (!document.pointerLockElement) { lockPointer(); if (!G.noLock) return; }
   if (e.button === 2 && e.shiftKey) { press('skill'); e.preventDefault(); return; }
   mouseBtn.add(e.button);
@@ -72,24 +82,25 @@ addEventListener('mousemove', (e) => {
 });
 function lockFailed() { G.lockFails = (G.lockFails || 0) + 1; if (G.lockFails >= 2 && !G.noLock) { G.noLock = true; if (G.mode === 'play') msg('Mouse capture is blocked here: move the mouse to look, or use the arrow keys.', '#d9963f'); } }
 document.addEventListener('pointerlockerror', lockFailed);
-addEventListener('wheel', (e) => { if (G.mode === 'play' && P.lock && !INV.open) press(e.deltaY > 0 ? 'lockNext' : 'lockPrev'); }, { passive: true });
-function lockPointer() { if (G.pad || G.touch) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(lockFailed); } catch (e) { lockFailed(); } }
-G.relock = () => { if (G.mode === 'play' && !G.paused) lockPointer(); };
-let lockLostAt = 0;
+addEventListener('wheel', (e) => { if (G.mode === 'play' && P.lock && !G.menuOpen()) press(e.deltaY > 0 ? 'lockNext' : 'lockPrev'); }, { passive: true });
+function lockPointer() { if (G.pad || G.touch || G.mode !== 'play' || G.paused || G.menuOpen()) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(lockFailed); } catch (e) { lockFailed(); } }
+G.relock = () => { if (G.mode === 'play' && !G.paused && !G.menuOpen()) lockPointer(); };
+let unlockPauseAt = 0;
 document.addEventListener('pointerlockchange', () => {
   const locked = !!document.pointerLockElement;
   if (locked) { $('clickHint').classList.add('hide'); return; }
-  if (G.mode === 'play' && !INV.open && !mapOpen && !G.paused && !P.dead && !G.quietUnlock && !G.touch) { lockLostAt = performance.now(); pause(true); }
+  if (G.mode === 'play' && !INV.open && !mapOpen && !G.paused && !P.dead && !G.quietUnlock && !G.touch) { unlockPauseAt = performance.now(); pause(true); }
   G.quietUnlock = false;
 });
 // Esc closes whatever is open, top-most first, and never re-grabs the mouse in the same keypress
 // (the browser would read that Esc as "release the mouse" and the pause menu would pop open).
 function escape() {
   if (!$('ctlPanel').classList.contains('hide') || !$('setPanel').classList.contains('hide')) { panel('ctlPanel', false); panel('setPanel', false); return; }
-  if (INV.open && G.invPad.moving()) { G.invPad.moveCancel(); return; }   // Esc puts a moving item back first
-  if (INV.open) { closeInv(false); needControl(); return; }
+  if (INV.open && G.invPad?.moving()) { G.invPad.moveCancel(); return; }   // Esc puts a moving item back first
+  if (INV.open) { closeInv(false); journalBar(); needControl(); return; }
   if (mapOpen) { toggleMap(false); needControl(); return; }
-  if (G.paused) { pause(false, false); needControl(); }
+  if (G.paused) { if (performance.now() - unlockPauseAt < 180) return; pause(false, false); needControl(); return; }
+  if (!P.dead) pause(true);
 }
 function needControl() { if (!G.pad && !G.touch && !G.noLock && !document.pointerLockElement && G.mode === 'play') $('clickHint').classList.remove('hide'); }
 G.menuOpen = () => INV.open || mapOpen || G.paused;
@@ -99,15 +110,30 @@ G.menuOpen = () => INV.open || mapOpen || G.paused;
 // hold L3 sprint · hold R3 crouch, tap R3 lock on (flick the right stick to switch target) · X search/pick up
 // Y tap swap loadout, hold torch
 // d-pad quickbar 1-4 · View journal (inventory / map) · Start pause · B closes the inventory or map
-// The pad is read on its own fast timer as well as each frame, and presses are kept until the next frame takes
-// them, so a quick tap is never lost between two frames.
+// The pad is read on its own fast timer while connected as well as each frame, and presses are kept until the next frame
+// takes them, so a quick tap is never lost between two frames.
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const PAD = { held: [], since: [], down: [], up: [], gp: null, flick: false, crouching: false, warned: false, rx: 0, ry: 0 };
+const PAD = { held: [], since: [], down: [], up: [], gp: null, flick: false, crouching: false, yHeld: false, warned: false, rx: 0, ry: 0 };
+let padTimer = 0;
+function resetPadState() {
+  PAD.gp = null; PAD.held.length = 0; PAD.since.length = 0; PAD.down.length = 0; PAD.up.length = 0;
+  PAD.flick = false; PAD.crouching = false; PAD.yHeld = false; PAD.rx = 0; PAD.ry = 0;
+}
+function hasConnectedPad() {
+  try {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const q of pads) if (q && q.connected && q.buttons.length) return true;
+  } catch (e) {}
+  return false;
+}
+function startPadPoll() { if (!padTimer) padTimer = setInterval(readPad, 8); }
+function stopPadPoll() { if (padTimer && !hasConnectedPad()) { clearInterval(padTimer); padTimer = 0; } }
 function readPad() {
+  if (document.hidden || !G.ready) { PAD.down.length = 0; PAD.up.length = 0; return null; }
   let pads; try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return null; }
   // the pad in use is the one touched last (some setups list a second, phantom pad)
   let gp = null; for (const q of pads) if (q && q.connected && q.buttons.length && (!gp || q.timestamp > gp.timestamp)) gp = q;
-  PAD.gp = gp; if (!gp) return null;
+  PAD.gp = gp; if (!gp) { resetPadState(); return null; }
   if (!G.pad && gp.axes.some((v) => Math.abs(v) > 0.5)) setInputDevice(true);
   const now = performance.now();
   for (let i = 0; i < gp.buttons.length; i++) {
@@ -120,9 +146,13 @@ function readPad() {
   }
   return gp;
 }
-setInterval(readPad, 8);
+addEventListener('gamepadconnected', startPadPoll);
+addEventListener('gamepaddisconnected', () => { stopPadPoll(); if (!hasConnectedPad()) resetPadState(); });
+if (hasConnectedPad()) startPadPoll();
 function pollPad(dt) {
-  const gp = readPad(); if (!gp) { PAD.down.length = 0; PAD.up.length = 0; PAD.rx = 0; PAD.ry = 0; return null; }
+  if (!padTimer) return null;
+  if (document.hidden || !G.ready) { PAD.down.length = 0; PAD.up.length = 0; PAD.rx = 0; PAD.ry = 0; return null; }
+  const gp = readPad(); if (!gp) { resetPadState(); return null; }
   if (gp.mapping !== 'standard' && !PAD.warned && G.mode === 'play') { PAD.warned = true; msg('This browser does not map the controller in the standard layout: some buttons may be swapped.', '#d9963f'); }
   const down = new Set(PAD.down), up = PAD.up.slice(); PAD.down.length = 0; PAD.up.length = 0;
   const h = (i) => !!PAD.held[i], e = (i) => down.has(i);
@@ -132,8 +162,8 @@ function pollPad(dt) {
   // menus, panels, the inventory and the map: a focus ring the pad moves about (see padUI)
   if (padUI(dt, e, h, out)) return out;
   if (G.mode !== 'play') return out;
-  if (e(BTN.START)) { pause(true); return out; }
-  if (e(BTN.VIEW)) { journal(lastTab); return out; }
+  if (e(BTN.START)) { if (!P.dead) pause(true); return out; }
+  if (e(BTN.VIEW)) { if (!P.dead) journal(lastTab); return out; }
   out.sprint = h(BTN.L3); out.block = h(BTN.LB); out.fire = h(BTN.RB);
   if (e(BTN.A)) press('jump');
   if (e(BTN.B)) press('dodge');
@@ -141,7 +171,7 @@ function pollPad(dt) {
   if (e(BTN.RT)) press('heavy');
   if (e(BTN.LT)) press('skill');
   if (e(BTN.X)) press('interact');
-  [BTN.UP, BTN.RIGHT, BTN.DOWN, BTN.LEFT].forEach((b, k) => { if (e(b)) useHot(k); });
+  [BTN.UP, BTN.RIGHT, BTN.DOWN, BTN.LEFT].forEach((b, k) => { if (e(b) && !G.menuOpen() && !P.dead) useHot(k); });
   // Y: a tap swaps to the spare loadout, held lights or douses the torch
   if (h(BTN.Y) && !PAD.yHeld && performance.now() - (PAD.since[BTN.Y] || 0) > 350) { PAD.yHeld = true; press('torch'); }
   for (const [i, ms] of up) if (i === BTN.Y) { if (!PAD.yHeld) press(ms > 350 ? 'torch' : 'swap'); PAD.yHeld = false; }   // (a slow frame may miss the hold: judge by how long it was down)
@@ -191,16 +221,24 @@ function uiMove(items, cur, dx, dy) {
   return best;
 }
 function uiNudge(x, d) {   // a select steps through its options, a slider by its step
-  if (x.tagName === 'SELECT') { const n = x.options.length; x.selectedIndex = (x.selectedIndex + d + n) % n; }
-  else { const st = +x.step || 1; x.value = String(Math.min(+x.max, Math.max(+x.min, +x.value + d * st))); }
-  x.dispatchEvent(new Event('input', { bubbles: true })); x.dispatchEvent(new Event('change', { bubbles: true })); sfx.ui();
+  if (x.tagName === 'SELECT') {
+    const n = x.options.length;
+    x.selectedIndex = (x.selectedIndex + d + n) % n;
+    x.dispatchEvent(new Event('input', { bubbles: true }));
+    x.dispatchEvent(new Event('change', { bubbles: true }));
+  } else {
+    const st = +x.step || 1;
+    x.value = String(Math.min(+x.max, Math.max(+x.min, +x.value + d * st)));
+    x.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  sfx.ui();
 }
 function uiBack() {
-  if (INV.open && G.invPad.moving()) { G.invPad.moveCancel(); return; }
+  if (INV.open && G.invPad?.moving()) { G.invPad.moveCancel(); return; }
   if (INV.open && shown($('ctx'))) { G.invPad.hideCtx(); return; }
   for (const id of ['setPanel', 'ctlPanel']) if (shown($(id))) { panel(id, false); return; }
   if (mapOpen) { toggleMap(false); return; }
-  if (INV.open) { closeInv(false); return; }
+  if (INV.open) { closeInv(false); journalBar(); return; }
   if (G.paused) { pause(false, false); return; }
   if (G.mode === 'create') $('cBack').click();
 }
@@ -235,7 +273,7 @@ function padUI(dt, e, h, out) {
     if (e(BTN.A)) G.invPad.movePlace();
     if (e(BTN.Y)) G.invPad.moveTurn();
     if (e(BTN.B)) G.invPad.moveCancel();
-    if (e(BTN.START) || e(BTN.VIEW)) closeInv(false);
+    if (e(BTN.START) || e(BTN.VIEW)) { closeInv(false); journalBar(); }
     return true;
   }
   // map cursor & waypoint markers on controller: left stick (or D-pad) moves cursor, A places/removes, X removes near, Y clears all
@@ -268,8 +306,19 @@ function padUI(dt, e, h, out) {
   }
   if (x && x.classList.contains('it')) { if (e(BTN.X)) G.invPad.quick(x); if (e(BTN.Y)) G.invPad.use(x); }
   if (e(BTN.B)) uiBack();
-  if (e(BTN.START)) { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) pause(false, false); else if (G.mode === 'play') pause(true); }
-  if (e(BTN.VIEW) && G.mode === 'play') { if (INV.open) closeInv(false); else if (mapOpen) toggleMap(false); else if (G.paused) { pause(false, false); journal(lastTab); } }
+  if (e(BTN.START)) {
+    if (shown($('setPanel')) || shown($('ctlPanel'))) { panel('setPanel', false); panel('ctlPanel', false); }
+    else if (INV.open) { closeInv(false); journalBar(); }
+    else if (mapOpen) toggleMap(false);
+    else if (G.paused) pause(false, false);
+    else if (G.mode === 'play' && !P.dead) pause(true);
+  }
+  if (e(BTN.VIEW) && G.mode === 'play') {
+    if (shown($('setPanel')) || shown($('ctlPanel'))) { panel('setPanel', false); panel('ctlPanel', false); }
+    else if (INV.open) { closeInv(false); journalBar(); }
+    else if (mapOpen) toggleMap(false);
+    else if (G.paused) { pause(false, false); if (!P.dead) journal(lastTab); }
+  }
   if (layer.id === 'creator') {
     if (e(BTN.LB)) { setCreatorTab('body'); sfx.ui(); }
     if (e(BTN.RB)) { setCreatorTab('face'); sfx.ui(); }
@@ -310,31 +359,65 @@ onInputDevice(hintTexts);
 
 // ---------------- menus ----------------
 function pause(on, relock = true) {
+  if (on && (G.mode !== 'play' || P.dead)) return;
   G.paused = on; $('pause').classList.toggle('hide', !on);
-  if (on) { saveGame(); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } } else if (relock) lockPointer();
+  setAudioPaused(on);
+  if (on) { saveGame(); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } }
+  else { panel('ctlPanel', false); panel('setPanel', false); if (relock) lockPointer(); }
 }
 $('pRes').onclick = () => pause(false);
-$('pQuit').onclick = () => { saveGame(); G.paused = false; $('pause').classList.add('hide'); toMenu(); };
+$('pQuit').onclick = () => { saveGame(); toMenu(); };
 const panel = (id, on) => $(id).classList.toggle('hide', !on);
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { panel('ctlPanel', false); panel('setPanel', false); };
 for (const id of ['ctlPanel', 'setPanel']) $(id).addEventListener('click', (e) => { if (e.target === $(id)) panel(id, false); });
 $('bCtl').onclick = $('pCtl').onclick = () => panel('ctlPanel', true);
 $('bSet').onclick = $('pSet').onclick = () => { fillSettings(); panel('setPanel', true); };
-function fillSettings() { const s = G.settings; $('sRes').value = String(s.scale ?? 1); $('sDyn').value = String(s.dyn ?? 0); $('sShadow').value = String(s.shadows ?? 1); $('sBloom').value = String(s.bloom ?? 1); $('sAA').value = String(s.aa ?? 1); $('sGrass').value = String(s.grass ?? 1); $('sWeather').value = String(s.weather ?? 1); $('sClouds').value = String(s.clouds ?? 1); $('sSens').value = s.sens; $('sInv').value = s.inv; $('sVol').value = s.vol; $('sTouch').value = s.touch ?? 'auto'; }
-for (const id of ['sRes', 'sDyn', 'sShadow', 'sBloom', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol', 'sTouch']) $(id).addEventListener('input', () => {
-  const s = G.settings; s.res = 'native'; s.scale = +$('sRes').value; s.dyn = +$('sDyn').value; s.shadows = +$('sShadow').value; s.bloom = +$('sBloom').value; s.aa = +$('sAA').value; s.grass = +$('sGrass').value; s.weather = +$('sWeather').value; s.clouds = +$('sClouds').value; s.sens = +$('sSens').value; s.inv = +$('sInv').value; s.vol = +$('sVol').value; s.touch = $('sTouch').value;
+function fillSettings() {
+  const s = G.settings;
+  $('sRes').value = String(s.scale ?? 1);
+  $('sDyn').value = String(s.dyn ?? 0);
+  $('sShadow').value = String(s.shadows ?? 1);
+  $('sAA').value = String(s.aa ?? 1);
+  $('sGrass').value = String(s.grass ?? 1);
+  $('sWeather').value = String(s.weather ?? 1);
+  $('sClouds').value = String(s.clouds ?? 1);
+  $('sSens').value = s.sens;
+  $('sInv').value = s.inv;
+  $('sVol').value = s.vol;
+  $('sTouch').value = s.touch ?? 'auto';
+}
+for (const id of ['sRes', 'sDyn', 'sShadow', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol', 'sTouch']) $(id).addEventListener('input', () => {
+  const s = G.settings;
+  s.scale = +$('sRes').value;
+  s.dyn = +$('sDyn').value;
+  s.shadows = +$('sShadow').value;
+  s.aa = +$('sAA').value;
+  s.grass = +$('sGrass').value;
+  s.weather = +$('sWeather').value;
+  s.clouds = +$('sClouds').value;
+  s.sens = +$('sSens').value;
+  s.inv = +$('sInv').value;
+  s.vol = +$('sVol').value;
+  s.touch = $('sTouch').value;
   applySettings(); store.set(SET, s);
 });
-function applySettings() {
-  const s = G.settings; setVolume(s.vol); resize();
-  grassRange(s.grass ?? 1);
-  hintTexts();
+let lastGfxKey = '', lastGrass = null, lastTouchPref = null;
+function applySettings(force = false) {
+  const s = G.settings;
+  setVolume(s.vol);
+  const gfxKey = `${s.scale ?? 1}|${s.dyn ?? 0}|${s.shadows ?? 1}|${s.aa ?? 1}`;
+  if (force || gfxKey !== lastGfxKey) { lastGfxKey = gfxKey; resize(); }
+  const gr = s.grass ?? 1;
+  if (force || gr !== lastGrass) { lastGrass = gr; grassRange(gr); }
+  const tp = s.touch ?? 'auto';
+  if (force || tp !== lastTouchPref) { lastTouchPref = tp; hintTexts(); }
 }
 function toggleMap(relock = true) {
   if (!mapOpen) { const has = hasMap(); $('map').classList.toggle('nomap', !has); if (has) drawMap(true); mapOpen = true; $('map').classList.remove('hide'); if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); } }
   else { mapOpen = false; $('map').classList.add('hide'); if (relock) lockPointer(); }
+  journalBar();
 }
-G.openMap = () => { if (!mapOpen) toggleMap(false); else drawMap(false); };
+G.openMap = () => { if (INV.open) closeInv(false); if (!mapOpen) toggleMap(false); else { drawMap(false); journalBar(); } };
 function mapCvPos(ev) {
   const cv = $('mapCv'), r = cv.getBoundingClientRect();
   return [(ev.clientX - r.left) * cv.width / (r.width || 1), (ev.clientY - r.top) * cv.height / (r.height || 1)];
@@ -372,13 +455,17 @@ function journal(tab) {
   const cur = jTab(); if (cur === tab) return;
   if (cur === 'inv') closeInv(false); else if (cur === 'map') toggleMap(false);
   if (tab === 'inv') openInv(); else if (tab === 'map') toggleMap(false);
+  journalBar();
   sfx.ui();
 }
 function journalStep(d) { const cur = jTab(); if (!cur) return; journal(JTABS[(JTABS.indexOf(cur) + d + JTABS.length) % JTABS.length]); }
+let lastJBar = null;
 function journalBar() {
-  const cur = jTab(), bar = $('jtabs'); bar.classList.toggle('hide', !cur);
+  const cur = jTab(), bar = $('jtabs');
+  lastJBar = cur;
+  bar.classList.toggle('hide', !cur);
   if (cur && cur !== lastTab) { lastTab = cur; try { localStorage.setItem('blightwick.jtab', cur); } catch (e) { /* private mode */ } }
-  if (cur) for (const b of bar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === cur);
+  if (cur) for (const b of bar.querySelectorAll('button[data-tab]')) b.classList.toggle('on', b.dataset.tab === cur);
 }
 for (const b of $('jtabs').querySelectorAll('button[data-tab]')) b.onclick = (e) => { e.stopPropagation(); journal(b.dataset.tab); };
 $('jClose').onclick = (e) => { e.stopPropagation(); escape(); };
@@ -408,24 +495,56 @@ function applyDeltas(D) {
 function saveGame() {
   if (G.mode !== 'play' || P.dead) return;
   const corpses = G.corpses.filter((c) => c.player && !c.boss).map((c) => ({ x: c.x, y: c.y, z: c.z, items: c.cont.items, eq: c.eq, look: c.look }));
+  const bossCorpses = G.corpses.filter((c) => c.boss && c.cont?.items?.length).map((c) => ({ x: c.x, y: c.y, z: c.z, items: c.cont.items, name: c.name, id: c.id }));
   saveMonsterLoot();
   const dropped = W.ground.filter((g) => g.item && !g.gid && !g.own).map((g) => ({ x: g.x, y: g.y, z: g.z, ry: g.ry, item: g.item }));
-  store.set(SAVE, { v: 2, seed: W.seed, pos: [P.pos.x, P.pos.z, P.y], yaw: P.yaw, hp: P.hp, regen: P.regen, bleed: P.bleed, fever: P.fever, eq: P.eq, hot: P.hot, day: G.dayTime, t: G.t, look: P.look, corpses, uid: maxId(),
-    deltas: worldDeltas(), felled: G.felled, dropped, fires: saveFires(), castles: [...G.deadCastles], doors: [...G.unlockedDoors], bossMapRead: !!G.bossMapRead, mineMapRead: !!G.mineMapRead, explored: [...W.explored], markers: G.markers || [], notePins: G.notePins || [], lootedStashes: [...(G.lootedStashes || [])] });
+  const ok = store.set(SAVE, { v: 2, seed: W.seed, pos: [P.pos.x, P.pos.z, P.y], yaw: P.yaw, hp: P.hp, regen: P.regen, bleed: P.bleed, fever: P.fever, sick: P.sick || 0, eq: P.eq, hot: P.hot, day: G.dayTime, t: G.t, look: P.look, corpses, bossCorpses, uid: maxId(),
+    deltas: worldDeltas(), dropped, fires: saveFires(), castles: [...G.deadCastles], doors: [...G.unlockedDoors], bossMapRead: !!G.bossMapRead, mineMapRead: !!G.mineMapRead, explored: [...W.explored], markers: G.markers || [], notePins: G.notePins || [], lootedStashes: [...(G.lootedStashes || [])] });
+  if (!ok) msg('Could not save progress (storage full)', '#d9963f');
 }
 G.saveGame = saveGame;
 // boss hoards and remains are regenerated from the seed by monsters.js; keep what is left in them per world
-const MKEY = 'blightwick_monsters';
-function saveMonsterLoot() { try { const s = JSON.parse(localStorage.getItem(MKEY) || '{}'); if (s.seed !== W.seed) return; s.loot = {}; for (const c of G.corpses) if (c.monster && c.t >= 1e12) s.loot[c.name] = c.cont.items; localStorage.setItem(MKEY, JSON.stringify(s)); } catch (e) { /* storage unavailable */ } }
-function restoreMonsterLoot() {
-  try {
-    const s = JSON.parse(localStorage.getItem(MKEY) || '{}'); if (s.seed !== W.seed || !s.loot) return; migrateItems(s.loot);
-    let id = maxId(); const reid = (it) => { it.id = id++; if (it.cargo) it.cargo.items.forEach(reid); };
-    for (const c of G.corpses) if (c.monster && s.loot[c.name]) { c.cont.items = s.loot[c.name]; c.cont.items.forEach(reid); }
-    setUid(id);
-  } catch (e) { /* storage unavailable */ }
+function saveMonsterLoot() {
+  const loot = {};
+  for (const c of G.corpses) {
+    if (c.monster && (c.persist || c.t >= 1e12) && c.cont) {
+      const key = c.id || c.name;
+      if (key) loot[key] = c.cont.items;
+    }
+  }
+  if (Object.keys(loot).length) saveMonsterLootMap(loot, true);
 }
-function maxId() { let m = 0; const walk = (it) => { if (!it) return; m = Math.max(m, it.id); if (it.cargo) it.cargo.items.forEach(walk); }; for (const k in P.eq) walk(P.eq[k]); for (const c of G.corpses) c.cont.items.forEach(walk); return m + 1; }
+function restoreMonsterLoot() {
+  const saved = getMonsterLootMap();
+  if (!saved || typeof saved !== 'object') return;
+  migrateItems(saved);
+  let id = maxId();
+  const reid = (it) => { if (!it) return; it.id = id++; if (it.cargo?.items) it.cargo.items.forEach(reid); };
+  for (const c of G.corpses) {
+    if (!c.monster || !c.cont || c._lootRestored) continue;
+    const items = (c.id && Array.isArray(saved[c.id])) ? saved[c.id] : saved[c.name];
+    if (!Array.isArray(items)) continue;
+    c._lootRestored = true;
+    c.cont.items = items.map((it) => JSON.parse(JSON.stringify(it)));
+    c.cont.items.forEach(reid);
+  }
+  setUid(id);
+}
+G.restoreMonsterLoot = restoreMonsterLoot;
+function maxId() {
+  let m = 0;
+  const walk = (it) => {
+    if (!it) return;
+    if (Number.isFinite(it.id)) m = Math.max(m, it.id);
+    if (it.cargo?.items) it.cargo.items.forEach(walk);
+  };
+  for (const k in P.eq) walk(P.eq[k]);
+  for (const c of G.corpses) if (c.cont?.items) c.cont.items.forEach(walk);
+  for (const g of W.ground) if (g?.item) walk(g.item);
+  for (const c of W.containers) if (c?.items) c.items.forEach(walk);
+  for (const list of Object.values(W.loot || {})) if (Array.isArray(list)) list.forEach(walk);
+  return m + 1;
+}
 function loadGame(s) {
   migrateItems(s);   // things since renamed (an old ragged cloak is a travelling cloak now)
   setUid(s.uid || 1);
@@ -451,13 +570,19 @@ function loadGame(s) {
   for (const d of s.dropped || []) W.ground.push({ x: d.x, y: d.y, z: d.z, ry: d.ry || 0, item: d.item, mesh: null });
   let [x, z] = s.pos, sy = s.pos[2]; if (W.bailey && x > W.bailey.x0 && x < W.bailey.x1 && z > W.bailey.z0 && z < W.bailey.z1 + 1 && !G.bossDead) { x = W.bailey.gx; z = W.bailey.gateZ + 4; sy = undefined; }
   spawnPlayer(Number.isFinite(sy) ? [x, z, sy] : [x, z]); P.regen = s.regen || 0;
-  P.hp = s.hp; P.bleed = s.bleed || 0; P.fever = s.fever || 0; P.yaw = s.yaw || 0; CAM.yaw = P.yaw + Math.PI;
+  P.hp = clamp(Number.isFinite(s.hp) ? s.hp : P.maxHp, 1, P.maxHp);
+  P.bleed = s.bleed || 0; P.fever = s.fever || 0; P.sick = s.sick || 0; P.yaw = s.yaw || 0; CAM.yaw = P.yaw + Math.PI;
   for (const c of s.corpses || []) addPlayerCorpse(c.x, c.y, c.z, c.items, c.eq, c.look);
-  restoreFelled(s.felled); restoreFires(s.fires);
+  for (const c of s.bossCorpses || []) if (c.items?.length) addBossCorpse(c.x, c.y, c.z, c.items, c.name, c.id);
+  if (s.felled && !s.deltas) restoreFelled(s.felled);
+  else restoreFelled(G.felled);
+  restoreFires(s.fires);
   dressPlayer(); refresh();   // (anything that changed size since it was packed is moved to a free place)
 }
 
 // ---------------- death, corpses, boss ----------------
+let deathT = -1, deathPos = null, deathEq = null, deathInBoss = false;
+function cancelDeath() { deathT = -1; deathPos = null; deathEq = null; deathInBoss = false; }
 function addPlayerCorpse(x, y, z, items, eq, look) {
   const L = normalizeLook(look || P.look), r = new Rig(lookScale(L), L, null, { cape: !!eq?.cloak }); dressPlayer(r, eq || {});
   r.apply(deathPose(1, locomotion({ phase: 0, speed: 0 }, r.base), false, r.out)); r.place(x, y, z, Math.random() * 6, y, false);
@@ -465,30 +590,65 @@ function addPlayerCorpse(x, y, z, items, eq, look) {
   const cont = { w: 8, h: 10, items: [] }; for (const it of items) { it.x = 0; it.y = 0; it.rot = false; if (!addTo(cont, it)) { cont.h += 4; addTo(cont, it); } }
   G.corpses.push({ x, y, z, cont, name: 'Your remains', rig: r, t: G.t, player: true, eq, look: L });
 }
+function addBossCorpse(x, y, z, items, name, id) {
+  const L = normalizeLook({ sex: 'm', build: 'stout', hair: 'crop', beard: 'none' });
+  const eq = { body: { t: 'brigandine' }, legs: { t: 'mailchausses' }, feet: { t: 'boots' }, head: { t: 'greathelm' } };
+  const r = new Rig(1.38, L, null, { cape: false });
+  dressPlayer(r, eq);
+  r.apply(deathPose(1, locomotion({ phase: 0, speed: 0 }, r.base), false, r.out));
+  r.place(x, y, z, Math.random() * 6, y, false);
+  const cont = { w: 8, h: 8, items: [] };
+  for (const it of items) { it.x = 0; it.y = 0; it.rot = false; if (!addTo(cont, it)) { cont.h += 4; addTo(cont, it); } }
+  G.corpses.push({ x, y, z, cont, name: name || 'Ser Aldric', rig: r, t: G.t, persist: true, boss: true, id: id || null });
+}
+function finishDeathRespawn() {
+  const at = deathPos || { x: P.pos.x, y: P.y, z: P.pos.z }, eqLook = deathEq || {}, inBoss = deathInBoss;
+  cancelDeath();
+  const items = dumpAll();
+  if (items.length) addPlayerCorpse(at.x, at.y, at.z, items, eqLook);
+  const pCorpses = G.corpses.filter((c) => c.player && !c.boss);
+  if (pCorpses.length > 3) {
+    const old = pCorpses[0];
+    old.rig?.dispose?.();
+    const idx = G.corpses.indexOf(old);
+    if (idx >= 0) G.corpses.splice(idx, 1);
+  }
+  hideBig();
+  if (inBoss) resetBoss();
+  clearBossBars();
+  sfx.bossMusic(false);
+  if (INV.open) closeInv(false);
+  if (mapOpen) toggleMap(false);
+  journalBar();
+  saveMonsterLoot();
+  clearZombies(); clearAnimals(); modsDo('clear'); clearProjectiles();
+  startKit(); spawnPlayer(W.respawnNear(at.x, at.z));
+  resetHud();
+  spawnAround(true); populate(true); modsDo('populate', true); restoreMonsterLoot();
+  saveGame();
+  msg('You wake on the road, with nothing.', '#d8d0bc');
+}
 G.onPlayerDeath = () => {
+  if (deathT >= 0) return;
+  if (INV.open) closeInv(false);
+  if (mapOpen) toggleMap(false);
+  if (G.paused) pause(false, false);
+  journalBar();
   showDeathBanner(1500);
-  const eqLook = {}; for (const k in P.eq) eqLook[k] = P.eq[k] ? { t: P.eq[k].t } : null;
-  const at = { x: P.pos.x, y: P.y, z: P.pos.z };
-  const inBoss = P.inBoss;
-  setTimeout(() => {
-    const items = dumpAll();
-    if (items.length) addPlayerCorpse(at.x, at.y, at.z, items, eqLook);
-    if (G.corpses.filter((c) => c.player).length > 3) { const old = G.corpses.find((c) => c.player); old.rig.dispose(); G.corpses.splice(G.corpses.indexOf(old), 1); }
-    hideBig(); if (inBoss) resetBoss();
-    if (INV.open) closeInv(false);
-    clearZombies(); clearAnimals(); modsDo('clear'); clearProjectiles(); startKit(); spawnPlayer(W.respawnNear(at.x, at.z)); spawnAround(true); populate(true); modsDo('populate', true); saveGame();
-    msg('You wake on the road, with nothing.', '#d8d0bc');
-  }, 6500);
+  deathEq = {}; for (const k in P.eq) deathEq[k] = P.eq[k] ? { t: P.eq[k].t } : null;
+  deathPos = { x: P.pos.x, y: P.y, z: P.pos.z };
+  deathInBoss = !!P.inBoss;
+  deathT = 6.5;
 };
 G.enterFog = () => { if (G.bossDead || P.inBoss || !W.bailey) return; P.state = 'fog'; P.stT = 0; P.pos.x = W.bailey.gx; P.pos.z = W.bailey.gateZ + 1.0; P.lock = null; sfx.whoosh(1); };
 G.onFogPassed = () => { P.inBoss = true; wakeBoss(); hideBig(); };
 G.onBossDead = (b) => {
-  G.bossDead = true; if (W.castle) G.deadCastles.add(W.castle.id); sfx.bossMusic(false); sfx.victory();
+  G.bossDead = true; if (W.castle) G.deadCastles.add(W.castle.id); releaseBossBar(b); sfx.bossMusic(false); sfx.victory();
   G.clearBossMarker?.({ castleId: W.castle?.id, name: W.castle?.name, x: b.pos.x, z: b.pos.z });
   showVictoryBanner(b.name || 'Ser Aldric', 1100);
   const cont = { w: 8, h: 8, items: [] };
   for (const [t, o] of [['wardblade', { cond: 70 }], ['brigandine', { cond: 65 }], ['heater', { cond: 80 }], ['herbs', { q: 3 }], ['bandage', { q: 4 }]]) addTo(cont, mkItem(t, o));
-  G.corpses.push({ x: b.pos.x, y: b.y, z: b.pos.z, cont, name: (b.name || 'Ser Aldric').split(',')[0], rig: b.rig, t: G.t, player: true, boss: true });
+  G.corpses.push({ x: b.pos.x, y: b.y, z: b.pos.z, cont, name: (b.name || 'Ser Aldric').split(',')[0], rig: b.rig, t: G.t, persist: true, boss: true, id: 'castle_warden:' + (W.castle?.id || '0') });
   if (W.fogGate) { W.fogGate.mesh.visible = false; W.fogGate.col.on = false; } P.inBoss = false;
   saveGame();
 };
@@ -535,21 +695,90 @@ G.camShake = (a) => { CAM.shake = Math.max(CAM.shake, a); };
 
 // ---------------- modes ----------------
 let menuA = 0;
+let introTimers = [];
+function clearIntroTimers() { for (const id of introTimers) clearTimeout(id); introTimers.length = 0; }
 function toMenu() {
-  G.mode = 'menu'; $('menu').classList.remove('hide'); $('hud').classList.add('hide'); if (INV.open) closeInv(); if (mapOpen) toggleMap();
-  if (document.pointerLockElement) document.exitPointerLock();
-  $('bCont').disabled = !store.get(SAVE); sfx.bossMusic(false);
+  cancelDeath();
+  clearIntroTimers();
+  G.mode = 'menu';
+  G.paused = false;
+  G.noise.length = 0;
+  if (mapOpen) toggleMap(false);
+  if (INV.open) closeInv(false);
+  journalBar();
+  $('pause').classList.add('hide');
+  panel('setPanel', false);
+  panel('ctlPanel', false);
+  $('clickHint').classList.add('hide');
+  $('menu').classList.remove('hide');
+  $('hud').classList.add('hide');
+  if (document.pointerLockElement) { G.quietUnlock = true; document.exitPointerLock(); }
+  G.hurtFlash = 0; postU().uRed.value = 0; postU().uDesat.value = 0; G.hitStop = 0;
+  hideBig();
+  clearBossBars();
+  sfx.bossMusic(false);
+  setAudioPaused(true);
+  resetLife();
+  resetWeather();
+  resetTouchState();
+  P.torchLit = false;
+  syncEquipStats(true);
+  if (P.rig) P.rig.root.visible = false;
+  $('bCont').disabled = !store.get(SAVE);
 }
 function startGame(cont) {
+  cancelDeath();
+  clearIntroTimers();
   initAudio();
   const s = cont ? store.get(SAVE) : null;
-  clearZombies(); clearAnimals(); modsDo('clear'); for (const c of G.corpses) c.rig.dispose(); G.corpses = [];
-  if (G.boss) { G.boss.rig.dispose(); G.boss = null; } G.bossBar = null;
+  G.paused = false;
+  $('pause').classList.add('hide');
+  panel('setPanel', false);
+  panel('ctlPanel', false);
+  if (mapOpen) toggleMap(false);
+  if (INV.open) closeInv(false);
+  G.noise.length = 0;
+  G.hurtFlash = 0; postU().uRed.value = 0; postU().uDesat.value = 0; G.hitStop = 0;
+  hideBig();
+  clearBossBars();
+  resetTouchState();
+  clearProjectiles();
+  clearZombies(); clearAnimals(); modsDo('clear');
+  for (const c of G.corpses) c.rig?.dispose?.();
+  G.corpses = [];
+  if (G.boss) { G.boss.rig?.dispose?.(); G.boss = null; }
   G.bossDead = false;
-  if (s) loadGame(s); else { G.dayTime = 7.5; G.markers = []; G.notePins = []; G.lootedStashes = new Set(); G.unlockedDoors = new Set(); G.bossMapRead = false; G.mineMapRead = false; syncCompassMarkers(); startKit(); spawnPlayer(); }
-  G.mode = 'play'; wardenFor(W.castle); $('menu').classList.add('hide'); $('creator').classList.add('hide'); $('hud').classList.remove('hide'); P.rig.root.visible = true;
+  clearCamp();
+  clearWaterCd();
+  resetLife();
+  resetWeather();
+  if (s) {
+    loadGame(s);
+  } else {
+    clearSlainData();
+    G.deadCastles.clear();
+    resetWorldSession();
+    for (const sp of W.spawns) sp.next = 0;
+    for (const b of W.inter) if (b.kind === 'berry') { b.ready = true; b.regrow = 0; }
+    G.dayTime = 7.5; G.markers = []; G.notePins = []; G.lootedStashes = new Set(); G.unlockedDoors = new Set(); G.bossMapRead = false; G.mineMapRead = false;
+    syncCompassMarkers();
+    startKit();
+    spawnPlayer();
+  }
+  resetHud();
+  G.mode = 'play';
+  setAudioPaused(false);
+  wardenFor(W.castle);
+  $('menu').classList.add('hide');
+  $('creator').classList.add('hide');
+  $('hud').classList.remove('hide');
+  P.rig.root.visible = true;
+  journalBar();
   spawnAround(true); populate(true); modsDo('populate', true); restoreMonsterLoot(); lockPointer(); G.hudDirty = true;
-  if (!s) { if (P.look.name) setTimeout(() => msg(P.look.name + ' wakes on the road.', '#d8d0bc'), 600); setTimeout(() => msg(`${keyText('inv')} opens your gear. Search houses with ${keyText('interact')}. Keep to the shadows.`, '#d8d0bc'), 1700); }
+  if (!s) {
+    if (P.look.name) introTimers.push(setTimeout(() => { if (G.mode === 'play') msg(P.look.name + ' wakes on the road.', '#d8d0bc'); }, 600));
+    introTimers.push(setTimeout(() => { if (G.mode === 'play') msg(`${keyText('inv')} opens your gear. Search houses with ${keyText('interact')}. Keep to the shadows.`, '#d8d0bc'); }, 1700));
+  }
   saveGame();
 }
 $('bNew').onclick = () => openCreator('life');
@@ -617,8 +846,11 @@ $('cTabs').addEventListener('click', (e) => {
 });
 $('cFaceReset').onclick = () => { if (!cr) return; cr.look.face = { ...DEFAULT_FACE }; lookChanged(); sfx.ui(); };
 function openCreator(mode) {
+  cancelDeath();
+  clearIntroTimers();
+  if (faceRaf) { cancelAnimationFrame(faceRaf); faceRaf = 0; }
   buildFaceUI();
-  cr = { mode, look: normalizeLook(store.get(LKEY) || P.look), yaw: 0.5, drag: false, tab: 'body', zoom: 0, autoRotate: true };
+  cr = { mode, look: normalizeLook(store.get(LKEY) || P.look), yaw: 0.5, drag: false, dragId: null, tab: 'body', zoom: 0, autoRotate: true };
   const sp = W.playerSpawns[0]; cr.spot = { x: sp[0], z: sp[1], y: groundH(sp[0], sp[1]) };
   // stand where the camera can see: try directions until nothing is in the way
   cr.cam = 0; for (let a = 0; a < 6.28; a += 0.4) { const cx = cr.spot.x + Math.sin(a) * 3, cz = cr.spot.z + Math.cos(a) * 3; if (Math.abs(groundH(cx, cz) - cr.spot.y) < 1.2 && losClear(cr.spot.x, cr.spot.y + 1.3, cr.spot.z, cx, cr.spot.y + 1.4, cz)) { cr.cam = a; break; } }
@@ -631,8 +863,14 @@ function openCreator(mode) {
   syncAutoRot();
   fillCreator();
 }
-function closeCreator() { G.mode = 'menu'; $('creator').classList.add('hide'); toMenu(); P.rig.root.visible = false; }
+function closeCreator() {
+  if (faceRaf) { cancelAnimationFrame(faceRaf); faceRaf = 0; }
+  cr = null;
+  $('creator').classList.add('hide');
+  toMenu();
+}
 function fillCreator() {
+  if (!cr) return;
   const L = cr.look;
   for (const g of document.querySelectorAll('#creator .seg')) for (const b of g.children) b.classList.toggle('on', String(L[g.dataset.k] ?? (g.dataset.k === 'age' ? 'young' : '')) === b.dataset.v);
   for (const g of document.querySelectorAll('#creator .sw')) { const pal = g.dataset.k === 'skin' ? SKINS : HAIRC; if (g.children.length !== pal.length) { g.innerHTML = ''; pal.forEach((c, i) => { const b = document.createElement('button'); b.style.background = hex(c); b.dataset.v = i; b.setAttribute('aria-label', (g.dataset.k === 'skin' ? 'Skin tone ' : 'Hair colour ') + (i + 1)); g.append(b); }); } for (const b of g.children) b.classList.toggle('on', +b.dataset.v === L[g.dataset.k]); }
@@ -645,7 +883,7 @@ function fillCreator() {
     inp.value = v; inp.nextElementSibling.textContent = v > 0 ? '+' + Math.round(v * 100) : String(Math.round(v * 100));
   }
 }
-function lookChanged(rebuild = true) { store.set(LKEY, cr.look); if (rebuild) setLook(cr.look); fillCreator(); }
+function lookChanged(rebuild = true) { if (!cr) return; store.set(LKEY, cr.look); if (rebuild) setLook(cr.look); fillCreator(); }
 $('creator').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b || !cr) return;
   const g = b.parentElement, k = g.dataset.k, L = cr.look;
@@ -653,10 +891,11 @@ $('creator').addEventListener('click', (e) => {
   else if (g.classList.contains('sw')) { L[k] = +b.dataset.v; lookChanged(); sfx.ui(); }
   else if (g.classList.contains('cyc')) { const list = k === 'hair' ? HAIRS : BEARDS, i = list.indexOf(L[k]); L[k] = list[(i + +b.dataset.d + list.length) % list.length]; lookChanged(); sfx.ui(); }
 });
-$('cHeight').addEventListener('input', () => { cr.look.height = +$('cHeight').value; P.rig.root.scale.setScalar(lookScale(cr.look)); P.rig.scale = lookScale(cr.look); store.set(LKEY, cr.look); });
-$('cHeight').addEventListener('change', () => lookChanged());
-$('cName').addEventListener('input', () => { cr.look.name = $('cName').value.trim().slice(0, 18); store.set(LKEY, cr.look); P.look.name = cr.look.name; });
+$('cHeight').addEventListener('input', () => { if (!cr) return; cr.look.height = +$('cHeight').value; P.rig.root.scale.setScalar(lookScale(cr.look)); P.rig.scale = lookScale(cr.look); store.set(LKEY, cr.look); });
+$('cHeight').addEventListener('change', () => { if (!cr) return; lookChanged(); });
+$('cName').addEventListener('input', () => { if (!cr) return; cr.look.name = $('cName').value.trim().slice(0, 18); store.set(LKEY, cr.look); P.look.name = cr.look.name; });
 $('cRand').onclick = () => {
+  if (!cr) return;
   const r = Math.random, f = r() < 0.5, pick = (a) => a[Math.floor(r() * a.length)];
   const face = {}; for (const [k] of FACE_SPEC) face[k] = +((r() - 0.5) * 0.9).toFixed(2);
   const fHairs = ['long', 'flowing', 'halfup', 'braid', 'twinbraids', 'sidebraid', 'crownedbraid', 'bun', 'twinbuns', 'ponytail', 'highponytail', 'bob', 'curly', 'shaggy', 'pixie', 'wild', 'dreadlocks', 'pageboy', 'short', 'crop', 'undercut', 'slickback'];
@@ -666,18 +905,20 @@ $('cRand').onclick = () => {
 $('cBack').onclick = closeCreator;
 $('cGo').onclick = () => {
   if (!cr) return;
+  if (faceRaf) { cancelAnimationFrame(faceRaf); faceRaf = 0; }
   store.set(LKEY, cr.look); store.del(SAVE); $('creator').classList.add('hide');
-  if (cr.mode === 'life') { cr = null; startGame(false); return; }
+  if (cr.mode === 'life') { setLook(cr.look); cr = null; startGame(false); return; }
+  clearSlainData();
   const typed = $('cSeed').value.trim();
   const seed = typed ? (/^\d+$/.test(typed) ? Number(typed) >>> 0 : [...typed].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7)) : (Math.random() * 4294967295) >>> 0;
-  store.set(WKEY, seed); store.set(AKEY, 1); G.ready = false; G.mode = 'menu'; $('menu').classList.remove('hide'); $('load').textContent = 'Forging a new world…'; setTimeout(() => location.reload(), 30);
+  store.set(WKEY, seed); store.set(AKEY, 1); cr = null; G.ready = false; G.mode = 'menu'; $('menu').classList.remove('hide'); $('load').textContent = 'Forging a new world\u2026'; setTimeout(() => location.reload(), 30);
 };
 $('bCont').onclick = () => startGame(true);
 addEventListener('beforeunload', () => saveGame());
 setInterval(() => saveGame(), 20000);
 
 // ---------------- loop ----------------
-let last = performance.now(), bellHour = -1;
+let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const fT0 = performance.now();
@@ -690,7 +931,13 @@ function frame(now) {
     G.t += dt; G.dayTime = (G.dayTime + dt * G.daySpeed) % 24;
     let pt = performance.now(); const PR = G.prof;
     const mark = (k) => { const n = performance.now(); PR[k] = (PR[k] || 0) + n - pt; pt = n; };
-    updatePlayer(dt); mark('player'); updateZombies(dt); updateAnimals(dt); modsDo('update', dt); updateRanged(dt); updateCamp(dt); mark('zombies'); updateCamera(dt); mark('camera'); updateWorld(dt); updateLife(dt); updateGround(dt); updateFx(dt); mark('world'); updateHud(dt); updateNums(dt); mark('hud'); updateAudio(dt); mark('audio');
+    updatePlayer(dt); mark('player'); updateZombies(dt); updateAnimals(dt); modsDo('update', dt); updateRanged(dt); updateCamp(dt);
+    for (let i = G.noise.length - 1; i >= 0; i--) if (G.t - G.noise[i].t > 0.3) G.noise.splice(i, 1);
+    mark('zombies'); updateCamera(dt); mark('camera'); updateWorld(dt); updateLife(dt); updateGround(dt); updateFx(dt); mark('world'); updateHud(dt); updateNums(dt); mark('hud'); updateAudio(dt); mark('audio');
+    if (P.dead && deathT >= 0) {
+      deathT -= dt;
+      if (deathT <= 0) finishDeathRespawn();
+    }
   } else if (G.mode === 'menu') {
     G.t += dt; menuA += dt * 0.03;
     const mf = G.menuFocus || [0, 6, 0];
@@ -722,8 +969,8 @@ function frame(now) {
   render();
   G.prof.render = (G.prof.render || 0) + performance.now() - rt; G.prof.frames = (G.prof.frames || 0) + 1;
   G.prof.calls = (G.prof.calls || 0) + renderer.info.render.calls; G.prof.tris = (G.prof.tris || 0) + renderer.info.render.triangles;
-  pfCpu += performance.now() - fT0;
-  journalBar();
+  if (G.showPerf) pfCpu += performance.now() - fT0;
+  if (jTab() !== lastJBar) journalBar();
   updateTouchUI(P, G.menuOpen());
   perfOverlay(now);
   G.input.pressed.clear(); G.input.lookX = 0; G.input.lookY = 0;
@@ -731,10 +978,19 @@ function frame(now) {
 
 // ---------------- performance overlay (F3) ----------------
 let pfT = 0, pfN = 0, pfAcc = 0, pfLast = 0, pfCpu = 0;
-addEventListener('keydown', (e) => { if (e.code === 'F3') { e.preventDefault(); G.showPerf = !G.showPerf; $('perf').classList.toggle('hide', !G.showPerf); } });
+addEventListener('keydown', (e) => {
+  if (e.code === 'F3' && !e.repeat && e.target?.tagName !== 'INPUT' && e.target?.tagName !== 'TEXTAREA') {
+    e.preventDefault();
+    G.showPerf = !G.showPerf;
+    $('perf').classList.toggle('hide', !G.showPerf);
+    pfT = 0; pfN = 0; pfAcc = 0; pfLast = 0; pfCpu = 0;
+  }
+});
 function perfOverlay(now) {
-  pfN++; pfAcc += now - (pfLast || now); pfLast = now;
-  if (!G.showPerf || now - pfT < 500) return;
+  if (!G.showPerf) { pfT = 0; pfN = 0; pfAcc = 0; pfLast = 0; pfCpu = 0; return; }
+  if (!pfLast) { pfLast = now; pfT = now; pfN = 0; pfAcc = 0; pfCpu = 0; return; }
+  pfN++; pfAcc += now - pfLast; pfLast = now;
+  if (now - pfT < 500 || pfAcc <= 0) return;
   const ms = pfAcc / pfN, info = renderer.info.render;
   const gm = gpuMs();
   $('perf').textContent = `${(1000 / ms).toFixed(0)} fps \u00b7 ${ms.toFixed(1)} ms \u00b7 cpu ${(pfCpu / pfN).toFixed(1)} \u00b7 gpu ${gm < 0 ? 'n/a' : gm.toFixed(1)} \u00b7 res ${Math.round(renderScale() * 100)}% \u00b7 ${info.calls} draws \u00b7 ${(info.triangles / 1000).toFixed(0)}k tris \u00b7 ${G.zombies.length} dead\n${G.gpuSoft ? 'SOFTWARE RENDERING (no graphics card in use): ' : ''}${G.gpu}`;
@@ -753,14 +1009,14 @@ async function boot() {
   if (s && s.v >= 3) Object.assign(G.settings, s);
   else {
     if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
-    if (mobile) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, bloom: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
+    if (mobile) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
   }
   initTouch({ openBag: () => journal('inv'), openMap: () => journal('map'), openPause: () => pause(true), onResize: resize });
   initRenderer(canvas);
   // which graphics device the browser is drawing with: remote desktops and some laptops fall back to software
   try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); G.gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { G.gpu = 'unknown'; }
   G.gpuSoft = /swiftshader|basic render|llvmpipe|software|warp|microsoft basic/i.test(G.gpu);
-  $('load').textContent = 'Painting the world…';
+  $('load').textContent = 'Painting the world\u2026';
   await Promise.all([
     loadAssets(),
     loadChars(),
@@ -769,19 +1025,22 @@ async function boot() {
     loadAnimals().catch((e) => console.error('animals', e)),
     ...G.mods.map((m) => Promise.resolve().then(() => m.load?.()).catch((e) => console.error(m.name, e))),
   ]);
-  makeTextures(); applySettings();
+  makeTextures();
   G.light = { night: 0, day: 1 };
   addEventListener('resize', resize);
-  resize();
   let seed = store.get(WKEY); if (typeof seed !== 'number') { seed = (Math.random() * 4294967295) >>> 0; store.set(WKEY, seed); }
   // saves from before the endless world describe a different land: let them go
   store.del(OLDSAVE);
   let sv = store.get(SAVE); if (sv && (sv.seed !== seed || sv.v !== 2)) { store.del(SAVE); sv = null; }
   // what this world remembers has to be known before its places are built
-  if (sv) { applyDeltas(sv.deltas); G.deadCastles = new Set(sv.castles || []); G.unlockedDoors = new Set(sv.doors || []); G.bossMapRead = !!sv.bossMapRead; G.mineMapRead = !!sv.mineMapRead; W.explored = new Set(sv.explored || []); }
+  if (sv) {
+    applyDeltas(sv.deltas);
+    if (sv.felled && !sv.deltas) { G.felled = sv.felled.slice(); W.felled = new Set(G.felled); }
+    G.deadCastles = new Set(sv.castles || []); G.unlockedDoors = new Set(sv.doors || []); G.bossMapRead = !!sv.bossMapRead; G.mineMapRead = !!sv.mineMapRead; W.explored = new Set(sv.explored || []);
+  }
   { const lk = store.get(LKEY); if (lk) P.look = normalizeLook(lk); }
-  await initWorld((t) => { $('load').textContent = t + '…'; }, seed, sv ? sv.pos : null);
-  applySettings();
+  await initWorld((t) => { $('load').textContent = t + '\u2026'; }, seed, sv ? sv.pos : null);
+  applySettings(true);
   $('worldInfo').innerHTML = `World <b>${seed}</b>`;
   initLife();
   renderIcons(); initPlayer(); initHud(); initInvUI();
@@ -797,9 +1056,27 @@ window.__G = G; window.__W = W; G.prof = {};
 // browsers start sound only after a gesture; the first click or key wakes it
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (G.mode === 'play') initAudio(); }, { capture: true });
 // turn the figure in the character creator (tracks clientX delta so touch dragging works on mobile)
-canvas.addEventListener('pointerdown', (e) => { if (G.mode === 'create' && cr) { cr.drag = true; cr.lastX = e.clientX; canvas.setPointerCapture?.(e.pointerId); } });
-addEventListener('pointerup', () => { if (cr) { cr.drag = false; cr.spin = 0; } });
-addEventListener('pointermove', (e) => { if (G.mode === 'create' && cr && cr.drag) { const dx = Number.isFinite(cr.lastX) ? e.clientX - cr.lastX : e.movementX; cr.lastX = e.clientX; cr.yaw += dx * 0.012; } });
+canvas.addEventListener('pointerdown', (e) => {
+  if (G.mode === 'create' && cr && cr.dragId == null) {
+    cr.drag = true; cr.dragId = e.pointerId; cr.lastX = e.clientX;
+    canvas.setPointerCapture?.(e.pointerId);
+  }
+});
+const endCreatorDrag = (e) => {
+  if (!cr) return;
+  if (e && cr.dragId != null && e.pointerId !== cr.dragId) return;
+  cr.drag = false; cr.dragId = null;
+};
+addEventListener('pointerup', endCreatorDrag);
+addEventListener('pointercancel', endCreatorDrag);
+canvas.addEventListener('lostpointercapture', endCreatorDrag);
+addEventListener('pointermove', (e) => {
+  if (G.mode === 'create' && cr && cr.drag && (cr.dragId == null || e.pointerId === cr.dragId)) {
+    const dx = Number.isFinite(cr.lastX) ? e.clientX - cr.lastX : e.movementX;
+    cr.lastX = e.clientX;
+    cr.yaw += dx * 0.012;
+  }
+});
 for (const [id, dir] of [['cTurnL', -1], ['cTurnR', 1]]) {
   const b = $(id); if (!b) continue;
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (!cr) return; cr.spin = dir; cr.autoRotate = false; syncAutoRot(); });

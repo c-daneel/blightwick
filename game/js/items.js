@@ -1,5 +1,5 @@
 import { THREE, G, rng } from './core.js';
-import { Builder, MATS, TEX, U, renderer, psx } from './gfx.js';
+import { Builder, MATS, U, renderer } from './gfx.js';
 
 const S = (o) => o;
 // cat: weapon | shield | torch | head | body | legs | feet | cloak | back | ring | neck | food | drink | med | tool | map | key
@@ -132,7 +132,7 @@ export const ITEMS = {
   pedlar: S({ name: "Pedlar's Pack", w: 5, h: 4, wt: 3.0, cat: 'back', cargo: [7, 6], col: [0.4, 0.27, 0.16], desc: 'A wooden pack-box with a bundle on top and wares tied all over it. Its pedlar will not be needing it.' }),
   porterframe: S({ name: "Porter's Frame", w: 5, h: 5, wt: 3.8, cat: 'back', cargo: [8, 7], col: [0.5, 0.4, 0.27], desc: 'A tall carrying frame piled with lashed sacks. Made for hauling a merchant\'s goods between towns.' }),
   greatpack: S({ name: 'Great Pack', w: 6, h: 4, wt: 4.4, cat: 'back', cargo: [8, 8], col: [0.36, 0.26, 0.17], desc: 'A caravan drover\'s pack, stitched from oxhide, with a bedroll, side pouches and a kettle. Holds a house\'s worth, if you can carry it.' }),
-  dragonpack: S({ name: 'Dragonscale Knapsack', w: 3, h: 4, wt: 1.6, cat: 'back', rarity: 'relic', cargo: [8, 7], fx: { armor: 6, fireRes: 0.25 }, desc: 'Stitched from fire-tempered wyrm hide and brass clasps. The largest pack in the march.' }),
+  dragonpack: S({ name: 'Dragonscale Knapsack', w: 3, h: 4, wt: 1.6, cat: 'back', rarity: 'relic', cargo: [8, 8], col: [0.46, 0.12, 0.10], fx: { armor: 6, fireRes: 0.25 }, desc: 'Stitched from fire-tempered wyrm hide and brass clasps. Matches the largest pack in the march at a fraction of the weight.' }),
   // cloaks: worn over your clothes and under any bag (eq.cloak). col: the cloth, col2: collar, fur or trim
   woolcloak: S({ name: 'Travelling Cloak', w: 3, h: 3, wt: 1.5, cat: 'cloak', armor: 2, cargo: [2, 2], col: [0.36, 0.33, 0.26], col2: [0.3, 0.27, 0.21], desc: 'Thick undyed wool to the shin, pinned at the throat, with a pocket sewn inside.' }),
   wrapcloak: S({ name: 'Travelling Wrap', w: 3, h: 4, wt: 2.1, cat: 'cloak', armor: 3, cargo: [3, 2], col: [0.34, 0.3, 0.24], col2: [0.24, 0.21, 0.17], desc: 'Broad, heavy wool that drapes wide over the shoulders with open front folds and deep pockets.' }),
@@ -229,7 +229,7 @@ export function defaultSlotFor(d, eq) {
 
 // ---------------- instances and grid logic ----------------
 let uid = 1;
-export const setUid = (n) => { uid = Math.max(uid, n); };
+export const setUid = (n) => { if (Number.isFinite(n)) uid = Math.max(uid, Math.floor(n)); };
 export function mkItem(t, o = {}) {
   const d = ITEMS[t];
   const it = { id: uid++, t, cond: o.cond ?? 100, x: 0, y: 0, rot: false };
@@ -442,7 +442,7 @@ export function rollItem(table, r) {
   const L = LOOT[table] || LOOT.house; let tot = 0; for (const [, w] of L) tot += w;
   let k = r() * tot; let t = L[0][0]; for (const [n, w] of L) { k -= w; if (k <= 0) { t = n; break; } }
   const d = ITEMS[t];
-  const noCond = ['food', 'med', 'map', 'drink', 'ammo', 'thrown', 'craft', 'ring', 'neck', 'key'].includes(d.cat) || d.fuelFor;
+  const noCond = ['food', 'med', 'map', 'drink', 'ammo', 'thrown', 'craft', 'ring', 'neck', 'key', 'torch'].includes(d.cat) || d.fuelFor;
   const isTreasure = table === 'treasure';
   const it = mkItem(t, { cond: noCond ? 100 : rollCond(r, isTreasure), q: d.cat === 'ammo' || (d.cat === 'craft' && d.stack) ? 4 + Math.floor(r() * 9) : t === 'oil' ? 1 + Math.floor(r() * 2) : d.stack ? 1 + Math.floor(r() * Math.min(3, d.stack)) : undefined, liq: d.cap ? (r() < 0.5 ? Math.floor(r() * 4) * 25 : 0) : undefined });
   if (d.cat === 'torch') it.fuel = isTreasure ? 0.72 + r() * 0.28 : d.refill ? 0.2 + r() * 0.8 : 0.4 + r() * 0.6;
@@ -558,12 +558,50 @@ function greatflailHead(b, x, y, z) {
   }
   spike(b, x, y, z + r * 0.95, 0, 0, 1, r * 1.15, r * 0.25, STEEL);
 }
+function gloomflailHead(b, x, y, z) {
+  const DARK = [0.22, 0.24, 0.30, 1], GLOW = [0.46, 0.78, 0.98, 2], r = 0.088;
+  ball(b, x, y, z, r, DARK);
+  b.geo('metal', new THREE.TorusGeometry(r * 0.34, r * 0.10, 5, 10), new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(x, y, z - r * 0.95), tintFor('metal', DARK));
+  b.geo('white', new THREE.TorusGeometry(r * 0.94, 0.012, 6, 14), new THREE.Matrix4().setPosition(x, y, z), GLOW);
+  for (const [dx, dy, dz] of [[0.7, 0, 0.7], [-0.7, 0, 0.7], [0, 0.7, 0.7], [0, -0.7, 0.7], [0.7, 0, -0.7], [-0.7, 0, -0.7]]) {
+    b.geo('white', new THREE.OctahedronGeometry(0.018, 0), new THREE.Matrix4().setPosition(x + dx * r * 0.96, y + dy * r * 0.96, z + dz * r * 0.96), GLOW);
+  }
+  for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0.7, 0.7, 0], [-0.7, 0.7, 0], [0.7, -0.7, 0], [-0.7, -0.7, 0]]) {
+    spike(b, x + dx * 0.075, y + dy * 0.075, z + dz * 0.075, dx, dy, dz, 0.068, 0.018, STEEL);
+  }
+}
+function ovalTorus(rx, rz, tr, segT = 6, segR = 20) {
+  const pos = [], nrm = [], uv = [], idx = [];
+  for (let i = 0; i <= segR; i++) {
+    const u = i / segR, th = u * Math.PI * 2, st = Math.sin(th), ct = Math.cos(th);
+    const cx = rx * st, cz = rz * ct;
+    let ox = rz * st, oz = rx * ct; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
+    for (let j = 0; j <= segT; j++) {
+      const v = j / segT, ph = v * Math.PI * 2, cp = Math.cos(ph), sp = Math.sin(ph);
+      const nx = ox * cp, ny = sp, nz = oz * cp;
+      pos.push(cx + nx * tr, ny * tr, cz + nz * tr);
+      nrm.push(nx, ny, nz);
+      uv.push(u * 4, v);
+    }
+  }
+  const stride = segT + 1;
+  for (let i = 0; i < segR; i++) for (let j = 0; j < segT; j++) {
+    const a = i * stride + j, bb = (i + 1) * stride + j, c = bb + 1, d = a + 1;
+    idx.push(a, bb, c, a, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
 function javelin1(b, x = 0) {
   rod(b, -0.66, 0.6, 0.011, 0.01, ASH, 6, x); rod(b, -0.06, 0.06, 0.014, 0.014, ROPE_C, 6, x); rod(b, 0.56, 0.63, 0.013, 0.011, IRON, 6, x);
   plate(b, [[0, 0.6], [0.022, 0.66], [0.014, 0.72], [0, 0.78], [-0.014, 0.72], [-0.022, 0.66]].map(([a, z]) => [a + x, z]), 0.008, STEEL);
 }
 // true 4-bevel diamond-section tapered blade with sculpted point so light catches the central ridge
-function blade(b, z0, z1, w, col, t = 0.014, taper = 0.66) {
+function blade(b, z0, z1, w, col, t = 0.014, taper = 0.66, x = 0, y = 0) {
   const L = z1 - z0, zTip = z1 - Math.min(L * 0.24, Math.max(w * 2.2, 0.07));
   const hw0 = w / 2, hw1 = hw0 * taper, ht0 = t / 2, ht1 = ht0 * 0.72;
   const mt = matFor(col), c = tintFor(mt, col);
@@ -584,9 +622,9 @@ function blade(b, z0, z1, w, col, t = 0.014, taper = 0.66) {
     const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
     b.tri(mt, p0, p1, p2, [0, 0], [1, 0], [0.5, 1], cc, [nx, ny, nz]);
   };
-  const r0T = [0, ht0, z0], r0B = [0, -ht0, z0], r0R = [hw0, 0, z0], r0L = [-hw0, 0, z0];
-  const r1T = [0, ht1, zTip], r1B = [0, -ht1, zTip], r1R = [hw1, 0, zTip], r1L = [-hw1, 0, zTip];
-  const tip = [0, 0, z1];
+  const r0T = [x, y + ht0, z0], r0B = [x, y - ht0, z0], r0R = [x + hw0, y, z0], r0L = [x - hw0, y, z0];
+  const r1T = [x, y + ht1, zTip], r1B = [x, y - ht1, zTip], r1R = [x + hw1, y, zTip], r1L = [x - hw1, y, zTip];
+  const tip = [x, y, z1];
   // 4 shaft bevels
   quad(r0T, r1T, r1R, r0R, cHi);
   quad(r0L, r1L, r1T, r0T, cLo);
@@ -791,7 +829,6 @@ function cloakFlat(col, col2, o = {}) {
     for (const sx of [-1, 1]) b.geo('metal', new THREE.CylinderGeometry(0.022, 0.022, 0.012, 10), new THREE.Matrix4().setPosition(sx * 0.07, 0.03, z0 + 0.035), tintFor('metal', cc));
   };
 }
-const hash = (x) => { const s = Math.sin(x * 127.1) * 43758.5453; return s - Math.floor(s); };
 const CLOAK_MODELS = {
   woolcloak: cloakFlat([0.36, 0.33, 0.26], [0.3, 0.27, 0.21], { L: 0.66, flare: 0.14, clasp: 'iron' }),
   wrapcloak: cloakFlat([0.34, 0.3, 0.24], [0.24, 0.21, 0.17], { L: 0.72, flare: 0.24, clasp: 'iron' }),
@@ -1336,6 +1373,7 @@ const MODELS = {
     // chin ventail & leather brow-strap
     const chin = () => new THREE.CylinderGeometry(1.06, 1.16, 0.055, 14, 1, true);
     b.geo('metal', chin(), M(0.102, 1, 0.118, 0.025), tintFor('metal', c));
+    b.geo('metal', flipGeo(chin()), M(0.098, 1, 0.114, 0.025), tintFor('metal', d));
     b.geo('white', new THREE.CylinderGeometry(1.02, 1.02, 0.018, 14, 1, true), M(0.106, 1, 0.13, Y + 0.012), LEATH);
   },
   barbute: (b) => {
@@ -1577,11 +1615,9 @@ const MODELS = {
     const band = () => new THREE.CylinderGeometry(1.06, 1.0, 0.048, 16, 1, true);
     b.geo('metal', band(), M(RX, 1, RZ, Y), tintFor('metal', gold));
     b.geo('metal', flipGeo(band()), M(RX - 0.004, 1, RZ - 0.004, Y), tintFor('metal', dgold));
-    // beaded upper & lower gold rims
+    // beaded upper & lower gold rims (true oval rings with uniform circular tube cross-section)
     for (const [dy, sc] of [[-0.024, 1.01], [0.024, 1.065]]) {
-      const rm = new THREE.Matrix4().makeScale(RX * sc, 1, RZ * sc).setPosition(0, Y + dy, Z);
-      const tor = new THREE.TorusGeometry(1, 0.007, 6, 18); tor.rotateX(Math.PI / 2);
-      b.geo('metal', tor, rm, tintFor('metal', dgold));
+      b.geo('metal', ovalTorus(RX * sc, RZ * sc, 0.0055, 6, 20), new THREE.Matrix4().setPosition(0, Y + dy, Z), tintFor('metal', dgold));
     }
     // 8 golden trefoil/fleur-de-lis spires + alternating rubies & sapphires around the band
     for (let i = 0; i < 8; i++) {
@@ -1678,10 +1714,10 @@ const MODELS = {
   bread: (b) => { ball(b, 0, 0.05, 0, 0.07, [0.62, 0.4, 0.2, 1], 1, 0.7, 2.1); },
   cheese: (b) => { b.geo('white', new THREE.CylinderGeometry(0.16, 0.16, 0.09, 10), new THREE.Matrix4().setPosition(0, 0.045, 0), [0.85, 0.7, 0.3, 1]); },
   pork: (b) => { bx(b, 0, 0.04, 0, 0.12, 0.08, 0.26, [0.72, 0.38, 0.34, 1]); bx(b, 0.061, 0.04, 0, 0.005, 0.08, 0.24, [0.9, 0.85, 0.78, 1]); },
-  fish: (b) => { ball(b, 0, 0.02, 0, 0.05, [0.55, 0.5, 0.42, 1], 0.6, 0.35, 3.2); b.tri('white', [0, 0.02, 0.15], [0, 0.07, 0.24], [0, -0.03, 0.24], [0, 0], [1, 0], [0, 1], [0.45, 0.4, 0.32, 1]); },
+  fish: (b) => { const tc = [0.45, 0.4, 0.32, 1]; ball(b, 0, 0.02, 0, 0.05, [0.55, 0.5, 0.42, 1], 0.6, 0.35, 3.2); b.tri('white', [0, 0.02, 0.15], [0, 0.07, 0.24], [0, -0.03, 0.24], [0, 0], [1, 0], [0, 1], tc); b.tri('white', [0, 0.02, 0.15], [0, -0.03, 0.24], [0, 0.07, 0.24], [0, 0], [0, 1], [1, 0], tc); },
   berries: (b) => { for (let i = 0; i < 6; i++) ball(b, Math.cos(i * 2) * 0.03, 0.02 + (i % 2) * 0.02, Math.sin(i * 2) * 0.03, 0.022, [0.45, 0.06, 0.12, 1]); },
   mushroom: (b) => { bx(b, 0, 0.035, 0, 0.025, 0.07, 0.025, [0.9, 0.88, 0.8, 1]); ball(b, 0, 0.075, 0, 0.05, [0.82, 0.8, 0.68, 1], 1, 0.45, 1); },
-  glowcap: (b) => { b.cyl('white', 0, -0.04, 0, 0.03, 0.2, 6, { col: [0.85, 0.8, 0.7, 1] }); b.cone('white', 0, 0.16, 0, 0.12, 0.08, 7, { col: [0.55, 1.0, 0.45, 2] }); },
+  glowcap: (b) => { b.cyl('white', 0, 0, 0, 0.03, 0.2, 6, { col: [0.85, 0.8, 0.7, 1] }); b.cone('white', 0, 0.2, 0, 0.12, 0.08, 7, { col: [0.55, 1.0, 0.45, 2] }); },
   waterskin: (b) => { ball(b, 0, 0.08, 0, 0.08, [0.45, 0.3, 0.18, 1], 0.9, 1, 1.4); cylZ(b, 0, 0.08, 0.15, 0.02, 0.06, [0.25, 0.18, 0.12, 1]); },
   ale: (b) => { b.geo('white', new THREE.CylinderGeometry(0.04, 0.045, 0.2, 7), new THREE.Matrix4().setPosition(0, 0.1, 0), [0.25, 0.3, 0.16, 1]); b.geo('white', new THREE.CylinderGeometry(0.015, 0.03, 0.08, 6), new THREE.Matrix4().setPosition(0, 0.24, 0), [0.25, 0.3, 0.16, 1]); },
   wine: (b) => { b.geo('white', new THREE.CylinderGeometry(0.04, 0.05, 0.2, 7), new THREE.Matrix4().setPosition(0, 0.1, 0), [0.35, 0.1, 0.12, 1]); b.geo('white', new THREE.CylinderGeometry(0.015, 0.03, 0.08, 6), new THREE.Matrix4().setPosition(0, 0.24, 0), [0.35, 0.1, 0.12, 1]); },
@@ -1691,15 +1727,15 @@ const MODELS = {
   poultice: (b) => { ball(b, 0, 0.04, 0, 0.045, [0.85, 0.82, 0.7, 1], 1, 0.8, 1); bx(b, 0, 0.085, 0, 0.03, 0.02, 0.03, [0.5, 0.35, 0.2, 1]); },
   whetstone: (b) => { bx(b, 0, 0.02, 0, 0.05, 0.03, 0.15, [0.45, 0.45, 0.48, 1]); },
   sewkit: (b) => { cylZ(b, 0, 0.03, 0, 0.03, 0.16, [0.55, 0.42, 0.3, 1]); bx(b, 0, 0.065, 0, 0.004, 0.004, 0.12, STEEL); },
-  shortbow: (b) => bowModel(b, 0.68, [0.5, 0.33, 0.18, 1]),
-  warbow: (b) => bowModel(b, 0.86, [0.42, 0.28, 0.16, 1]),
+  shortbow: (b, unstrung) => bowModel(b, 0.68, [0.5, 0.33, 0.18, 1], unstrung),
+  warbow: (b, unstrung) => bowModel(b, 0.86, [0.42, 0.28, 0.16, 1], unstrung),
   crossbow: (b) => { bx(b, 0, 0, 0.0, 0.06, 0.07, 0.66, WOOD); bx(b, 0, -0.05, -0.2, 0.05, 0.08, 0.18, DWOOD); bx(b, 0, 0.04, 0.05, 0.03, 0.01, 0.46, DWOOD); bx(b, 0, -0.045, 0.02, 0.012, 0.05, 0.02, IRON);
     for (const s of [-1, 1]) { const m = new THREE.Matrix4().makeRotationY(s * 0.25); m.setPosition(s * 0.17, 0.02, 0.29); b.geo('white', new THREE.BoxGeometry(0.34, 0.03, 0.035), m, IRON); }
     for (const s of [-1, 1]) { const m = new THREE.Matrix4().makeRotationY(s * -0.78); m.setPosition(s * 0.17, 0.045, 0.19); b.geo('white', new THREE.BoxGeometry(0.42, 0.006, 0.006), m, [0.85, 0.82, 0.72, 1]); }
     bx(b, 0, 0, 0.36, 0.08, 0.015, 0.03, IRON); },
   arrow: (b) => { for (const s of [-1, 0, 1]) { const x = s * 0.025; cylZ(b, x, 0.02, 0, 0.006, 0.72, [0.72, 0.6, 0.42, 1], 4); bx(b, x, 0.02, 0.37, 0.018, 0.01, 0.04, IRON); bx(b, x, 0.035, -0.31, 0.004, 0.035, 0.09, [0.85, 0.85, 0.8, 1]); bx(b, x, 0.005, -0.31, 0.004, 0.035, 0.09, [0.75, 0.2, 0.15, 1]); } },
   bolt: (b) => { for (const s of [-1, 0, 1]) { const x = s * 0.028; cylZ(b, x, 0.02, 0, 0.009, 0.4, [0.6, 0.48, 0.32, 1], 4); bx(b, x, 0.02, 0.215, 0.022, 0.022, 0.05, IRON); bx(b, x, 0.03, -0.17, 0.004, 0.03, 0.06, [0.75, 0.72, 0.65, 1]); } },
-  throwknife: (b) => { for (const s of [-1, 1]) { const x = s * 0.03; bx(b, x, 0.01, -0.08, 0.025, 0.012, 0.1, LEATH); blade(b, -0.02, 0.17, 0.035, STEEL); } },
+  throwknife: (b) => { for (const s of [-1, 1]) { const x = s * 0.03; bx(b, x, 0.01, -0.08, 0.025, 0.012, 0.1, LEATH); blade(b, -0.02, 0.17, 0.035, STEEL, 0.014, 0.66, x, 0.01); } },
   shafts: (b) => { for (let i = 0; i < 7; i++) { const top = i >= 4, x = top ? (i - 5) * 0.026 : (i - 1.5) * 0.026, y = top ? 0.036 : 0.014; cylZ(b, x, y, 0, 0.011, 0.7, i % 2 ? [0.82, 0.7, 0.5, 1] : [0.74, 0.62, 0.42, 1], 5); } bx(b, 0, 0.026, 0.12, 0.12, 0.05, 0.03, ROPE_C); bx(b, 0, 0.026, -0.16, 0.12, 0.05, 0.03, ROPE_C); },
   arrowhead: (b) => { for (const [x, z, r] of [[-0.035, 0, 0.3], [0.03, 0.02, -0.4], [0, -0.04, 1.6]]) { const m = new THREE.Matrix4().makeRotationY(r); m.setPosition(x, 0.008, z); const g = new THREE.ConeGeometry(0.018, 0.07, 4); g.rotateX(Math.PI / 2); b.geo('white', g, m, [0.88, 0.84, 0.72, 1]); } },
   feather: (b) => { for (const [x, r, c] of [[-0.03, 0.25, [0.95, 0.94, 0.9, 1]], [0, -0.1, [0.75, 0.72, 0.68, 1]], [0.03, 0.4, [0.92, 0.9, 0.86, 1]]]) { const m = new THREE.Matrix4().makeRotationY(r); m.setPosition(x, 0.006, 0); b.geo('white', new THREE.BoxGeometry(0.035, 0.004, 0.15), m, c); const q = new THREE.Matrix4().makeRotationY(r); q.setPosition(x, 0.009, 0); b.geo('white', new THREE.BoxGeometry(0.004, 0.004, 0.17), q, [0.85, 0.82, 0.7, 1]); } },
@@ -2099,7 +2135,7 @@ const MODELS = {
     // elongated armor-piercing blued-steel spear spire
     rod(b, 1.75, 2.18, 0.023, 0.002, BLUED, 4);
   },
-  recurvebow: (b) => recurveBowModel(b),
+  recurvebow: (b, unstrung) => recurveBowModel(b, unstrung),
   arbalest: (b) => {
     const WALNUT = [0.28, 0.18, 0.11, 1], GOLD = [0.80, 0.62, 0.26, 1], BONE = [0.86, 0.82, 0.72, 1], ASTEEL = [0.64, 0.67, 0.72, 1];
     // dark walnut tiller, ergonomic stock, inlaid bone flight groove & brass trigger
@@ -2351,7 +2387,7 @@ const MODELS = {
     }
     rod(b, 1.30, 1.48, 0.026, 0.004, HI, 4);
   },
-  silkbow: (b) => {
+  silkbow: (b, unstrung) => {
     const L = 0.68, EBON = [0.20, 0.17, 0.15, 1], CHIT = [0.42, 0.35, 0.26, 1], SILK = [0.92, 0.90, 0.84, 1], VEN = [0.56, 0.92, 0.26, 2];
     const half = [[0, -0.01], [0.14, 0.035], [0.28, 0.11], [0.42, 0.175], [0.54, 0.185], [0.62, 0.155], [L, 0.13]];
     const pts = [];
@@ -2366,10 +2402,10 @@ const MODELS = {
     }
     bx(b, 0, -0.005, 0, 0.032, 0.042, 0.13, SILK);
     for (const s of [-1, 1]) b.geo('white', new THREE.BoxGeometry(0.022, 0.018, 0.022), new THREE.Matrix4().setPosition(0, 0.184, s * 0.52), VEN);
-    b.geo('white', new THREE.BoxGeometry(0.0045, 0.0045, L * 2), new THREE.Matrix4().setPosition(0, 0.13, 0), SILK);
+    if (!unstrung) b.geo('white', new THREE.BoxGeometry(0.0045, 0.0045, L * 2), new THREE.Matrix4().setPosition(0, 0.13, 0), SILK);
   },
   chitinshield: (b) => {
-    const CHIT = [0.24, 0.21, 0.18, 1], RIB = [0.46, 0.38, 0.28, 1], VEN = [0.56, 0.90, 0.26, 2];
+    const CHIT = [0.24, 0.21, 0.18, 1], RIB = [0.46, 0.38, 0.28, 1];
     const s = new THREE.Shape();
     s.moveTo(-0.24, 0.29); s.lineTo(0.24, 0.29); s.quadraticCurveTo(0.26, -0.04, 0, -0.35); s.quadraticCurveTo(-0.26, -0.04, -0.24, 0.29);
     const g = new THREE.ExtrudeGeometry(s, { depth: 0.032, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 });
@@ -2379,10 +2415,14 @@ const MODELS = {
     jGem(b, new THREE.OctahedronGeometry(0.038, 0), new THREE.Matrix4().makeScale(0.9, 1.3, 0.7).setPosition(0, 0.06, 0.03), [0.56, 0.90, 0.26, 1], true);
   },
   chitinhelm: (b) => {
-    const CHIT = [0.24, 0.21, 0.18, 1], HI = [0.46, 0.39, 0.29, 1], VEN = [0.56, 0.90, 0.26, 2], Y = 0.186, Z = 0.026;
+    const CHIT = [0.24, 0.21, 0.18, 1], INNER = [0.10, 0.09, 0.08, 1], HI = [0.46, 0.39, 0.29, 1], Y = 0.186, Z = 0.026;
     const M = (sx, sy, sz, y) => new THREE.Matrix4().makeScale(sx, sy, sz).setPosition(0, y, Z);
-    b.geo('white', new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), M(0.114, 0.122, 0.136, Y), CHIT);
-    b.geo('white', new THREE.CylinderGeometry(1.0, 1.06, 0.15, 14, 1, true), M(0.114, 1, 0.136, Y - 0.072), CHIT);
+    const dome = () => new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    b.geo('white', dome(), M(0.114, 0.122, 0.136, Y), CHIT);
+    b.geo('white', flipGeo(dome()), M(0.109, 0.117, 0.131, Y), INNER);
+    const skirt = () => new THREE.CylinderGeometry(1.0, 1.06, 0.15, 14, 1, true);
+    b.geo('white', skirt(), M(0.114, 1, 0.136, Y - 0.072), CHIT);
+    b.geo('white', flipGeo(skirt()), M(0.109, 1, 0.131, Y - 0.072), INNER);
     for (const s of [-1, 1]) {
       b.geo('white', new THREE.BoxGeometry(0.024, 0.02, 0.15), new THREE.Matrix4().makeRotationY(s * 0.24).setPosition(s * 0.055, Y + 0.05, Z + 0.02), HI);
       jGem(b, new THREE.OctahedronGeometry(0.011, 0), new THREE.Matrix4().setPosition(s * 0.034, 0.175, Z + 0.134), [0.56, 0.92, 0.26, 1], true);
@@ -2429,19 +2469,10 @@ const MODELS = {
   gloomflail: (b) => {
     greatflailHaft(b);
     const p = []; for (let i = 0; i <= 6; i++) { const a = i / 6 * 1.25; p.push([0.25 - Math.cos(a) * 0.25, 0.52 + Math.sin(a) * 0.25]); }
-    chain(b, p); const e = p[6];
-    const DARK = [0.22, 0.24, 0.30, 1], GLOW = [0.46, 0.78, 0.98, 2];
-    ball(b, e[0] + 0.065, 0, e[1] + 0.025, 0.088, DARK);
-    for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0.7,0.7,0],[-0.7,0.7,0],[0.7,-0.7,0],[-0.7,-0.7,0]]) spike(b, e[0] + 0.065 + dx * 0.075, dy * 0.075, e[1] + 0.025 + dz * 0.075, dx, dy, dz, 0.068, 0.018, STEEL);
-    b.geo('white', new THREE.SphereGeometry(0.032, 6, 5), new THREE.Matrix4().setPosition(e[0] + 0.065, 0, e[1] + 0.025), GLOW);
+    chain(b, p); const e = p[6]; gloomflailHead(b, e[0] + 0.065, 0, e[1] + 0.025);
   },
   gloomflail_haft: (b) => greatflailHaft(b),
-  gloomflail_chain: (b) => {
-    const p = []; for (let i = 0; i <= 6; i++) p.push([0, i * 0.046]); chain(b, p);
-    const DARK = [0.22, 0.24, 0.30, 1];
-    ball(b, 0, 0, 0.35, 0.088, DARK);
-    for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0.7,0.7,0],[-0.7,0.7,0],[0.7,-0.7,0],[-0.7,-0.7,0]]) spike(b, dx * 0.075, dy * 0.075, 0.35 + dz * 0.075, dx, dy, dz, 0.068, 0.018, STEEL);
-  },
+  gloomflail_chain: (b) => { const p = []; for (let i = 0; i <= 6; i++) p.push([0, i * 0.046]); chain(b, p); gloomflailHead(b, 0, 0, 0.35); },
   deepshalepike: (b) => {
     const DARK = [0.24, 0.26, 0.34, 1], BRASS = [0.80, 0.62, 0.26, 1], EDGE = [0.78, 0.82, 0.90, 1];
     rod(b, -0.64, 1.74, 0.022, 0.021, DWOOD);
@@ -2501,14 +2532,14 @@ const MODELS = {
   },
 };
 // a strung bow along +z, grip at the origin, limbs bending back toward the archer (+y)
-function bowModel(b, L, col) {
+function bowModel(b, L, col, unstrung = false) {
   const pts = []; for (let i = -4; i <= 4; i++) { const z = i / 4 * L; pts.push([0, 0.13 * Math.pow(Math.abs(z) / L, 1.6) + (i === 0 ? -0.01 : 0), z]); }
   for (let i = 0; i < pts.length - 1; i++) { const a = pts[i], c = pts[i + 1]; const mid = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2], len = Math.hypot(c[1] - a[1], c[2] - a[2]); const m = new THREE.Matrix4().makeRotationX(-Math.atan2(c[1] - a[1], c[2] - a[2])); m.setPosition(...mid); const th = 0.026 - Math.abs(mid[2]) / L * 0.012; b.geo('white', new THREE.BoxGeometry(0.02, th, len + 0.01), m, col); }
   bx(b, 0, 0.0, 0, 0.03, 0.04, 0.12, LEATH);
-  const m = new THREE.Matrix4(); m.setPosition(0, 0.13, 0); b.geo('white', new THREE.BoxGeometry(0.004, 0.004, L * 2), m, [0.88, 0.86, 0.8, 1]);
+  if (!unstrung) { const m = new THREE.Matrix4(); m.setPosition(0, 0.13, 0); b.geo('white', new THREE.BoxGeometry(0.004, 0.004, L * 2), m, [0.88, 0.86, 0.8, 1]); }
 }
 // ashwood & horn recurve bow: double-curve siyah tips terminate exactly at (0, 0.13, ±0.68) to match ranged.js bowMesh string anchors
-function recurveBowModel(b) {
+function recurveBowModel(b, unstrung = false) {
   const L = 0.68, ASH_C = [0.68, 0.56, 0.38, 1], HORN = [0.18, 0.16, 0.15, 1], BONE = [0.88, 0.84, 0.74, 1], GOLD = [0.8, 0.62, 0.26, 1], CRIM = [0.48, 0.11, 0.11, 1];
   const half = [[0, -0.01], [0.14, 0.035], [0.28, 0.11], [0.42, 0.175], [0.54, 0.185], [0.62, 0.155], [L, 0.13]];
   const pts = [];
@@ -2528,9 +2559,8 @@ function recurveBowModel(b) {
   }
   bx(b, 0, -0.005, 0, 0.032, 0.042, 0.13, CRIM);
   for (const s of [-1, 1]) jMetal(b, new THREE.BoxGeometry(0.034, 0.044, 0.012), new THREE.Matrix4().setPosition(0, -0.005, s * 0.062), GOLD);
-  b.geo('white', new THREE.BoxGeometry(0.004, 0.004, L * 2), new THREE.Matrix4().setPosition(0, 0.13, 0), [0.9, 0.88, 0.82, 1]);
+  if (!unstrung) b.geo('white', new THREE.BoxGeometry(0.004, 0.004, L * 2), new THREE.Matrix4().setPosition(0, 0.13, 0), [0.9, 0.88, 0.82, 1]);
 }
-function hat(b, col) { b.geo('white', new THREE.SphereGeometry(0.13, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.Matrix4(), col); }
 function shirt(col, long) { return (b) => { const c = [...col, 1]; bx(b, 0, 0.025, 0.04, 0.42, 0.05, long ? 0.75 : 0.56, c); for (const s of [-1, 1]) bx(b, s * 0.31, 0.02, -0.15, 0.22, 0.04, 0.14, [col[0] * 0.9, col[1] * 0.9, col[2] * 0.9, 1]); bx(b, 0, 0.055, -0.21, 0.14, 0.01, 0.05, [col[0] * 0.6, col[1] * 0.6, col[2] * 0.6, 1]); }; }
 function trousers(col) { return (b) => { const c = [...col, 1]; bx(b, 0, 0.025, -0.3, 0.36, 0.05, 0.1, c); for (const s of [-1, 1]) bx(b, s * 0.09, 0.025, 0.06, 0.16, 0.05, 0.64, c); }; }
 // a pair standing: a dark sole a touch wider than the foot under a pale welt, the foot, a shaft as high as the boot's and the pale
@@ -2548,7 +2578,15 @@ function shoes(col, shaft = 0.1) {
 for (const [k, h] of [['turnshoes', 0.1], ['boots', 0.24], ['ridingboots', 0.36]]) MODELS[k] = shoes(ITEMS[k].col, h);
 for (const k in ITEMS) { const d = ITEMS[k]; if (MODELS[k]) continue; if (d.cat === 'body') MODELS[k] = shirt(d.col, k === 'robe' || k === 'mail' || k === 'brigandine'); if (d.cat === 'legs') MODELS[k] = trousers(d.col); if (d.cat === 'feet') MODELS[k] = shoes(d.col); }
 const ICON_MODE = (d) => (d.cat === 'ring' ? 'ring' : d.cat === 'neck' ? 'neck' : (['weapon', 'torch'].includes(d.cat) || d.upright) && d.ranged !== 'xbow' ? 'up' : ['body', 'legs', 'feet', 'map', 'shield', 'cloak', 'key'].includes(d.cat) ? 'flat' : 'obj');
-export function itemGeo(t) { if (!geoCache[t]) { CUR_CAT = ITEMS[t]?.cat || ''; geoCache[t] = build(MODELS[t] || MODELS.rag); CUR_CAT = ''; } return geoCache[t]; }
+export function itemGeo(t, unstrung = false) {
+  const key = unstrung ? t + ':unstrung' : t;
+  if (!geoCache[key]) {
+    CUR_CAT = ITEMS[t]?.cat || '';
+    geoCache[key] = build((b) => (MODELS[t] || MODELS.rag)(b, unstrung));
+    CUR_CAT = '';
+  }
+  return geoCache[key];
+}
 export function itemMesh(t) { const m = new THREE.Mesh(itemGeo(t), MATS.white); return m; }
 // ---------------- a bag on the back ----------------
 // y: where its bottom hangs below the chest bone; x: off to one side; cross: one strap across the body (else one over each
@@ -2602,9 +2640,12 @@ export function wornBag(r, t, so = 0, pad = 0) {
   }
   const key = t + ':' + lines.flat(2).map((v) => v.toFixed(3)).join(',');
   let g = WORN.get(key);
-  if (!g) {
+  if (g) {
+    WORN.delete(key); WORN.set(key, g);
+  } else {
     CUR_CAT = 'back'; g = build((b) => { (MODELS[t] || MODELS.rag)(b, true); for (const L of lines) strap(b, L, 0.038, 0.011, fit.sc || LEATH, [1, 0, 0]); }); CUR_CAT = '';
-    WORN.set(key, g); if (WORN.size > 48) WORN.delete(WORN.keys().next().value);
+    WORN.set(key, g);
+    if (WORN.size > 48) { const k = WORN.keys().next().value; WORN.get(k)?.dispose(); WORN.delete(k); }
   }
   const m = new THREE.Mesh(g, MATS.white); m.position.set(px, py, pz); m.rotation.y = Math.PI;
   m.userData.box = bb;   // the bag itself, without its straps (a cape stays under it: cape.js)
@@ -2724,44 +2765,48 @@ function renderOneIcon(t) {
   const hz = U.uHInfo.value.z;
   renderer.getClearColor(oldClear);
   const oldA = renderer.getClearAlpha();
-  U.uHInfo.value.z = 0;
-  renderer.shadowMap.enabled = false;
-  renderer.setClearColor(0x000000, 0);
-  const mesh = itemMesh(t), g = new THREE.Group(); g.add(mesh); sc.add(g);
-  const mode = ICON_MODE(d);
-  if (mode === 'up') { mesh.rotation.x = -Math.PI / 2; g.rotation.set(0.25, 0.5, d.w > 1 ? 0.35 : 0); }
-  else if (mode === 'flat') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.35, 0.25, 0); if (d.cat === 'shield') mesh.rotation.x = 0; }
-  else if (mode === 'ring') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.46, 0.34, -0.18); }
-  else if (mode === 'neck') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.22, 0.16, 0); }
-  else { g.rotation.set(0.45, 0.6, 0); }
-  g.updateMatrixWorld(true);
-  box.setFromObject(mesh); box.getCenter(c); box.getSize(s);
-  const asp = pw / ph; let hw = s.x / 2 * 1.15, hh = s.y / 2 * 1.15; if (hw / hh > asp) hh = hw / asp; else hw = hh * asp;
-  cam.left = c.x - hw; cam.right = c.x + hw; cam.top = c.y + hh; cam.bottom = c.y - hh; cam.position.set(0, 0, 5); cam.updateProjectionMatrix();
-  const rt = rts[k2] || (rts[k2] = new THREE.WebGLRenderTarget(pw, ph, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: 4 }));
-  const buf = bufs[k2] || (bufs[k2] = new Uint8Array(pw * ph * 4));
-  renderer.setRenderTarget(rt); renderer.clear(); renderer.render(sc, cam);
-  let ok = true;
-  try { renderer.readRenderTargetPixels(rt, 0, 0, pw, ph, buf); } catch (e) { ok = false; }
-  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
-  const img = cx.createImageData(pw, ph), id = img.data;
-  if (ok) for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
-    const si = ((ph - 1 - y) * pw + x) * 4, di = (y * pw + x) * 4;
-    const a = buf[si + 3] / 255, ia = a > 0.004 ? 1 / a : 0;
-    // the target holds premultiplied-looking edges from MSAA over a clear background: un-premultiply before the curve
-    id[di] = LUT[Math.min(255, Math.round(buf[si] * ia))];
-    id[di + 1] = LUT[Math.min(255, Math.round(buf[si + 1] * ia))];
-    id[di + 2] = LUT[Math.min(255, Math.round(buf[si + 2] * ia))];
-    id[di + 3] = buf[si + 3];
+  let g = null;
+  try {
+    U.uHInfo.value.z = 0;
+    renderer.shadowMap.enabled = false;
+    renderer.setClearColor(0x000000, 0);
+    const mesh = itemMesh(t); g = new THREE.Group(); g.add(mesh); sc.add(g);
+    const mode = ICON_MODE(d);
+    if (mode === 'up') { mesh.rotation.x = -Math.PI / 2; g.rotation.set(0.25, 0.5, d.w > 1 ? 0.35 : 0); }
+    else if (mode === 'flat') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.35, 0.25, 0); if (d.cat === 'shield') mesh.rotation.x = 0; }
+    else if (mode === 'ring') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.46, 0.34, -0.18); }
+    else if (mode === 'neck') { mesh.rotation.x = Math.PI / 2; g.rotation.set(-0.22, 0.16, 0); }
+    else { g.rotation.set(0.45, 0.6, 0); }
+    g.updateMatrixWorld(true);
+    box.setFromObject(mesh); box.getCenter(c); box.getSize(s);
+    const asp = pw / ph; let hw = s.x / 2 * 1.15, hh = s.y / 2 * 1.15; if (hw / hh > asp) hh = hw / asp; else hw = hh * asp;
+    cam.left = c.x - hw; cam.right = c.x + hw; cam.top = c.y + hh; cam.bottom = c.y - hh; cam.position.set(0, 0, 5); cam.updateProjectionMatrix();
+    const rt = rts[k2] || (rts[k2] = new THREE.WebGLRenderTarget(pw, ph, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: 4 }));
+    const buf = bufs[k2] || (bufs[k2] = new Uint8Array(pw * ph * 4));
+    renderer.setRenderTarget(rt); renderer.clear(); renderer.render(sc, cam);
+    let ok = true;
+    try { renderer.readRenderTargetPixels(rt, 0, 0, pw, ph, buf); } catch (e) { ok = false; }
+    if (!ok) return '';
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const img = cx.createImageData(pw, ph), id = img.data;
+    for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
+      const si = ((ph - 1 - y) * pw + x) * 4, di = (y * pw + x) * 4;
+      const a = buf[si + 3] / 255, ia = a > 0.004 ? 1 / a : 0;
+      // the target holds premultiplied-looking edges from MSAA over a clear background: un-premultiply before the curve
+      id[di] = LUT[Math.min(255, Math.round(buf[si] * ia))];
+      id[di + 1] = LUT[Math.min(255, Math.round(buf[si + 1] * ia))];
+      id[di + 2] = LUT[Math.min(255, Math.round(buf[si + 2] * ia))];
+      id[di + 3] = buf[si + 3];
+    }
+    cx.putImageData(img, 0, 0);
+    return (ICONS[t] = cv.toDataURL());
+  } finally {
+    if (g) sc.remove(g);
+    renderer.setRenderTarget(prevRT);
+    renderer.setClearColor(oldClear, oldA);
+    renderer.shadowMap.enabled = prevShadow;
+    U.uHInfo.value.z = hz;
   }
-  cx.putImageData(img, 0, 0);
-  const url = cv.toDataURL();
-  sc.remove(g);
-  renderer.setRenderTarget(prevRT);
-  renderer.setClearColor(oldClear, oldA);
-  renderer.shadowMap.enabled = prevShadow;
-  U.uHInfo.value.z = hz;
-  return (ICONS[t] = url);
 }
 export function icon(t) { return ICONS[t] || (ITEMS[t] ? renderOneIcon(t) : ''); }
 export function renderIcons() {

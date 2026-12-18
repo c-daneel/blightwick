@@ -205,6 +205,10 @@ main{padding:16px 18px 48px;max-width:1920px;margin:0 auto}
         <option value="mannequin-f">Wearables: Mannequin (F)</option>
         <option value="mesh">Wearables: Item Mesh Only</option>
       </select>
+      <select class="ctrl-in hide" id="selSex" title="Hairstyle bust model">
+        <option value="m">Hair Model: Man</option>
+        <option value="f">Hair Model: Woman</option>
+      </select>
       <button class="btn primary" id="btnRenderAll" type="button">Render All in Tab</button>
       <button class="btn" id="btnRerender" type="button">Refresh Tab</button>
     </div>
@@ -250,10 +254,11 @@ main{padding:16px 18px 48px;max-width:1920px;margin:0 auto}
             <option value="dusk">Warm Dusk</option>
           </select>
         </label>
-        <label id="mSexRow" class="hide">Mannequin
+        <label id="mSexRow" class="hide">Display
           <select class="ctrl-in" id="mSex">
-            <option value="m">Man</option>
-            <option value="f">Woman</option>
+            <option value="mannequin-m">Mannequin (M)</option>
+            <option value="mannequin-f">Mannequin (F)</option>
+            <option value="mesh">Item Mesh Only</option>
           </select>
         </label>
         <label id="mStyleRow" class="hide">Biome Style

@@ -1,10 +1,9 @@
-import { THREE, G, WORLD, WATER, rng, fbm, vnoise, hash2, clamp, lerp, smooth, rotY, invRotY, pick, fetchBin } from './core.js';
-import { Builder, MATS, MATMAP, TEX, scene, addLight, psx, camera, U } from './gfx.js';
-import { T, REGION, seedTerra, natural, forestAt, baseH, cutWater, riverDist, riverFlow, segDist, exactWaterDist, biomeAt, biomeName, seedOf, hs, lakesNear } from './terra.js';
+import { THREE, G, WATER, rng, vnoise, hash2, clamp, lerp, smooth, rotY, pick, fetchBin } from './core.js';
+import { Builder, MATS, MATMAP, scene, addLight, psx, camera } from './gfx.js';
+import { T, REGION, seedTerra, natural, forestAt, baseH, cutWater, riverDist, riverFlow, segDist, exactWaterDist, biomeAt, biomeName, seedOf, waterAround } from './terra.js';
 import { regionPlan } from './gen.js';
 import { initTerrain, updateTerrain } from './terrain.js';
 import { startStream, streamUpdate } from './stream.js';
-import { waterAround } from './terra.js';
 import { buildExtraFlora, floraFarGeos } from './flora.js';
 export { T, REGION, natural, forestAt, baseH, riverDist, riverFlow, segDist, exactWaterDist, biomeAt, biomeName };
 
@@ -25,12 +24,18 @@ export const W = {
   NAVR: 0.5, plan: { seed: 0, sites: [] }, streamed: true,
   loot: {}, lootAt: {}, taken: new Set(), takenAt: {},   // opened containers' contents and picked-up placed loot, by id, with their chunk (kept across unloads and saves)
 };
-const OWNED = ['cols', 'floors', 'indoor', 'containers', 'ground', 'inter', 'spawns', 'places', 'roads', 'dyn', 'fields', 'buildingsDrawn', 'braziers', 'walls', 'chimneys', 'crows', 'bells', 'animalSpawns', 'bridges', 'extraTrees', 'extraBushes', 'cityRects', 'streets', 'fires', 'wood', 'paint', 'castles'];
+const OWNED = ['cols', 'floors', 'indoor', 'containers', 'ground', 'inter', 'spawns', 'places', 'dyn', 'fields', 'buildingsDrawn', 'braziers', 'walls', 'chimneys', 'crows', 'bells', 'animalSpawns', 'bridges', 'extraTrees', 'extraBushes', 'cityRects', 'streets', 'fires', 'wood', 'paint', 'castles'];
 G.lights = Owned.from(G.lights);
 function prune(a, own, gone) { let k = 0; for (let i = 0; i < a.length; i++) { const e = a[i]; if (e.own !== own) a[k++] = e; else if (gone) gone(e); } a.length = k; }
 // take away everything a piece of the world registered
 export function dropOwner(own) {
+  if (!own) return;
+  if (own.disposables) {
+    const fns = own.disposables; own.disposables = null;
+    for (const fn of fns) try { fn(); } catch (e) { console.error('dropOwner: dispose', e); }
+  }
   noteTaken(own);
+  unmarkOcc(own);
   for (const k of OWNED) {
     const a = W[k]; if (!a.length) continue;
     if (k === 'cols') prune(a, own, (o) => unindex(colGrid, o));
@@ -64,10 +69,21 @@ const DEF = { B: new Builder(96), R: rng(1), CY: 6, own: null, style: null, grou
 export function useCtx(c) { c = c || DEF; B = c.B; R = c.R; CY = c.CY; OWN = c.own; STYLE = c.style; OWNG = c.group; }
 export function keepCtx(c) { c.R = R; c.CY = CY; }
 export function ownAdd(m) { (OWNG || STATIC).add(m); return m; }
+export function onSiteUnload(fn) {
+  if (OWN && typeof fn === 'function') (OWN.disposables || (OWN.disposables = [])).push(fn);
+}
 // moving things (windmill sails, the fog at a castle gate) live in the scene but go when their place unloads
-export function ownScene(m) { scene.add(m); if (OWN) (OWN.sceneObjs || (OWN.sceneObjs = [])).push(m); return m; }
-// other modules may take over pieces of building: hooks.house(o) builds a house in its own style and returns true (archi.js)
-export const hooks = { house: null };
+export function ownScene(m, disposeFn = null) {
+  scene.add(m);
+  if (OWN) {
+    (OWN.sceneObjs || (OWN.sceneObjs = [])).push(m);
+    if (disposeFn) {
+      if (m && m.userData) m.userData._customDispose = true;
+      onSiteUnload(disposeFn);
+    }
+  }
+  return m;
+}
 
 // ======================= terrain heights =======================
 // Heights come from the pure land (terra.js) levelled by each region's settlements, sampled on a 4 m grid and
@@ -134,6 +150,8 @@ export const isWater = (x, z) => terrainH(x, z) < WATER - 0.05;
 // optional floor(x, z) -> height inside (default far below)
 const HOLES = new Map();
 function inHole(h, x, z, y) {
+  const b = h.box;
+  if (b && (x < b[0] || x > b[2] || z < b[1] || z > b[3])) return false;
   if (h.test) return h.test(x, z, y ?? surfaceH(x, z));
   if (h.poly) { let ins = false; const p = h.poly; for (let a = 0, b = p.length - 1; a < p.length; b = a++) if ((p[a][1] > z) !== (p[b][1] > z) && x < (p[b][0] - p[a][0]) * (z - p[a][1]) / (p[b][1] - p[a][1]) + p[a][0]) ins = !ins; return ins; }
   return Math.hypot(x - h.x, z - h.z) < h.r;
@@ -177,12 +195,14 @@ export function addCol(x, z, hx, hz, ry, y0, y1, tag) {
   W.cols.push(o); insert(colGrid, o); return o;
 }
 // a collider that belongs to nobody being built (monsters' lairs, the player's own things): stays until removed
-export function removeCol(o) { const n = W.cols.indexOf(o); if (n >= 0) W.cols.splice(n, 1); unindex(colGrid, o); }
+export function removeCol(o) { if (!o) return; const n = W.cols.indexOf(o); if (n >= 0) W.cols.splice(n, 1); unindex(colGrid, o); }
 export function addFloor(x, z, hx, hz, ry, y, upper = false) {
   const c = Math.cos(ry), s = Math.sin(ry);
   const o = { x, z, hx, hz, c, s, y, upper, ex: Math.abs(hx * c) + Math.abs(hz * s), ez: Math.abs(hx * s) + Math.abs(hz * c) };
   W.floors.push(o); insert(floorGrid, o); return o;
 }
+export function removeFloor(f) { if (!f) return; const n = W.floors.indexOf(f); if (n >= 0) W.floors.splice(n, 1); unindex(floorGrid, f); }
+export function removeIndoor(r) { if (!r) return; const n = W.indoor.indexOf(r); if (n >= 0) W.indoor.splice(n, 1); unindex(indoorGrid, r); }
 let stamp = 1;
 const qOut = [];
 export function queryCols(x0, z0, x1, z1) {
@@ -229,15 +249,17 @@ export function caveSdfAt(x, y, z) {
 }
 // is a body with feet at y inside a cave here? (under the land, or in a cave mouth's hole)
 export function inCaveAt(x, z, y) {
-  if (!CAVES.length) return false;
-  const t = terrainH(x, z), hole = holeAt(x, z);
+  if (y === undefined || !CAVES.length) return false;
+  let t, hole, sh;
   for (const c of CAVES) {
     const b = c.bounds;
     if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2.5 || y > b.y1 + 2.5) continue;
-    if (t <= y + 1.2 && !hole) continue;
+    if (t === undefined) { t = terrainH(x, z); hole = holeAt(x, z); sh = surfaceH(x, z); }
     const d = c.sdf(x, y + 0.9, z);
-    // Deep under hillside rock, tolerate slight grazing against rough walls/props so jumping or wall-brushing never flickers inCave false
-    if (d < (t > y + 2.4 ? 0.35 : 0)) return true;
+    const underSurf = y < sh - 0.15;
+    if (t <= y + 1.2 && !hole && !(underSurf && d < 0.25)) continue;
+    // Deep under hillside rock or beneath shallow cave roof, tolerate slight grazing against rough walls/props so jumping or wall-brushing never flickers inCave false
+    if (d < (t > y + 2.4 ? 0.35 : underSurf ? 0.25 : 0)) return true;
   }
   return false;
 }
@@ -245,7 +267,7 @@ export function inCaveAt(x, z, y) {
 export function groundH(x, z, y) {
   const t = terrainH(x, z);
   const fl = floorAt(x, z, y);
-  if (y !== undefined && CAVES.length && (t > y + 1.2 || holeAt(x, z))) {
+  if (y !== undefined && CAVES.length && (t > y + 1.2 || holeAt(x, z) || (y < surfaceH(x, z) - 0.15 && caveSdfAt(x, y + 0.9, z) < 0.25))) {
     const f = caveFloorAt(x, z, y);
     if (f !== null) return Math.max(f, fl);
   }
@@ -257,13 +279,23 @@ export function caveRay(ax, ay, az, bx, by, bz, pad = 0.05) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
   const dist = Math.hypot(dx, dy, dz);
   if (dist < 1e-4) return 1;
+  const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
+  const minY = Math.min(ay, by), maxY = Math.max(ay, by);
+  const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
+  let nearCave = false;
+  for (const c of CAVES) {
+    const B = c.bounds;
+    if (maxX >= B.x0 - 2 && minX <= B.x1 + 2 && maxZ >= B.z0 - 2 && minZ <= B.z1 + 2 && maxY >= B.y0 - 4 && minY <= B.y1 + 4) { nearCave = true; break; }
+  }
+  const s0 = ay - surfaceH(ax, az);
+  if (!nearCave && s0 >= 0.2 && by >= surfaceH(bx, bz) + 0.2) return 1;
   const steps = clamp(Math.ceil(dist / 0.16), 12, 56);
   const thresh = -pad;
   const roofPad = Math.max(0.08, pad * 0.72);
   let hit = 1;
   // Prevent rays from piercing solid uncut hillside terrain (roof from below or slope from above) while allowing clean passage through cut cave mouths
-  const s0 = ay - surfaceH(ax, az);
-  let underRoof = s0 < 0, prevT = 0;
+  let underRoof = s0 < 0, prevT = 0, prevS = s0;
+  let skinEscape = !underRoof && s0 < roofPad;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
@@ -281,9 +313,15 @@ export function caveRay(ax, ay, az, bx, by, bz, pad = 0.05) {
           break;
         } else if (s > 0.08) {
           underRoof = false;
+          skinEscape = false;
         }
       }
     } else {
+      if (skinEscape) {
+        if (s >= roofPad) { skinEscape = false; prevS = s; prevT = t; continue; }
+        if (s > prevS && s >= 0) { prevS = s; prevT = t; continue; }
+        skinEscape = false;
+      }
       if (s < roofPad && !inH) {
         let lo = prevT, hi = t;
         for (let k = 0; k < 5; k++) {
@@ -297,6 +335,7 @@ export function caveRay(ax, ay, az, bx, by, bz, pad = 0.05) {
         underRoof = true;
       }
     }
+    prevS = s;
     prevT = t;
   }
   for (const c of CAVES) {
@@ -356,6 +395,38 @@ export function ceilingAt(x, z, y, h = 1.75) {
     if (o.y0 <= y + 0.35 || o.y0 >= best) continue;
     if (o.y0 < y + h + 0.8 && inRect(o, x, z, 0.08)) best = o.y0;
   }
+  if (CAVES.length) {
+    let sh, inC;
+    const maxY = Math.min(best, y + h + 0.8);
+    for (const c of CAVES) {
+      const b = c.bounds;
+      if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || y < b.y0 - 2.5 || y > b.y1 + 2.5) continue;
+      if (sh === undefined) { sh = surfaceH(x, z); inC = inCaveAt(x, z, y); }
+      if (!inC && y >= sh - 0.15) continue;
+      let startY = y + 0.9;
+      if (c.sdf(x, startY, z) > -0.08) {
+        if (c.sdf(x, y + 0.45, z) > -0.08) continue;
+        startY = y + 0.45;
+      }
+      if (maxY <= startY) continue;
+      let prevY = startY;
+      for (let py = startY + 0.18; ; py += 0.18) {
+        const yProbe = Math.min(py, maxY);
+        if (yProbe >= best) break;
+        if (c.sdf(x, yProbe, z) > -0.08) {
+          let lo = prevY, hi = yProbe;
+          for (let k = 0; k < 4; k++) {
+            const m = (lo + hi) * 0.5;
+            if (c.sdf(x, m, z) > -0.08) hi = m; else lo = m;
+          }
+          if (lo <= sh + 0.05) best = Math.min(best, lo);
+          break;
+        }
+        prevY = yProbe;
+        if (yProbe >= maxY) break;
+      }
+    }
+  }
   return best;
 }
 export function isIndoor(x, z, y) { const L = indoorGrid.get(gk(Math.floor(x / CG), Math.floor(z / CG))); if (L) for (const r of L) if (Math.abs(x - r.x) < r.ex + 0.1 && Math.abs(z - r.z) < r.ez + 0.1 && inRect(r, x, z, -0.1) && y < r.y1) return true; return false; }
@@ -381,7 +452,7 @@ export function moveCircle(p, r, y, h = 1.75, ref = null) {
   const list = queryCols(p.x - r - 1, p.z - r - 1, p.x + r + 1, p.z + r + 1);
   let hit = false;
   const rx0 = ref ? ref.x : p.x, rz0 = ref ? ref.z : p.z;
-  const isWall = (o) => o.tag === 'wall' || (o.tag !== 'ceil' && o.y1 - o.y0 >= 2.0 && (o.hx < 0.36 || o.hz < 0.36));
+  const isWall = (o) => o.tag === 'wall' || (o.tag !== 'ceil' && o.y1 - o.y0 >= 2.0 && ((o.hx < 0.36 && o.hz >= 0.5) || (o.hz < 0.36 && o.hx >= 0.5)));
   const resolve = (o) => {
     // roof lids and ceiling caps only block vertically via ceilingAt — never teleport a jumping body horizontally out of the room
     if (o.tag === 'ceil') return;
@@ -398,13 +469,13 @@ export function moveCircle(p, r, y, h = 1.75, ref = null) {
     if (o.y0 > y + 0.3 && !isWall(o) && Math.abs(rlx) < o.hx + 0.02 && Math.abs(rlz) < o.hz + 0.02) return;
     hit = true;
     // for thin structural walls, keep a body strictly on the side it approached from so interior props or corners can never squeeze it outside
-    const thinWall = isWall(o) && (o.hx < 0.36 || o.hz < 0.36);
+    const thinWall = isWall(o) && ((o.hx < 0.36 && o.hz >= 0.5) || (o.hz < 0.36 && o.hx >= 0.5));
     if (thinWall && ref) {
-      if (o.hx < 0.36 && Math.abs(rlz) <= o.hz + r * 0.85 && Math.abs(rlx) > 0.01) {
+      if (o.hx < 0.36 && o.hz >= 0.5 && Math.abs(rlz) <= o.hz + r * 0.85 && Math.abs(rlx) > 0.01) {
         const s = Math.sign(rlx);
         if (lx * s < o.hx + r) { lx = s * (o.hx + r); p.x = o.x + lx * o.c + lz * o.s; p.z = o.z - lx * o.s + lz * o.c; return; }
       }
-      if (o.hz < 0.36 && Math.abs(rlx) <= o.hx + r * 0.85 && Math.abs(rlz) > 0.01) {
+      if (o.hz < 0.36 && o.hx >= 0.5 && Math.abs(rlx) <= o.hx + r * 0.85 && Math.abs(rlz) > 0.01) {
         const s = Math.sign(rlz);
         if (lz * s < o.hz + r) { lz = s * (o.hz + r); p.x = o.x + lx * o.c + lz * o.s; p.z = o.z - lx * o.s + lz * o.c; return; }
       }
@@ -486,7 +557,7 @@ export function sameRealm(ax, ay, az, bx, by, bz, maxDy = 8) {
     if (dy > 4.5 || Math.hypot(ax - bx, az - bz) > 22) return false;
     return losClear(ax, ay + 1.2, az, bx, by + 1.2, bz);
   }
-  if (dy > 2.6) {
+  if (dy > 2.2) {
     if (aCave && CAVES.length && caveRay(ax, ay + 1.1, az, bx, by + 1.1, bz, 0.04) < 0.96) return false;
     const aUnder = ay < terrainH(ax, az) - 1.5 && !holeAt(ax, az);
     const bUnder = by < terrainH(bx, bz) - 1.5 && !holeAt(bx, bz);
@@ -506,15 +577,15 @@ export function navCell(i, j) {
   if (k !== navK) { navK = k; navA = NAV.get(k) || null; }
   return navA ? navA[(j - cj * NC) * NC + (i - ci * NC)] : 1;
 }
-export const navI = (x, z) => -1;   // the old single grid is gone: use navCell / navBlocked
 export function navBlocked(x, z) { return navCell(Math.floor(x / NR), Math.floor(z / NR)) === 1; }
 export const hasNav = (ci, cj) => NAV.has(ckey(ci, cj));
 function navFill(nav, x0, z0, a0, b0, a1, b1) {
   const pad = 0.3;
   for (let j = b0; j <= b1; j++) for (let i = a0; i <= a1; i++) nav[j * NC + i] = 0;
   for (const o of queryCols(x0 + a0 * NR - 1, z0 + b0 * NR - 1, x0 + (a1 + 1) * NR + 1, z0 + (b1 + 1) * NR + 1).slice()) {
-    if (o.tag === 'gate' || o.tag === 'stair') continue;
-    if (o.y0 > groundH(o.x, o.z) + 1.6 && o.y0 > terrainH(o.x, o.z) + 1.6) continue;
+    if (o.tag === 'gate' || o.tag === 'stair' || o.tag === 'ceil') continue;
+    const gh = groundH(o.x, o.z);
+    if (o.y1 <= gh + 0.42 || (o.y0 > gh + 1.6 && o.y0 > terrainH(o.x, o.z) + 1.6)) continue;
     const i0 = Math.max(a0, Math.floor((o.x - o.ex - pad - x0) / NR)), i1 = Math.min(a1, Math.floor((o.x + o.ex + pad - x0) / NR));
     const j0 = Math.max(b0, Math.floor((o.z - o.ez - pad - z0) / NR)), j1 = Math.min(b1, Math.floor((o.z + o.ez + pad - z0) / NR));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!nav[j * NC + i] && inRect(o, x0 + i * NR + NR / 2, z0 + j * NR + NR / 2, pad)) nav[j * NC + i] = 1;
@@ -542,25 +613,64 @@ export function refreshNav(x0, z0, x1, z1) {
 // Marks made by settlements as they are built; vegetation keeps off them. They are small and kept for good.
 const OCC = 4, ON = CHUNK / OCC, CLR = 8, CN = CHUNK / CLR;
 const OCCM = new Map(), CLRM = new Map();
-const cellArr = (M, ci, cj, n) => { const k = ckey(ci, cj); let a = M.get(k); if (!a) M.set(k, (a = new Uint8Array(n * n))); return a; };
+const cellArr = (M, ci, cj, n, Arr = Uint8Array) => { const k = ckey(ci, cj); let a = M.get(k); if (!a) M.set(k, (a = new Arr(n * n))); return a; };
 export function occMark(x0, z0, x1, z1) {
-  for (let j = Math.floor(z0 / OCC); j <= Math.floor(z1 / OCC); j++) for (let i = Math.floor(x0 / OCC); i <= Math.floor(x1 / OCC); i++) {
-    const ci = Math.floor(i / ON), cj = Math.floor(j / ON); cellArr(OCCM, ci, cj, ON)[(j - cj * ON) * ON + (i - ci * ON)] = 1;
+  const i0 = Math.floor(x0 / OCC), i1 = Math.floor(x1 / OCC);
+  const j0 = Math.floor(z0 / OCC), j1 = Math.floor(z1 / OCC);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const ci = Math.floor(i / ON), cj = Math.floor(j / ON);
+    const a = cellArr(OCCM, ci, cj, ON, Uint16Array), idx = (j - cj * ON) * ON + (i - ci * ON);
+    if (a[idx] < 65535) a[idx]++;
   }
+  if (OWN) (OWN.occMarks || (OWN.occMarks = [])).push([i0, j0, i1, j1]);
   if (gMask) {
-    const d = gMask.image.data, pad = GMC;
-    for (let gz = Math.floor((z0 - pad) / GMC); gz <= Math.ceil((z1 + pad) / GMC); gz++) {
-      const rz = ((gz % GMN) + GMN) % GMN;
-      for (let gx = Math.floor((x0 - pad) / GMC); gx <= Math.ceil((x1 + pad) / GMC); gx++) {
-        const k = (rz * GMN + (((gx % GMN) + GMN) % GMN)) * 4;
-        d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0;
+    const d = gMask.image.data, pad = GMC, n = CHUNK / GMC, m = GMN * GMC / CHUNK;
+    const gx0 = Math.floor((x0 - pad) / GMC), gx1 = Math.ceil((x1 + pad) / GMC);
+    const gz0 = Math.floor((z0 - pad) / GMC), gz1 = Math.ceil((z1 + pad) / GMC);
+    let touched = false;
+    for (let cj = Math.floor(gz0 / n); cj <= Math.floor(gz1 / n); cj++) {
+      const tj = ((cj % m) + m) % m;
+      for (let ci = Math.floor(gx0 / n); ci <= Math.floor(gx1 / n); ci++) {
+        const tile = tj * m + (((ci % m) + m) % m);
+        if (gOwn.get(tile) !== ckey(ci, cj)) continue;
+        const cz0 = Math.max(gz0, cj * n), cz1 = Math.min(gz1, (cj + 1) * n - 1);
+        const cx0 = Math.max(gx0, ci * n), cx1 = Math.min(gx1, (ci + 1) * n - 1);
+        for (let gz = cz0; gz <= cz1; gz++) {
+          const rz = ((gz % GMN) + GMN) % GMN;
+          for (let gx = cx0; gx <= cx1; gx++) {
+            const k = (rz * GMN + (((gx % GMN) + GMN) % GMN)) * 4;
+            d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0;
+          }
+        }
+        gStale.add(tile);
+        touched = true;
       }
     }
-    const m = GMN * GMC / CHUNK;
-    for (let cj = Math.floor(z0 / CHUNK); cj <= Math.floor(z1 / CHUNK); cj++) for (let ci = Math.floor(x0 / CHUNK); ci <= Math.floor(x1 / CHUNK); ci++) {
-      gOwn.delete(((((cj % m) + m) % m) * m) + (((ci % m) + m) % m));
+    if (touched) gDirty = true;
+  }
+}
+function unmarkOcc(own) {
+  const marks = own.occMarks;
+  if (!marks || !marks.length) return;
+  own.occMarks = null;
+  const m = GMN * GMC / CHUNK;
+  for (const [i0, j0, i1, j1] of marks) {
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const ci = Math.floor(i / ON), cj = Math.floor(j / ON);
+      const a = OCCM.get(ckey(ci, cj));
+      if (!a) continue;
+      const idx = (j - cj * ON) * ON + (i - ci * ON);
+      if (a[idx] > 0) a[idx]--;
     }
-    gDirty = true;
+    if (gMask) {
+      for (let cj = Math.floor((j0 * OCC - GMC) / CHUNK); cj <= Math.floor(((j1 + 1) * OCC + GMC) / CHUNK); cj++) {
+        const tj = ((cj % m) + m) % m;
+        for (let ci = Math.floor((i0 * OCC - GMC) / CHUNK); ci <= Math.floor(((i1 + 1) * OCC + GMC) / CHUNK); ci++) {
+          const tile = tj * m + (((ci % m) + m) % m);
+          if (gOwn.get(tile) === ckey(ci, cj)) gStale.add(tile);
+        }
+      }
+    }
   }
 }
 export function clearMark(x, z, r) {
@@ -756,7 +866,10 @@ export function addShortcutPair(opt) {
   };
   topNode.unlock = doUnlock;
   botNode.unlock = doUnlock;
-  return { topNode, botNode, dispose: () => { for (const fn of cleanups) fn(); } };
+  let disposed = false;
+  const dispose = () => { if (disposed) return; disposed = true; for (const fn of cleanups) fn(); };
+  onSiteUnload(dispose);
+  return { topNode, botNode, dispose };
 }
 const CONT = {
   chest: { name: 'Chest', w: 6, h: 4 }, crate: { name: 'Crate', w: 5, h: 4 }, barrel: { name: 'Barrel', w: 4, h: 3 },
@@ -798,13 +911,15 @@ export function pTable(F, lx, lz, fy, rot = 0, loot) {
   for (const [a, b] of [[-0.65, -0.35], [0.65, -0.35], [0.65, 0.35], [-0.65, 0.35]]) {
     const [ax, az] = rotY(a, b, Math.cos(rot), Math.sin(rot)); lbox(F, 'timber', lx + ax, fy + 0.37, lz + az, 0.08, 0.74, 0.08, { col: [1, 1, 1, 0.3] });
   }
-  const [x, z] = F.P(lx, lz); addCol(x, z, rot ? 0.45 : 0.75, rot ? 0.75 : 0.45, F.ry, fy, fy + 0.8);
+  const [x, z] = F.P(lx, lz); addCol(x, z, 0.75, 0.45, F.ry + rot, fy, fy + 0.8);
   if (loot) groundLoot(x + (R() - 0.5) * 0.6, fy + 0.8, z + (R() - 0.5) * 0.3, loot, 0.6);
 }
-export function pBed(F, lx, lz, fy, rot) {
+export function pBed(F, lx, lz, fy, rot = 0) {
+  const c = Math.cos(rot), s = Math.sin(rot);
+  const [bx, bz] = rotY(0, 0.15, c, s), [px, pz] = rotY(0, -0.75, c, s);
   lbox(F, 'planks', lx, fy + 0.22, lz, 1.0, 0.44, 2.0, { rot, col: [0.8, 0.65, 0.5, 0.3] }, true);
-  lbox(F, 'white', lx, fy + 0.47, lz + 0.15, 0.92, 0.08, 1.6, { rot, col: [0.55 + R() * 0.2, 0.3, 0.22, 0.3] });
-  lbox(F, 'white', lx, fy + 0.5, lz - 0.75, 0.7, 0.12, 0.35, { rot, col: [0.85, 0.8, 0.7, 0.3] });
+  lbox(F, 'white', lx + bx, fy + 0.47, lz + bz, 0.92, 0.08, 1.6, { rot, col: [0.55 + R() * 0.2, 0.3, 0.22, 0.3] });
+  lbox(F, 'white', lx + px, fy + 0.5, lz + pz, 0.7, 0.12, 0.35, { rot, col: [0.85, 0.8, 0.7, 0.3] });
 }
 export function pFireplace(F, lx, lz, fy, rot, lit) {
   lbox(F, 'stone', lx, fy + 0.8, lz, 1.6, 1.6, 0.7, { rot, col: [0.8, 0.8, 0.8, 0.3] }, true);
@@ -830,7 +945,6 @@ function winFrame(F, p, y, at, side) {
 }
 export function house(o) {
   if (STYLE && o.style === undefined) o.style = STYLE;
-  if (hooks.house) { const h = hooks.house(o); if (h) return h; }
   const { x, z, w, d, ry } = o; const F = frame(x, z, ry);
   const floors = o.floors ?? 1, H1 = o.H1 ?? 3.2, H2 = 2.6, t = 0.35, J = 0.5;
   let gy = -1e9, lo = 1e9;
@@ -1228,7 +1342,8 @@ export function field(x, z, w, d, ry, crop) {
   const c = [F.P(-w / 2 - 0.5, -d / 2 - 0.5), F.P(w / 2 + 0.5, -d / 2 - 0.5), F.P(w / 2 + 0.5, d / 2 + 0.5), F.P(-w / 2 - 0.5, d / 2 + 0.5)];
   fenceSide(c[0][0], c[0][1], c[1][0], c[1][1]); fenceSide(c[1][0], c[1][1], c[2][0], c[2][1]); fenceSide(c[3][0], c[3][1], c[0][0], c[0][1]);
   const gp = F.P(0, d / 2 + 0.5); fenceSide(c[2][0], c[2][1], lerp(c[2][0], gp[0], 0.7), lerp(c[2][1], gp[1], 0.7)); fenceSide(lerp(c[3][0], gp[0], 0.7), lerp(c[3][1], gp[1], 0.7), c[3][0], c[3][1]);
-  occMark(x - w / 2 - 2, z - d / 2 - 2, x + w / 2 + 2, z + d / 2 + 2);
+  const ex = Math.abs(w / 2 * F.c) + Math.abs(d / 2 * F.s) + 2, ez = Math.abs(w / 2 * F.s) + Math.abs(d / 2 * F.c) + 2;
+  occMark(x - ex, z - ez, x + ex, z + ez);
   W.fields.push({ x, z, w, d, ry });
 }
 export function windmill(x, z) {
@@ -1725,7 +1840,8 @@ function slopedBeam(F, mat, x0, y0, x1, y1, lz, thickY, wz, o = {}) {
 export function bridge(ax, az, bx, bz) {
   const len = Math.hypot(bx - ax, bz - az), ry = Math.atan2(-(bz - az), bx - ax), cx = (ax + bx) / 2, cz = (az + bz) / 2, F = frame(cx, cz, ry), hw = 2.7;
   const ya = Math.max(terrainH(ax, az), 0.3) + 0.18, yb = Math.max(terrainH(bx, bz), 0.3) + 0.18;
-  const n = Math.max(2, Math.ceil(len / 2)), seg = len / n, arch = Math.min(1.2, len * 0.04);
+  const arch = Math.min(1.2, len * 0.04);
+  const n = Math.max(4, Math.ceil(Math.max(len / 2, (Math.abs(yb - ya) + arch * 2) / 0.35))), seg = len / n;
   const yAt = (t) => lerp(ya, yb, t) + Math.sin(Math.PI * t) * arch;
   const railZ = hw - 0.1, pileZ = hw - 0.32;
   const deckCol = [0.75, 0.6, 0.45, 1];
@@ -1739,8 +1855,9 @@ export function bridge(ax, az, bx, bz) {
     slopedBeam(F, 'planks', x0, y0, x1, y1, 0, 0.28, hw * 2, { col: deckCol, uvs: 1.5, cap0, cap1 });
     const [fx, fz] = F.P(xm, 0);
     addFloor(fx, fz, seg / 2 + 0.05, hw, ry, ym);
+    const inset = Math.min(0.4, 0.02 / seg);
     const bx0 = cap0 ? x0 + 0.02 : x0, bx1 = cap1 ? x1 - 0.02 : x1;
-    const by0 = cap0 ? lerp(y0, y1, 0.02 / seg) : y0, by1 = cap1 ? lerp(y0, y1, 1 - 0.02 / seg) : y1;
+    const by0 = cap0 ? lerp(y0, y1, inset) : y0, by1 = cap1 ? lerp(y0, y1, 1 - inset) : y1;
     for (const sg of [-1, 1]) {
       // Underside longitudinal stringer beams tying the pilings together (shortened 2 cm at bridge ends so end caps don't Z-fight deck)
       slopedBeam(F, 'timber', bx0, by0 - 0.22, bx1, by1 - 0.22, sg * pileZ, 0.26, 0.24, { uvs: 2, cap0, cap1 });
@@ -1752,12 +1869,13 @@ export function bridge(ax, az, bx, bz) {
     }
   }
 
-  // Railing posts at every joint (0..n inclusive, firmly seated into deck) & symmetrically spaced grounded pilings
-  const nb = n <= 4 ? 1 : Math.floor((n - 1) / 2.5);
+  // Railing posts at regular intervals (0..pn inclusive, firmly seated into deck) & symmetrically spaced grounded pilings
+  const pn = Math.max(2, Math.ceil(len / 2));
+  const nb = pn <= 4 ? 1 : Math.floor((pn - 1) / 2.5);
   const bents = new Set();
-  for (let k = 1; k <= nb; k++) bents.add(Math.round(k * n / (nb + 1)));
-  for (let i = 0; i <= n; i++) {
-    const t = i / n, lx = -len / 2 + len * t, yj = yAt(t), isEnd = i === 0 || i === n;
+  for (let k = 1; k <= nb; k++) bents.add(Math.round(k * pn / (nb + 1)));
+  for (let i = 0; i <= pn; i++) {
+    const t = i / pn, lx = -len / 2 + len * t, yj = yAt(t), isEnd = i === 0 || i === pn;
     const pw = isEnd ? 0.22 : 0.16;
     const postTop = yj + (isEnd ? 1.0 : 0.92), postBot = yj - 0.34;
     for (const sg of [-1, 1]) {
@@ -1938,7 +2056,7 @@ function nearMesh(P, cap, mode) {
   const im = new THREE.InstancedMesh(geo, P.mat, cap); im.count = 0; im.frustumCulled = false; im.matrixAutoUpdate = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.userData.nearTree = true;
   if (mode === 'shadow') {
-    im.layers.set(1); im.castShadow = true; im.receiveShadow = false;
+    im.layers.set(1); im.castShadow = true; im.receiveShadow = false; im.userData.noReceive = true;
     if (P.mat.userData?.depth) im.customDepthMaterial = P.mat.userData.depth;
   } else {
     im.userData.noCast = true; im.castShadow = false; im.receiveShadow = true;
@@ -2155,20 +2273,21 @@ export function* vegChunk(ch) {
   }
   // register the trees: colliders, the felling grid, ids
   OWN = ch;
-  ch.trees = trees.map(([kind, x, y, z, ry, s], n) => {
-    const colR = ((kind === 'birch' || kind === 'cypress' || kind === 'orchard') ? 0.28 : 0.36) * s;
-    const hp = (kind === 'dead' || kind === 'gnarled') ? 3 : (kind === 'birch' || kind === 'orchard' || kind === 'pine') ? 4 : 5;
-    const t = { id: ch.key + ':' + n, kind, x, y, z, s, ry, alive: true, hp, ch, fi: -1, bid: null, col: addCol(x, z, colR, colR, 0, y - 1, y + 5 * s) };
-    const v = variantOf(kind, x, z), G2 = TREES?.geo?.[v]; t.v = v;
-    t.e = { ims: G2 ? [G2.solid && { geometry: G2.solid, material: MATS.TS }, G2.cards && { geometry: G2.cards, material: MATS.AF }].filter(Boolean) : [{ geometry: GEOS[FAR_POOL[kind] || 'oakFar'], material: MATS.AF }] };
-    W.trees[t.id] = t; const k = tgk(x, z); (treeGrid.get(k) || treeGrid.set(k, []).get(k)).push(t);
-    return t;
-  });
-  // rocks are solid (each entry is x, y, z, turn, size; the model is 1.3 x 0.7 x 1 times its size, lifted 0.25)
-  for (const [x, y, z, ry, s] of rocks) if (s > 0.45) addCol(x, z, 1.15 * s, 0.88 * s, ry, y - 1, y + 0.85 * s);
-  for (const it of bushes) if (it[6]) W.inter.push({ x: it[1], y: it[2] + 0.6, z: it[3], r: 1.8, kind: 'berry', label: 'Pick berries', ready: true, regrow: 0 });
-  wildSpawns(ch, r);
-  OWN = null;
+  try {
+    ch.trees = trees.map(([kind, x, y, z, ry, s], n) => {
+      const colR = ((kind === 'birch' || kind === 'cypress' || kind === 'orchard') ? 0.28 : 0.36) * s;
+      const hp = (kind === 'dead' || kind === 'gnarled') ? 3 : (kind === 'birch' || kind === 'orchard' || kind === 'pine') ? 4 : 5;
+      const t = { id: ch.key + ':' + n, kind, x, y, z, s, ry, alive: true, hp, ch, fi: -1, bid: null, col: addCol(x, z, colR, colR, 0, y - 1, y + 5 * s) };
+      const v = variantOf(kind, x, z), G2 = TREES?.geo?.[v]; t.v = v;
+      t.e = { ims: G2 ? [G2.solid && { geometry: G2.solid, material: MATS.TS }, G2.cards && { geometry: G2.cards, material: MATS.AF }].filter(Boolean) : [{ geometry: GEOS[FAR_POOL[kind] || 'oakFar'], material: MATS.AF }] };
+      W.trees[t.id] = t; const k = tgk(x, z); (treeGrid.get(k) || treeGrid.set(k, []).get(k)).push(t);
+      return t;
+    });
+    // rocks are solid (each entry is x, y, z, turn, size; the model is 1.3 x 0.7 x 1 times its size, lifted 0.25)
+    for (const [x, y, z, ry, s] of rocks) if (s > 0.45) addCol(x, z, 1.15 * s, 0.88 * s, ry, y - 1, y + 0.85 * s);
+    for (const it of bushes) if (it[6]) W.inter.push({ x: it[1], y: it[2] + 0.6, z: it[3], r: 1.8, kind: 'berry', label: 'Pick berries', ready: true, regrow: 0 });
+    wildSpawns(ch, r);
+  } finally { OWN = null; }
   ch.bushes = bushes; ch.rocks = rocks; ch.flowers = flowers;
   for (const t of ch.trees) if (W.felled.has(t.id)) { t.alive = false; t.col.on = false; (ch.stumps || (ch.stumps = [])).push(t); }
   yield;
@@ -2204,7 +2323,21 @@ export function setChunkNear(ch, near) {
   const alive = ch.trees.filter((t) => t.alive);
   if (near) {
     if (NEAR) {
-      for (const t of ch.trees) { t.slots = null; if (t.alive && TREES.geo[t.v]) nearAdd(ch, t.v, t.x, t.y, t.z, t.ry, t.s, t); }
+      const fallback = [];
+      for (const t of ch.trees) {
+        t.slots = null;
+        if (!t.alive) continue;
+        if (TREES.geo[t.v]) nearAdd(ch, t.v, t.x, t.y, t.z, t.ry, t.s, t);
+        else fallback.push(t);
+      }
+      if (fallback.length) {
+        for (const pk of FAR_POOLS) {
+          const L = fallback.filter((t) => (FAR_POOL[t.kind] || 'oakFar') === pk);
+          if (!L.length) continue;
+          L.forEach((t, i) => { t.fi = i; });
+          POOLS[pk].add(ch, L.map((t) => [t.x, t.y, t.z, t.ry, t.s]));
+        }
+      }
       for (const it of ch.bushes) { const v = variantOf(it[0], it[1], it[3]); if (TREES.geo[v]) nearAdd(ch, v, it[1], it[2], it[3], it[4], it[5]); }
       for (const c of ch.cells || []) if (c) {
         NEAR.cells.add(c);
@@ -2214,7 +2347,7 @@ export function setChunkNear(ch, near) {
       }
       NEAR.dirty = true;
     } else {
-      for (const pk of FAR_POOLS) { const L = alive.filter((t) => (FAR_POOL[t.kind] || 'oakFar') === pk); if (L.length) POOLS[pk].add(ch, L.map((t) => [t.x, t.y, t.z, t.ry, t.s])); }
+      for (const pk of FAR_POOLS) { const L = alive.filter((t) => (FAR_POOL[t.kind] || 'oakFar') === pk); if (!L.length) continue; L.forEach((t, i) => { t.fi = i; }); POOLS[pk].add(ch, L.map((t) => [t.x, t.y, t.z, t.ry, t.s])); }
     }
     POOLS.rock.add(ch, ch.rocks); POOLS.flowers.add(ch, ch.flowers);
     if (ch.stumps?.length) POOLS.stump.add(ch, ch.stumps.map((q) => [q.x, q.y, q.z, 0, q.s * stumpScale(q.kind)]));
@@ -2249,13 +2382,13 @@ const GMN = 256, GMC = 2;
 let gMask = null, gDirty = false;
 // The mask is a window that wraps every 512 m, so a chunk 512 m off writes over the same texels. Each 64 m tile of the
 // mask remembers which chunk last wrote it; near the camera, a tile written by some other chunk is written again.
-const gOwn = new Map();
+const gOwn = new Map(), gStale = new Set();
 function grassKeep() {
   if (!gMask) return;
   const cx = camera.position.x, cz = camera.position.z, R = 170, n = GMN * GMC / CHUNK;
   for (let cj = Math.floor((cz - R) / CHUNK); cj <= Math.floor((cz + R) / CHUNK); cj++) for (let ci = Math.floor((cx - R) / CHUNK); ci <= Math.floor((cx + R) / CHUNK); ci++) {
     const tile = (((cj % n) + n) % n) * n + (((ci % n) + n) % n), key = ckey(ci, cj);
-    if (gOwn.get(tile) === key) continue;
+    if (gOwn.get(tile) === key && !gStale.has(tile)) continue;
     grassChunk({ ci, cj }, 0, CHUNK / GMC); return;   // one a frame
   }
 }
@@ -2280,7 +2413,7 @@ function grassChunk(ch, j0, j1) {
     const flw = f < 0.44 && h < 100 ? smooth(0.55, 0.8, vnoise(x / 19 + 3, z / 19 + 11)) * (1 - b.marsh) : 0;
     d[k] = g * 255; d[k + 1] = fern * 255; d[k + 2] = reed * 255; d[k + 3] = flw * 255;
   }
-  if (j1 >= n) { const m = GMN * GMC / CHUNK; gOwn.set(((((ch.cj % m) + m) % m) * m) + (((ch.ci % m) + m) % m), ckey(ch.ci, ch.cj)); }
+  if (j1 >= n) { const m = GMN * GMC / CHUNK, tile = ((((ch.cj % m) + m) % m) * m) + (((ch.ci % m) + m) % m); gOwn.set(tile, ckey(ch.ci, ch.cj)); gStale.delete(tile); }
   gDirty = true;
 }
 function grassField() {
@@ -2356,8 +2489,8 @@ export function grassRange(level) {
 
 // ======================= water =======================
 // One sheet at water level that follows the camera; the land covers it except where rivers and lakes are cut.
-// The current is a texture that scrolls with the camera too (1 km window, 4 m texels), written per chunk.
-const FLN = 256, FLC = 4;
+// The current is a texture that scrolls with the camera too (2 km window, 4 m texels), written per chunk.
+const FLN = 512, FLC = 4;
 let flowTex = null, fDirty = false;
 function flowChunk(ch) {
   const x0 = ch.ci * CHUNK, z0 = ch.cj * CHUNK, d = flowTex.image.data, n = CHUNK / FLC;
@@ -2404,7 +2537,7 @@ function mapTile(ci, cj) {
     else {
       biomeAt(x, z, MAPB); const tt = clamp(h / 60, 0, 1);
       c = [214 - tt * 46, 196 - tt * 50, 150 - tt * 36];
-      if (forestAt(x, z, h) > 0.56 && h < 140) c = [c[0] - 36, c[1] - 22, c[2] - 34];
+      if (forestAt(x, z, h, MAPB) > 0.56 && h < 140) c = [c[0] - 36, c[1] - 22, c[2] - 34];
       if (MAPB.marsh > 0.5) c = [c[0] - 18, c[1] - 8, c[2] - 30];
       if (h > 70) { const k2 = smooth(70, 150, h); c = [lerp(c[0], 170, k2), lerp(c[1], 166, k2), lerp(c[2], 158, k2)]; }
       if (h > 160) c = [236, 234, 228];
@@ -2465,22 +2598,43 @@ export function renderMap(cx, cz) {
   return cv;
 }
 W.renderMap = renderMap;
-// for tests: roughly what the camera draws, by kind (meshes in view after frustum culling)
-W.drawStats = () => {
-  const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), out = {};
-  const add = (k) => { out[k] = (out[k] || 0) + 1; };
-  scene.traverseVisible((o) => {
-    if (!o.isMesh && !o.isInstancedMesh && !o.isBatchedMesh) return;
-    if (o.frustumCulled && o.geometry?.boundingSphere && !fr.intersectsObject(o)) return;
-    let p = o.parent, k = 'other';
-    if (p?.name === 'terrain') k = 'terrain';
-    else if (o.isBatchedMesh) k = 'trees';
-    else if (o.isInstancedMesh) k = 'pools';
-    else { while (p && p !== STATIC) { if (p.userData.site) { k = 'site:' + p.userData.site; break; } p = p.parent; } }
-    add(k);
-  });
-  return out;
-};
+
+export function resetWorldSession() {
+  W.loot = {}; W.lootAt = {};
+  W.taken.clear(); W.takenAt = {};
+  W.felled.clear();
+  W.explored.clear();
+  mapPending.length = 0;
+  let k = 0;
+  for (let i = 0; i < W.ground.length; i++) {
+    const g = W.ground[i];
+    if (!g.own) { if (g.mesh) { scene.remove(g.mesh); g.mesh = null; } }
+    else W.ground[k++] = g;
+  }
+  W.ground.length = k;
+  for (const c of W.containers) c.items = null;
+  for (const node of W.inter) {
+    if (node.kind === 'shortcut') { node.unlocked = false; node._sync?.(false); }
+  }
+  const touched = new Set();
+  for (const id in W.trees) {
+    const t = W.trees[id];
+    if (t.alive) continue;
+    t.alive = true;
+    if (t.col) t.col.on = true;
+    t.hp = (t.kind === 'dead' || t.kind === 'gnarled') ? 3 : (t.kind === 'birch' || t.kind === 'orchard' || t.kind === 'pine') ? 4 : 5;
+    if (t.ch) touched.add(t.ch);
+    refreshNav(t.x - 1.5, t.z - 1.5, t.x + 1.5, t.z + 1.5);
+  }
+  for (const ch of touched) {
+    ch.stumps = null;
+    if (ch.drawn) {
+      const wasNear = ch.near;
+      undrawChunk(ch);
+      setChunkNear(ch, wasNear);
+    }
+  }
+}
 
 // ======================= start and every frame =======================
 export async function initWorld(progress, seed, at) {

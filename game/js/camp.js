@@ -1,17 +1,16 @@
 // Woodcraft: fell trees with an axe, build a campfire from firewood, and cook raw meat over any fire.
-import { THREE, G, clamp, msg, emitNoise } from './core.js';
+import { THREE, G, msg, emitNoise } from './core.js';
 import { scene, addLight, MATS, Builder } from './gfx.js';
 import { W, treesNear, fellTree, stumpTree, groundH, terrainH, queryCols, isIndoor, addFire } from './world.js';
 import { mkItem, ITEMS } from './items.js';
 import { P, startUse, dressPlayer, CAM, WEAPON_WEAR, bonuses } from './player.js';
 import { sfx } from './audio.js';
 
-const AXES = ['hatchet', 'woodaxe', 'beardedaxe'];
-let stumpGeo = null, fireGeo = null, emberGeo = null;
+const AXES = ['hatchet', 'woodaxe', 'beardedaxe', 'daneaxe', 'blackveinaxe'];
+let fireGeo = null, emberGeo = null;
 function geos() {
-  if (stumpGeo) return;
-  let b = new Builder(1e6); b.cyl('bark', 0, -0.2, 0, 0.34, 0.6, 7, { col: [0.9, 0.85, 0.8, 1] }); b.cyl('planks', 0, 0.38, 0, 0.32, 0.03, 7, { top: true, col: [1, 0.9, 0.7, 1] }); stumpGeo = b.one();
-  b = new Builder(1e6); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; b.box('rock', Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62, 0.32, 0.22, 0.26, a, { col: [0.8, 0.8, 0.78, 1] }); }
+  if (fireGeo) return;
+  let b = new Builder(1e6); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; b.box('rock', Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62, 0.32, 0.22, 0.26, a, { col: [0.8, 0.8, 0.78, 1] }); }
   for (const a of [0.2, 1.3, 2.4]) { const m = new THREE.Matrix4().makeRotationY(a).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2 - 0.35)); m.setPosition(0, 0.2, 0); b.geo('bark', new THREE.CylinderGeometry(0.06, 0.07, 0.9, 5), m, [0.7, 0.6, 0.5, 1]); }
   fireGeo = b.one();
   b = new Builder(1e6); b.box('emis', 0, 0.12, 0, 0.5, 0.14, 0.5, 0.4, { col: [1, 0.45, 0.1, 1] }); b.box('emis', 0, 0.35, 0, 0.22, 0.4, 0.22, 0.9, { col: [1, 0.7, 0.2, 1] }); b.box('emis', 0.08, 0.28, -0.05, 0.16, 0.3, 0.16, 0.2, { col: [1, 0.55, 0.15, 1] }); emberGeo = b.one();
@@ -21,7 +20,7 @@ function stump(t) { stumpTree(t); }
 // ---------------- felling ----------------
 const falling = [];
 G.felled = [];
-G.chop = (w, heavy, act) => {
+G.chop = (w, heavy) => {
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
   let best = null, bd = 1e9;
   for (const t of treesNear(P.pos.x + fx, P.pos.z + fz, 2.6)) {
@@ -31,7 +30,8 @@ G.chop = (w, heavy, act) => {
   }
   if (!best) return;
   if (!AXES.includes(P.eq.main?.t) && !ITEMS[P.eq.main?.t]?.chop) { sfx.thud(0.6); if (!G.axeHint) { G.axeHint = true; msg('You need a hatchet or an axe to fell trees'); } return; }
-  best.hp -= (P.eq.main.t === 'beardedaxe' ? 2.1 : P.eq.main.t === 'woodaxe' ? 1.6 : 1) * (heavy ? 1.6 : 1);
+  const axeDmg = { blackveinaxe: 2.4, beardedaxe: 2.1, daneaxe: 1.9, woodaxe: 1.6 }[P.eq.main.t] || 1;
+  best.hp -= axeDmg * (heavy ? 1.6 : 1);
   const b = bonuses();
   sfx.chop(); emitNoise(P.pos.x, P.pos.z, 12 * (1 + b.noiseMul)); CAM.shake = Math.max(CAM.shake, 0.06); G.hitStop = 0.05;
   if (P.eq.main) P.eq.main.cond = Math.max(0, P.eq.main.cond - 0.4 * WEAPON_WEAR * (1 + b.wearMul));
@@ -55,11 +55,12 @@ const fires = [];
 G.buildFire = () => {
   if (G.inv.countOf('firewood') < 2) { msg('A fire needs two bundles of firewood'); return; }
   if (P.state !== 'move' || P.air) { msg('Not now'); return; }
-  const x = P.pos.x + Math.sin(P.yaw) * 1.4, z = P.pos.z + Math.cos(P.yaw) * 1.4, y = groundH(x, z);
+  const x = P.pos.x + Math.sin(P.yaw) * 1.4, z = P.pos.z + Math.cos(P.yaw) * 1.4, y = groundH(x, z, P.y);
   if (terrainH(x, z) < 0.3 || Math.abs(y - P.y) > 0.6) { msg('No place for a fire here'); return; }
   if (isIndoor(x, z, y + 1)) { msg('Not indoors, unless you want to smoke yourself out'); return; }
   for (const o of queryCols(x - 0.8, z - 0.8, x + 0.8, z + 0.8)) if (o.y1 > y + 0.2 && o.y0 < y + 2 && Math.abs(o.x - x) < o.ex + 0.6 && Math.abs(o.z - z) < o.ez + 0.6) { msg('Too cramped for a fire'); return; }
   if (startUse(null, () => {
+    if (G.inv.countOf('firewood') < 2) return;
     if (!G.inv.takeOne('firewood') || !G.inv.takeOne('firewood')) return;
     makeFire(x, y, z, 420); sfx.ignite(); msg('The kindling catches');
   }, 'bandage')) sfx.whoosh(0.3);
@@ -78,15 +79,38 @@ function makeFire(x, y, z, life) {
 function dropFire(f) { scene.remove(f.base, f.em); f.light.on = false; f.lit = false; const i = W.fires.indexOf(f); if (i >= 0) W.fires.splice(i, 1); const j = fires.indexOf(f); if (j >= 0) fires.splice(j, 1); const k = G.lights.indexOf(f.light); if (k >= 0) G.lights.splice(k, 1); }
 export function saveFires() { return fires.filter((f) => f.lit).map((f) => [+f.x.toFixed(2), +f.y.toFixed(2), +f.z.toFixed(2), Math.round(f.until - G.t)]); }
 export function restoreFires(list) { for (const f of fires.slice()) dropFire(f); for (const [x, y, z, l] of list || []) if (l > 5) makeFire(x, y, z, l); }
+export function clearCamp() {
+  for (const f of fires.slice()) dropFire(f);
+  fires.length = 0;
+  for (let i = W.fires.length - 1; i >= 0; i--) {
+    const f = W.fires[i];
+    if (f.kind === 'player') {
+      if (f.base) scene.remove(f.base);
+      if (f.em) scene.remove(f.em);
+      if (f.light) { f.light.on = false; const k = G.lights.indexOf(f.light); if (k >= 0) G.lights.splice(k, 1); }
+      W.fires.splice(i, 1);
+    }
+  }
+  for (const f of falling) scene.remove(f.g);
+  falling.length = 0;
+  if (Array.isArray(G.felled)) G.felled.length = 0;
+  else if (G.felled?.clear) G.felled.clear();
+  else G.felled = [];
+  if (W.felled?.clear) W.felled.clear();
+  warmT = 0;
+}
 // ---------------- cooking ----------------
 export function rawMeat() { const out = []; for (const s of ['back', 'body', 'legs', 'cloak']) { const c = P.eq[s]?.cargo; if (c) for (const it of c.items) if (it.t === 'rawmeat') out.push(it); } return out; }
 G.cook = (f) => {
   const isPot = f?.kind === 'pot';
   const raw = rawMeat(); if (!raw.length) { msg(isPot ? 'The cooking pot simmers over banked coals — bring raw meat to cook it' : 'You have nothing to cook'); return; }
   if (startUse(null, () => {
+    if (f && (f.lit === false || Math.hypot(f.x - P.pos.x, f.z - P.pos.z) > 4.0 || Math.abs((f.y ?? groundH(f.x, f.z)) - P.y) > 2.5)) return;
     let n = 0; for (const it of rawMeat()) { it.t = 'cookedmeat'; n += it.q || 1; }
+    if (!n) return;
     msg(isPot ? (n > 1 ? `You cook ${n} cuts of meat in the pot` : 'You cook the meat in the pot') : (n > 1 ? `You roast ${n} cuts of meat` : 'You roast the meat')); G.hudDirty = true; G.invRefresh && G.invRefresh();
   }, 'bandage')) { sfx.sizzle(); P.useDur = 3.2; P.act = { dur: 3.2 }; }
+  else msg('Not now');
 };
 // ---------------- fletching: shafts from firewood, heads from antler, feathers from hens ----------------
 const hasKnife = () => P.eq.main?.t === 'knife' || P.eq.main2?.t === 'knife' || G.inv.countOf('knife') > 0;
@@ -125,7 +149,7 @@ G.craft = (what) => {
   }
   if (startUse(null, fn, 'bandage')) { P.useDur = dur; P.act = { dur }; sfx.bandage(); }
 };
-export function nearFire(x, z, r = 2.4) { for (const f of W.fires) if (f.lit && Math.hypot(f.x - x, f.z - z) < r) return f; return null; }
+export function nearFire(x, z, r = 2.4, y = P.y) { for (const f of W.fires) if (f.lit && Math.hypot(f.x - x, f.z - z) < r && Math.abs((f.y ?? groundH(f.x, f.z)) - y) < 2.2) return f; return null; }
 
 let warmT = 0;
 export function updateCamp(dt) {
@@ -139,9 +163,9 @@ export function updateCamp(dt) {
       const n = (tk === 'oak' || tk === 'autumn' || tk === 'willow') ? 3 + Math.floor(Math.random() * 2)
         : (tk === 'pine' || tk === 'cypress' || tk === 'birch') ? 2 + Math.floor(Math.random() * 2) : 2;
       const dx = Math.sin(f.yaw), dz = Math.cos(f.yaw), L = 2.2 * f.t.s;
-      G.inv.dropGround(mkItem('firewood', { q: Math.min(4, n) }), f.t.x + dx * L, f.t.z + dz * L);
+      G.inv.dropGround(mkItem('firewood', { q: Math.min(4, n) }), f.t.x + dx * L, f.t.z + dz * L, f.t.y);
       // anything standing where the trunk came down gets a nasty surprise
-      for (const z of G.targets()) if (!z.dead && z.type !== 'boss') { const px = z.pos.x - f.t.x, pz = z.pos.z - f.t.z, along = px * dx + pz * dz, side = Math.abs(px * dz - pz * dx); if (along > 0.5 && along < 5 * f.t.s && side < 1) z.takeHit(60, 80, { x: f.t.x, z: f.t.z }, { heavy: true }); }
+      for (const z of G.targets()) if (!z.dead && z.type !== 'boss' && Math.abs(z.y - f.t.y) < 2.5) { const px = z.pos.x - f.t.x, pz = z.pos.z - f.t.z, along = px * dx + pz * dz, side = Math.abs(px * dz - pz * dx); if (along > 0.5 && along < 5 * f.t.s && side < 1) z.takeHit(60, 80, { x: f.t.x, z: f.t.z }, { heavy: true }); }
     }
     if (f.k > 3.2) f.g.position.y -= dt * 1.2;
     if (f.k > 4.6) { scene.remove(f.g); falling.splice(i, 1); }
@@ -153,5 +177,11 @@ export function updateCamp(dt) {
   }
   // resting by a fire mends a little
   warmT -= dt;
-  if (warmT <= 0) { warmT = 1; const f = nearFire(P.pos.x, P.pos.z, 3.2); if (f && !P.dead && P.hp < P.maxHp && !G.zombies.some((z) => z.alert && !z.dead)) { P.hp = Math.min(P.maxHp, P.hp + 0.6); } }
+  if (warmT <= 0) {
+    warmT = 1;
+    const f = nearFire(P.pos.x, P.pos.z, 3.2, P.y);
+    if (f && !P.dead && P.hp < P.maxHp && !G.targets().some((z) => !z.dead && z.type !== 'part' && (z.S ? (z.aggro || (z.alert && z.S.dmg)) : z.alert))) {
+      P.hp = Math.min(P.maxHp, P.hp + 0.6);
+    }
+  }
 }

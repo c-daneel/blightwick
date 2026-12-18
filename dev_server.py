@@ -36,7 +36,7 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path: str) -> str:
         clean = path.split("?", 1)[0].split("#", 1)[0]
-        if clean in ("/catalog.html", "/catalog.js", "/tree_styles.html"):
+        if clean in ("/catalog.html", "/catalog.js"):
             return str(TOOLS_DIR / clean.lstrip("/"))
         return super().translate_path(path)
 

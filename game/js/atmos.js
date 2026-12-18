@@ -1,8 +1,8 @@
 // Atmosphere and weather. The sky, fog and light are set by gfx.updateSky from the time of day; this module then lays the
 // weather over them: cloud cover and its drifting shadows, mist that pools in the hollows, overcast light, rain, storms with
 // lightning, wind in the trees, and small life in the air (pollen by day, fireflies at dusk).
-import { THREE, G, clamp, lerp, smooth, damp } from './core.js';
-import { scene, camera, U, MATS, sun, hemi } from './gfx.js';
+import { THREE, G, clamp, smooth } from './core.js';
+import { scene, camera, renderer, U, MATS, sun, hemi } from './gfx.js';
 import { sfx } from './audio.js';
 
 // each kind of weather: cloud cover, rain, fog, wind, storm; and how likely each is to follow it
@@ -16,8 +16,9 @@ const KINDS = {
   rain: { cover: 0.97, rain: 0.8, fog: 0.3, wind: 0.9, storm: 0, next: { drizzle: 2, overcast: 1, storm: 0.8 } },
   storm: { cover: 1, rain: 1, fog: 0.25, wind: 1.35, storm: 1, next: { rain: 2, drizzle: 1 } },
 };
-export const WX = { kind: 'fair', cover: 0.34, rain: 0, fog: 0, wind: 0.5, storm: 0, until: 240, flash: 0, nextBolt: 8, wet: 0 };
-let driftX = 0, driftZ = 0, rain = null, motes = null, ready = false;
+export const WX = { kind: 'fair', cover: 0.34, rain: 0, fog: 0, wind: 0.5, storm: 0, until: 240, flash: 0, nextBolt: 8 };
+let driftX = 0, driftZ = 0, rainDriftX = 0, rainDriftZ = 0, rain = null, motes = null, ready = false;
+const pendingThunder = [];
 
 function pickNext() {
   const opts = KINDS[WX.kind].next, tot = Object.values(opts).reduce((a, b) => a + b, 0);
@@ -29,6 +30,17 @@ export function setWeather(kind, now = false) {
   if (now) Object.assign(WX, { cover: KINDS[kind].cover, rain: KINDS[kind].rain, fog: KINDS[kind].fog, wind: KINDS[kind].wind, storm: KINDS[kind].storm });
 }
 G.setWeather = setWeather;
+export function resetWeather() {
+  Object.assign(WX, { kind: 'fair', cover: 0.34, rain: 0, fog: 0, wind: 0.5, storm: 0, flash: 0, until: 240, nextBolt: 8 });
+  pendingThunder.length = 0;
+  rainDriftX = 0; rainDriftZ = 0;
+  U.uAtm.value.set(1, 1, 0, 0);
+  U.uCloudL.value.z = WX.cover;
+  const wb = 0.5 + WX.wind; U.uWind.value.set(0.8 * wb, 0.3 * wb);
+  if (rain) rain.visible = false;
+  if (motes) motes.visible = false;
+  sfx.weather && sfx.weather(0, WX.wind, false);
+}
 
 // ---------------- rain: streaks in a box that travels with the camera (one draw call) ----------------
 function makeRain() {
@@ -40,13 +52,13 @@ function makeRain() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(seed, 4));
   const m = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uAmt: { value: 0 }, uWindV: { value: new THREE.Vector2() }, uCol: { value: new THREE.Color() } },
+    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uAmt: { value: 0 }, uWindV: { value: new THREE.Vector2() }, uRainDrift: { value: new THREE.Vector2() }, uCol: { value: new THREE.Color() } },
     vertexShader: /* glsl */`
-      attribute vec4 aS; uniform float uT, uAmt; uniform vec3 uC; uniform vec2 uWindV; varying float vA;
+      attribute vec4 aS; uniform float uT, uAmt; uniform vec3 uC; uniform vec2 uWindV, uRainDrift; varying float vA;
       void main() {
         float r = abs(aS.w) - (aS.w < 0.0 ? 1.0 : 0.0), tail = aS.w < 0.0 ? 1.0 : 0.0;
         vec3 B = vec3(36.0, 24.0, 36.0), fall = vec3(uWindV.x, -11.0 - r * 3.0, uWindV.y);
-        vec3 p = aS.xyz * B + fall * uT;
+        vec3 p = aS.xyz * B + vec3(uRainDrift.x, fall.y * uT, uRainDrift.y);
         p = mod(p - uC + B * 0.5, B) + uC - B * 0.5;      // wrap around the camera
         p -= fall * 0.032 * tail;                          // the streak's tail trails behind its head
         vA = (r < uAmt ? 1.0 : 0.0) * (1.0 - smoothstep(9.0, 18.0, length(p - uC)));
@@ -54,7 +66,12 @@ function makeRain() {
       }`,
     fragmentShader: /* glsl */`
       uniform vec3 uCol; varying float vA;
-      void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, 0.32 * vA); }`,
+      void main() {
+        if (vA < 0.01) discard;
+        gl_FragColor = vec4(uCol, 0.32 * vA);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
     transparent: true, depthWrite: false,
   });
   const ls = new THREE.LineSegments(g, m); ls.frustumCulled = false; ls.renderOrder = 5; ls.userData.noCast = true;
@@ -66,14 +83,15 @@ function makeMotes() {
   for (let i = 0; i < N; i++) { pos.set([Math.random(), Math.random(), Math.random()], i * 3); s[i] = Math.random(); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1));
   const m = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uDay: { value: 1 }, uFly: { value: 0 }, uDust: { value: 0 }, uScale: { value: 400 } },
+    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uFly: { value: 0 }, uDust: { value: 0 }, uScale: { value: 400 } },
     vertexShader: /* glsl */`
-      attribute float aS; uniform float uT, uDay, uFly, uDust, uScale; uniform vec3 uC; varying float vA; varying float vFly;
+      attribute float aS; uniform float uT, uFly, uDust, uScale; uniform vec3 uC; varying float vA; varying float vFly;
       void main() {
-        vec3 B = vec3(30.0, 7.0, 30.0);
+        vec3 B = vec3(30.0, 5.6, 30.0);
         vec3 p = position * B + vec3(sin(uT * 0.3 + aS * 40.0) * 1.5, sin(uT * 0.5 + aS * 17.0) * 0.6, cos(uT * 0.27 + aS * 23.0) * 1.5) + vec3(uT * 0.25, 0.0, uT * 0.1);
         p.xz = mod(p.xz - uC.xz + B.xz * 0.5, B.xz) + uC.xz - B.xz * 0.5;
-        p.y = uC.y - 1.6 + mod(p.y, B.y) * 0.8;
+        float y0 = uC.y - 1.6;
+        p.y = y0 + mod(p.y - y0, B.y);
         bool fly = aS > 0.55;
         vFly = fly ? 1.0 : 0.0;
         float blink = smoothstep(0.55, 1.0, sin(uT * (1.3 + aS * 2.0) + aS * 60.0));
@@ -85,29 +103,40 @@ function makeMotes() {
       }`,
     fragmentShader: /* glsl */`
       varying float vA; varying float vFly;
-      void main() { float d = length(gl_PointCoord - 0.5); if (vA < 0.01 || d > 0.5) discard;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (vA < 0.01 || d > 0.5) discard;
         vec3 c = vFly > 0.5 ? vec3(0.75, 1.0, 0.35) * 3.0 : vec3(1.0, 0.95, 0.8) * 1.4;
-        gl_FragColor = vec4(c, vA * (1.0 - d * 2.0)); }`,
+        gl_FragColor = vec4(c, vA * (1.0 - d * 2.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
   const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 6; pts.userData.noCast = true;
   scene.add(pts); return pts;
 }
 
-const grey = new THREE.Color(), tmp = new THREE.Color();
+const grey = new THREE.Color();
 // called each frame after updateSky has set the sky for the time of day; returns nothing, adjusts the shared lighting state
 export function updateAtmos(dt, light) {
   if (!ready) { rain = makeRain(); motes = makeMotes(); ready = true; }
-  const on = G.settings.weather ?? 1, q = G.settings.clouds ?? 1;
+  const on = (G.settings.weather ?? 1) !== 0, q = G.settings.clouds ?? 1;
+  const sim = G.mode === 'play' && !G.menuOpen?.();
+  const animDt = (G.mode === 'play' && G.menuOpen?.()) ? 0 : dt;
   const day = light?.day ?? 1, dusk = light?.dusk ?? 0, night = light?.night ?? 0;
   // the weather changes now and then, easing over a minute or so
-  if (G.mode === 'play') { WX.until -= dt; if (WX.until <= 0 && on) setWeather(pickNext()); }
-  const K = on ? KINDS[WX.kind] : KINDS.fair, ease = Math.min(1, dt / 40);
-  for (const k of ['cover', 'rain', 'fog', 'wind', 'storm']) WX[k] += (K[k] - WX[k]) * ease;
-  WX.wet = clamp(WX.wet + (WX.rain > 0.1 ? dt / 60 : -dt / 400), 0, 1);
+  if (sim) {
+    WX.until -= dt;
+    if (WX.until <= 0 && on) setWeather(pickNext());
+    const K = on ? KINDS[WX.kind] : KINDS.fair, ease = Math.min(1, dt / 40);
+    for (const k of ['cover', 'rain', 'fog', 'wind', 'storm']) WX[k] += (K[k] - WX[k]) * ease;
+  }
   const cover = WX.cover, rainA = WX.rain;
-  // clouds drift with the wind; their shadows go with them
-  driftX += dt * (0.0035 + WX.wind * 0.006); driftZ += dt * (0.0012 + WX.wind * 0.002);
+  // clouds and rain drift with the wind; their shadows go with them
+  driftX += animDt * (0.0035 + WX.wind * 0.006); driftZ += animDt * (0.0012 + WX.wind * 0.002);
+  rainDriftX = ((rainDriftX + animDt * WX.wind * 2.5) % 36 + 36) % 36;
+  rainDriftZ = ((rainDriftZ + animDt * WX.wind * 1.2) % 36 + 36) % 36;
   U.uCloudL.value.set(driftX, driftZ, cover, 1 / 1400);
   // overcast: the sun's direct light is veiled, the sky goes grey and the light becomes soft and even
   const veil = Math.pow(cover, 1.6) * 0.88;
@@ -123,9 +152,33 @@ export function updateAtmos(dt, light) {
   }
   desat(U.uFogCol.value, cover * 0.5, 1 - cover * 0.1); if (scene.fog) scene.fog.color.copy(U.uFogCol.value);
   if (MATS.water && su) { MATS.water.uniforms.uZen.value.copy(su.uZen.value); MATS.water.uniforms.uHor.value.copy(su.uHor.value); }
+  // storms: decay flash before cave early-return and before setting uAtm so sky dome, hemi, and rain stay in sync
+  WX.flash = Math.max(0, WX.flash - dt * 5);
+  if (sim) {
+    for (let i = pendingThunder.length - 1; i >= 0; i--) {
+      pendingThunder[i].t -= dt;
+      if (pendingThunder[i].t <= 0) {
+        const vol = pendingThunder[i].vol;
+        pendingThunder.splice(i, 1);
+        if (!G.inCave && on) sfx.thunder && sfx.thunder(vol);
+      }
+    }
+    if (WX.storm > 0.6 && on && !G.inCave) {
+      WX.nextBolt -= dt;
+      if (WX.nextBolt <= 0) {
+        WX.nextBolt = 5 + Math.random() * 16;
+        WX.flash = 1;
+        const d = 1 + Math.random() * 4;
+        pendingThunder.push({ t: d, vol: 1.2 - d * 0.18 });
+      }
+    }
+  }
   // underground the sky is gone: the dark closes in a few strides away, with no sky-coloured haze
-  if (G.inCave && scene.fog) {
-    scene.fog.color.setRGB(0.004, 0.004, 0.005); U.uFogCol.value.copy(scene.fog.color); scene.fog.near = 4; scene.fog.far = 48; U.uFog.value.set(4, 48);
+  if (G.inCave) {
+    if (scene.fog) {
+      scene.fog.color.setRGB(0.004, 0.004, 0.005); U.uFogCol.value.copy(scene.fog.color);
+      scene.fog.near = 4; scene.fog.far = 48; U.uFog.value.set(4, 48);
+    }
     U.uFogH.value.set(0, 0, 0.1, 0); U.uAtm.value.set(1, 0, 0, 0); rain.visible = false; motes.visible = false; sfx.weather && sfx.weather(0, 0.15, true);
     return;
   }
@@ -138,12 +191,6 @@ export function updateAtmos(dt, light) {
   U.uAtm.value.set(1, day * (1 - cover * 0.7), on && q ? 0.42 * day * clamp(1 - Math.pow(cover, 3), 0, 1) * smooth(0.04, 0.3, cover) : 0, WX.flash);
   // wind sways the trees and grass harder in a blow
   const wb = 0.5 + WX.wind; U.uWind.value.set(0.8 * wb, 0.3 * wb);
-  // storms: lightning lights the land for a moment, thunder follows a few seconds later
-  WX.flash = Math.max(0, WX.flash - dt * 5);
-  if (WX.storm > 0.6 && G.mode === 'play') {
-    WX.nextBolt -= dt;
-    if (WX.nextBolt <= 0) { WX.nextBolt = 5 + Math.random() * 16; WX.flash = 1; const d = 1 + Math.random() * 4; setTimeout(() => sfx.thunder && sfx.thunder(1.2 - d * 0.18), d * 1000); }
-  }
   if (WX.flash > 0) { const f = WX.flash * (0.5 + 0.5 * Math.sin(G.t * 60)); U.uSky.value.addScalar(f * 0.5); hemi.color.copy(U.uSky.value); }
   // rain in the air around the camera; none under a roof
   const indoor = G.player?.indoor;
@@ -151,10 +198,11 @@ export function updateAtmos(dt, light) {
   if (rain.visible) {
     const ru = rain.material.uniforms; ru.uT.value = G.t; ru.uC.value.copy(camera.position); ru.uAmt.value = rainA;
     ru.uWindV.value.set(WX.wind * 2.5, WX.wind * 1.2);
+    ru.uRainDrift.value.set(rainDriftX, rainDriftZ);
     ru.uCol.value.copy(U.uSky.value).multiplyScalar(1.6).addScalar(0.08 + WX.flash * 0.6);
   }
   // pollen in clear daylight; fireflies in the warm dusk and early night, never in rain
-  const mu = motes.material.uniforms; mu.uT.value = G.t; mu.uC.value.copy(camera.position); mu.uScale.value = innerHeight;
+  const mu = motes.material.uniforms; mu.uT.value = G.t; mu.uC.value.copy(camera.position); mu.uScale.value = renderer ? renderer.domElement.height : innerHeight;
   mu.uDust.value = day * (1 - cover) * (1 - rainA) * 0.35;
   mu.uFly.value = Math.max(dusk, night * 0.8) * (1 - rainA) * (1 - WX.fog * 0.5) * (1 - cover * 0.4);
   motes.visible = on && (mu.uDust.value > 0.02 || mu.uFly.value > 0.02) && !indoor;

@@ -1,6 +1,6 @@
 // Mobile touch controls & Fullscreen management.
 // Multi-touch virtual joystick, swipe camera look, combat buttons, and Android/iOS fullscreen helpers.
-import { G, clamp, msg } from './core.js';
+import { G, clamp, msg, setInputDevice } from './core.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,12 +12,17 @@ export const TOUCH = {
   blkId: null, atkId: null,
 };
 
+function isIPadOS() {
+  const ua = navigator.userAgent || '';
+  return /Macintosh|Mac OS X/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+}
+
 export function isMobileDevice() {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) return true;
   const ua = navigator.userAgent || '';
   if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) return true;
-  if (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1) return true;
+  if (isIPadOS()) return true;
   if (/Windows|Macintosh|X11|CrOS/i.test(ua)) return false;
   return !!(window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia?.('(any-pointer: fine)').matches);
 }
@@ -39,11 +44,13 @@ export function syncTouchMode() {
 export function resetTouchState() {
   TOUCH.mx = 0; TOUCH.my = 0;
   TOUCH.lookX = 0; TOUCH.lookY = 0;
-  TOUCH.block = false; TOUCH.fire = false;
+  TOUCH.sprint = false; TOUCH.block = false; TOUCH.fire = false;
   TOUCH.stickId = null; TOUCH.lookId = null;
   TOUCH.blkId = null; TOUCH.atkId = null;
   const knob = $('tKnob'); if (knob) knob.style.transform = 'translate(0px,0px)';
   for (const el of document.querySelectorAll('#touchUI .tb.down')) el.classList.remove('down');
+  $('tSprint')?.classList.remove('on');
+  $('tBlk')?.classList.remove('on');
 }
 
 export function isFullscreen() {
@@ -56,6 +63,29 @@ export function syncFullscreenUI() {
   for (const id of ['bFs', 'pFs']) { const b = $(id); if (b) b.textContent = label; }
   const sf = $('sFs'); if (sf) sf.textContent = fs ? 'Exit Fullscreen' : 'Enter Fullscreen';
   const tf = $('tFs'); if (tf) tf.classList.toggle('on', fs);
+}
+
+let fsNoticeTimer = 0;
+function fsFeedback(text, color = '#d9963f') {
+  if (G.mode === 'play') {
+    msg(text, color);
+    return;
+  }
+  for (const id of ['bFs', 'pFs', 'sFs']) { const b = $(id); if (b) b.title = text; }
+  const load = $('load');
+  if (load && G.mode === 'menu') {
+    clearTimeout(fsNoticeTimer);
+    if (load.dataset.fsPrev === undefined) load.dataset.fsPrev = load.textContent;
+    load.textContent = text;
+    load.style.color = color;
+    fsNoticeTimer = setTimeout(() => {
+      if (load.textContent === text) {
+        load.textContent = load.dataset.fsPrev || '';
+        load.style.color = '';
+      }
+      delete load.dataset.fsPrev;
+    }, 4500);
+  }
 }
 
 export async function toggleFullscreen() {
@@ -74,12 +104,11 @@ export async function toggleFullscreen() {
       return;
     } catch (e) {}
   }
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ios = /iPad|iPhone|iPod/i.test(navigator.userAgent || '') || isIPadOS();
   if (ios && !window.navigator.standalone) {
-    msg('On iPhone/iPad: tap Share \u2192 Add to Home Screen for true fullscreen without the URL bar.', '#e8c47a');
-    if (G.mode !== 'play') alert('To play fullscreen without the URL bar on iPhone/iPad, tap the browser Share button and choose "Add to Home Screen".');
+    fsFeedback('On iPhone/iPad: tap Share \u2192 Add to Home Screen for true fullscreen without the URL bar.', '#e8c47a');
   } else {
-    msg('Fullscreen is not available in this browser.', '#d9963f');
+    fsFeedback('Fullscreen is not available in this browser.', '#d9963f');
   }
   syncFullscreenUI();
 }
@@ -122,6 +151,7 @@ export function initTouch(cb) {
     };
     stick.addEventListener('pointerup', endStick);
     stick.addEventListener('pointercancel', endStick);
+    stick.addEventListener('lostpointercapture', endStick);
   }
 
   // Camera drag surface (anywhere outside buttons)
@@ -145,6 +175,7 @@ export function initTouch(cb) {
     const endLook = (e) => { if (e.pointerId === TOUCH.lookId) TOUCH.lookId = null; };
     look.addEventListener('pointerup', endLook);
     look.addEventListener('pointercancel', endLook);
+    look.addEventListener('lostpointercapture', endLook);
   }
 
   // Tap action helper
@@ -166,6 +197,7 @@ export function initTouch(cb) {
   if (atk) {
     atk.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
+      if (TOUCH.atkId !== null) return;
       TOUCH.atkId = e.pointerId; TOUCH.fire = true;
       atk.setPointerCapture?.(e.pointerId);
       atk.classList.add('down');
@@ -177,6 +209,7 @@ export function initTouch(cb) {
     };
     atk.addEventListener('pointerup', endAtk);
     atk.addEventListener('pointercancel', endAtk);
+    atk.addEventListener('lostpointercapture', endAtk);
   }
 
   // Block / Aim (hold button)
@@ -184,6 +217,7 @@ export function initTouch(cb) {
   if (blk) {
     blk.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
+      if (TOUCH.blkId !== null) return;
       TOUCH.blkId = e.pointerId; TOUCH.block = true;
       blk.setPointerCapture?.(e.pointerId);
       blk.classList.add('down');
@@ -194,6 +228,7 @@ export function initTouch(cb) {
     };
     blk.addEventListener('pointerup', endBlk);
     blk.addEventListener('pointercancel', endBlk);
+    blk.addEventListener('lostpointercapture', endBlk);
   }
 
   bindTap('tHvy', () => press('heavy'));
@@ -226,6 +261,11 @@ export function initTouch(cb) {
     if (b) b.addEventListener('click', (e) => { e.preventDefault(); toggleFullscreen(); });
   }
 
+  // Tapping anywhere on screen exits gamepad mode cleanly (including menus)
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' && G.pad) setInputDevice(false);
+  }, { capture: true });
+
   addEventListener('blur', resetTouchState);
   document.addEventListener('fullscreenchange', () => { syncFullscreenUI(); cb.onResize?.(); });
   document.addEventListener('webkitfullscreenchange', () => { syncFullscreenUI(); cb.onResize?.(); });
@@ -236,7 +276,9 @@ export function initTouch(cb) {
 
 export function updateTouchUI(P, menuOpen) {
   const ui = $('touchUI'); if (!ui) return;
-  const hide = !G.touch || G.mode !== 'play' || menuOpen;
+  const isMenuOpen = menuOpen ?? !!G.menuOpen?.();
+  const show = !!(G.touch && !G.pad && G.mode === 'play' && !isMenuOpen && !P?.dead);
+  const hide = !show;
   const wasHidden = ui.classList.contains('hide');
   if (hide !== wasHidden) {
     ui.classList.toggle('hide', hide);

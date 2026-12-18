@@ -1,7 +1,7 @@
 // Subterranean Mine Creatures & Progression Boss #2: The Ossuary Sovereign.
 // Implements Cave Rats, Stone Silverfish, Giant Cave Centipedes (10-segment kinematic chain),
 // and The Ossuary Sovereign (38-bone live-rearranging skeletal boss with 4 anatomical forms).
-import { THREE, G, clamp, lerp, smooth, damp, dampA, wrapA, msg, rng } from './core.js';
+import { THREE, G, clamp, lerp, smooth, damp, dampA, wrapA, msg, rng, claimBossBar, releaseBossBar, syncBossBars } from './core.js';
 import { scene, psx, TEX, addLight } from './gfx.js';
 import { W, CAVES, moveCircle, rayCast, caveRay, sameRealm } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
@@ -88,17 +88,6 @@ function safeFloor(mine, x, z, y) {
 function mineLOS(mine, ax, ay, az, bx, by, bz) {
   if (rayCast(ax, ay, az, bx, by, bz) < 0.96) return false;
   if (CAVES.length && caveRay(ax, ay, az, bx, by, bz, 0.02) < 0.96) return false;
-  if (mine) {
-    if (typeof mine.ray === 'function') {
-      const r = mine.ray(ax, ay, az, bx, by, bz);
-      if (typeof r === 'boolean' ? !r : r < 0.96) return false;
-    } else if (typeof mine.sdf === 'function') {
-      for (let i = 1; i <= 8; i++) {
-        const t = i / 9;
-        if (mine.sdf(lerp(ax, bx, t), lerp(ay, by, t), lerp(az, bz, t)) > -0.15) return false;
-      }
-    }
-  }
   return true;
 }
 
@@ -108,6 +97,7 @@ function sdfClear(mine, x, y, z, rad) {
 }
 
 // Sub-stepped underground movement (<= 0.25m steps) with moveCircle + mine.sdf validation
+const _mref = { x: 0, z: 0 };
 function substepMove(ent, vx, vz, dt, h = 1.4) {
   const mx = vx * dt, mz = vz * dt;
   const dist = Math.hypot(mx, mz);
@@ -118,26 +108,37 @@ function substepMove(ent, vx, vz, dt, h = 1.4) {
   const steps = Math.min(16, Math.max(1, Math.ceil(dist / 0.24)));
   const sx = mx / steps, sz = mz / steps;
   const startX = ent.pos.x, startZ = ent.pos.z;
+  const sdfFn = ent.mine && typeof ent.mine.sdf === 'function' ? ent.mine : null;
   let hitWall = false;
+  const canStep = (x, z, curSdf) => {
+    if (!sdfFn) return true;
+    const ns = sdfFn.sdf(x, ent.y + 0.8, z);
+    return ns < -ent.rad * 0.3 || ns < curSdf - 0.005;
+  };
   for (let i = 0; i < steps; i++) {
     const ox = ent.pos.x, oz = ent.pos.z;
+    const curSdf = sdfFn ? sdfFn.sdf(ox, ent.y + 0.8, oz) : -99;
     const nx = ox + sx, nz = oz + sz;
-    if (sdfClear(ent.mine, nx, ent.y, nz, ent.rad)) {
+    if (canStep(nx, nz, curSdf)) {
       ent.pos.x = nx; ent.pos.z = nz;
-    } else if (sdfClear(ent.mine, nx, ent.y, oz, ent.rad)) {
+    } else if (canStep(nx, oz, curSdf)) {
       ent.pos.x = nx; hitWall = true;
-    } else if (sdfClear(ent.mine, ox, ent.y, nz, ent.rad)) {
+    } else if (canStep(ox, nz, curSdf)) {
       ent.pos.z = nz; hitWall = true;
     } else {
       hitWall = true;
       break;
     }
-    const pushed = moveCircle(ent.pos, ent.rad, ent.y, h);
+    _mref.x = ox; _mref.z = oz;
+    const pushed = moveCircle(ent.pos, ent.rad, ent.y, h, _mref);
     if (pushed) hitWall = true;
-    if (ent.mine?.sdf && ent.mine.sdf(ent.pos.x, ent.y + 0.8, ent.pos.z) > -ent.rad * 0.15) {
-      ent.pos.x = ox; ent.pos.z = oz;
-      hitWall = true;
-      break;
+    if (sdfFn) {
+      const newSdf = sdfFn.sdf(ent.pos.x, ent.y + 0.8, ent.pos.z);
+      if (newSdf > -ent.rad * 0.15 && newSdf >= curSdf - 0.005) {
+        ent.pos.x = ox; ent.pos.z = oz;
+        hitWall = true;
+        break;
+      }
     }
   }
   return { moved: Math.hypot(ent.pos.x - startX, ent.pos.z - startZ), hitWall };
@@ -306,12 +307,22 @@ function updateProjectiles(dt) {
     p.vel.y -= p.grav * dt;
     _pB.copy(p.pos).addScaledVector(p.vel, dt);
 
-    // Check player hit (stepped along segment)
+    // Check cavern walls & colliders FIRST so projectiles cannot pierce rock/pillars
+    let wf = rayCast(_pA.x, _pA.y, _pA.z, _pB.x, _pB.y, _pB.z);
+    if (CAVES.length) {
+      const cf = caveRay(_pA.x, _pA.y, _pA.z, _pB.x, _pB.y, _pB.z, 0.04);
+      if (cf < wf) wf = cf;
+    }
+    if (wf >= 1 && p.mine?.sdf && p.mine.sdf(_pB.x, _pB.y, _pB.z) > -0.06) wf = 0.99;
+
+    // Check player hit (stepped along segment, only BEFORE wall/rock hit wf!)
     if (playerAlive()) {
       const steps = Math.max(1, Math.ceil(_pA.distanceTo(_pB) / 0.22));
       let hitP = false;
       for (let s = 0; s <= steps; s++) {
-        _pL.lerpVectors(_pA, _pB, s / steps);
+        const u = s / steps;
+        if (u > wf) break;
+        _pL.lerpVectors(_pA, _pB, u);
         if (_pL.y >= P.y - 0.1 && _pL.y <= P.y + 1.85 && flat(_pL.x, _pL.z, P.pos.x, P.pos.z) < p.rad) {
           hitP = true;
           break;
@@ -335,16 +346,14 @@ function updateProjectiles(dt) {
       }
     }
 
-    // Check cavern walls & colliders
-    const rc = rayCast(_pA.x, _pA.y, _pA.z, _pB.x, _pB.y, _pB.z);
-    const inRock = p.mine?.sdf ? p.mine.sdf(_pB.x, _pB.y, _pB.z) > -0.14 : false;
-    if (rc < 1 || inRock) {
-      const fl = safeFloor(p.mine, _pB.x, _pB.z, _pB.y);
+    if (wf < 1) {
+      _pL.lerpVectors(_pA, _pB, wf);
+      const fl = safeFloor(p.mine, _pL.x, _pL.z, _pL.y);
       if (p.kind === 'venom') {
-        emitBits(_pB.x, _pB.y, _pB.z, fl, 8, [0.55, 0.9, 0.18], 2.8, 0.07, 0.65);
+        emitBits(_pL.x, _pL.y, _pL.z, fl, 8, [0.55, 0.9, 0.18], 2.8, 0.07, 0.65);
       } else {
-        emitGlow(_pB.x, _pB.y, _pB.z, 8, [0.76, 0.36, 1.0], [0.35, 0.1, 0.7], 2.8, 0.18, 0.03, 0.4);
-        emitBits(_pB.x, _pB.y, _pB.z, fl, 6, [0.84, 0.78, 0.68], 2.6, 0.06, 0.55);
+        emitGlow(_pL.x, _pL.y, _pL.z, 8, [0.76, 0.36, 1.0], [0.35, 0.1, 0.7], 2.8, 0.18, 0.03, 0.4);
+        emitBits(_pL.x, _pL.y, _pL.z, fl, 6, [0.84, 0.78, 0.68], 2.6, 0.06, 0.55);
         sfx.thunk();
       }
       removeProj(i);
@@ -433,6 +442,7 @@ class CaveRat {
     this.scale = 0.92 + r() * 0.22;
     this.deathT = 0;
     this.corpseOwned = false;
+    this.corpse = null;
     this.buildRig();
   }
 
@@ -518,42 +528,57 @@ class CaveRat {
       const key = Math.random() < 0.55 ? 'rawmeat' : 'rag';
       const cont = makeCont(3, 3, [{ t: key, q: 1, cond: 75 + Math.random() * 25 }]);
       if (cont.items.length) {
-        addCorpse(this.pos.x, this.y, this.pos.z, 'Cave Rat', cont, this.rig, false);
+        this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Cave Rat', cont, this.rig, false);
         this.corpseOwned = true;
       }
     }
   }
 
-  dispose() {
-    if (!this.corpseOwned) this.rig.dispose();
+  dispose(force = false) {
+    if (force && this.corpse) {
+      const ci = G.corpses.indexOf(this.corpse);
+      if (ci >= 0) G.corpses.splice(ci, 1);
+      this.corpse = null;
+    }
+    if (force || !this.corpseOwned) this.rig.dispose();
   }
 
   update(dt) {
     this.stT += dt;
+    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
+    const vis = d <= 75 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 20);
+    this.root.visible = vis;
     if (this.dead) {
-      this.deathT = Math.min(1, this.deathT + dt * 3.5);
-      this.root.position.set(this.pos.x, this.y, this.pos.z);
-      this.root.rotation.set(0, this.yaw, this.deathT * 1.45);
+      if (this.deathT < 1) {
+        this.deathT = Math.min(1, this.deathT + dt * 3.5);
+        this.root.position.set(this.pos.x, this.y, this.pos.z);
+        this.root.rotation.set(0, this.yaw, this.deathT * 1.45);
+      }
       this.pos.y = this.y;
       return;
     }
-    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
-    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
+    if (!vis) {
+      if (this.alert) { this.alert = false; this.state = 'idle'; if (this.pack) this.pack.alert = false; }
+      return;
+    }
     const pv = playerAlive();
     const toP = Math.atan2(dx, dz);
 
     // Underground vertical-checked aggro
     if (!this.alert && pv && dy < 4.5) {
       const r = 12 * (P.crouch ? 0.55 : 1) * (P.torchLit ? 1.25 : 1) * (1 + bonuses().stealthMul);
-      if (d < r && mineLOS(this.mine, this.pos.x, this.y + 0.35, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) {
+      if (d < r && mineLOS(this.mine, this.pos.x, this.y + 0.65, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) {
         this.alert = true;
         if (this.pack) this.pack.alert = true;
         sfx.zip?.(this.pos);
       }
     }
-    if (this.pack?.alert && !this.alert && dy < 4.5 && d < 16) this.alert = true;
+    if (this.pack?.alert && !this.alert && pv && dy < 4.5 && d < 16 && mineLOS(this.mine, this.pos.x, this.y + 0.65, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) this.alert = true;
+    if (!pv && this.pack) this.pack.alert = false;
     if ((!pv || dy > 8 || d > 26) && this.alert && this.state !== 'stagger') {
       this.alert = false; this.state = 'idle';
+      if (this.pack) this.pack.alert = false;
     }
 
     this.cd -= dt;
@@ -741,6 +766,7 @@ class Silverfish {
     this.scale = 0.94 + r() * 0.20;
     this.deathT = 0;
     this.corpseOwned = false;
+    this.corpse = null;
     this.buildRig();
   }
 
@@ -835,41 +861,56 @@ class Silverfish {
       const key = k < 0.24 ? 'whetstone' : k < 0.52 ? 'oil' : 'rag';
       const cont = makeCont(3, 3, [{ t: key, q: 1, cond: 80 + Math.random() * 20 }]);
       if (cont.items.length) {
-        addCorpse(this.pos.x, this.y, this.pos.z, 'Stone Silverfish', cont, this.rig, false);
+        this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Stone Silverfish', cont, this.rig, false);
         this.corpseOwned = true;
       }
     }
   }
 
-  dispose() {
-    if (!this.corpseOwned) this.rig.dispose();
+  dispose(force = false) {
+    if (force && this.corpse) {
+      const ci = G.corpses.indexOf(this.corpse);
+      if (ci >= 0) G.corpses.splice(ci, 1);
+      this.corpse = null;
+    }
+    if (force || !this.corpseOwned) this.rig.dispose();
   }
 
   update(dt) {
     this.stT += dt;
+    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
+    const vis = d <= 75 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 20);
+    this.root.visible = vis;
     if (this.dead) {
-      this.deathT = Math.min(1, this.deathT + dt * 3.2);
-      this.root.position.set(this.pos.x, this.y, this.pos.z);
-      this.root.rotation.set(0, this.yaw, this.deathT * Math.PI);
+      if (this.deathT < 1) {
+        this.deathT = Math.min(1, this.deathT + dt * 3.2);
+        this.root.position.set(this.pos.x, this.y, this.pos.z);
+        this.root.rotation.set(0, this.yaw, this.deathT * Math.PI);
+      }
       this.pos.y = this.y;
       return;
     }
-    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
-    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
+    if (!vis) {
+      if (this.alert) { this.alert = false; this.state = 'idle'; if (this.pack) this.pack.alert = false; }
+      return;
+    }
     const pv = playerAlive();
     const toP = Math.atan2(dx, dz);
 
     if (!this.alert && pv && dy < 4.5) {
       const r = 13 * (P.crouch ? 0.55 : 1) * (P.torchLit ? 1.25 : 1) * (1 + bonuses().stealthMul);
-      if (d < r && mineLOS(this.mine, this.pos.x, this.y + 0.35, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) {
+      if (d < r && mineLOS(this.mine, this.pos.x, this.y + 0.65, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) {
         this.alert = true;
         if (this.pack) this.pack.alert = true;
         sfx.zip?.(this.pos);
       }
     }
-    if (this.pack?.alert && !this.alert && dy < 4.5 && d < 17) this.alert = true;
+    if (this.pack?.alert && !this.alert && pv && dy < 4.5 && d < 17 && mineLOS(this.mine, this.pos.x, this.y + 0.65, this.pos.z, P.pos.x, P.y + 1.0, P.pos.z)) this.alert = true;
+    if (!pv && this.pack) this.pack.alert = false;
     if ((!pv || dy > 8 || d > 28) && this.alert && this.state !== 'stagger') {
       this.alert = false; this.state = 'idle';
+      if (this.pack) this.pack.alert = false;
     }
 
     this.cd -= dt;
@@ -1076,6 +1117,7 @@ class GiantCentipede {
     this.lastHit = -1;
     this.scale = 1.0;
     this.corpseOwned = false;
+    this.corpse = null;
     this.buildRig();
   }
 
@@ -1169,30 +1211,43 @@ class GiantCentipede {
     if (Math.random() < 0.58) entries.push({ t: 'oil', q: 1 });
     if (Math.random() < 0.20) entries.push({ t: Math.random() < 0.5 ? 'ring_ward' : 'ring_swift', q: 1 });
     const cont = makeCont(5, 4, entries);
-    addCorpse(this.pos.x, this.y, this.pos.z, 'Giant Cave Centipede', cont, this.rig, false);
+    this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Giant Cave Centipede', cont, this.rig, false);
     this.corpseOwned = true;
   }
 
-  dispose() {
-    if (!this.corpseOwned) this.rig.dispose();
+  dispose(force = false) {
+    if (force && this.corpse) {
+      const ci = G.corpses.indexOf(this.corpse);
+      if (ci >= 0) G.corpses.splice(ci, 1);
+      this.corpse = null;
+    }
+    if (force || !this.corpseOwned) this.rig.dispose();
   }
 
   update(dt) {
     this.stT += dt;
+    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
+    const vis = d <= 75 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 22);
+    this.root.visible = vis;
     if (this.dead) {
-      this.deathT = Math.min(1, this.deathT + dt * 2.2);
-      this.rearK = damp(this.rearK, 0, 6, dt);
-      for (let i = 0; i < CENTI_SEGS; i++) {
-        this.segs[i].position.y = damp(this.segs[i].position.y, this.segPos[i].y, 8, dt);
-        this.segs[i].rotation.z = lerp(0, (i % 2 ? 1 : -1) * 0.45 + 1.15, this.deathT);
-        this.segs[i].rotation.x = damp(this.segs[i].rotation.x, 0, 8, dt);
+      if (this.deathT < 1 || this.rearK > 0.01) {
+        this.deathT = Math.min(1, this.deathT + dt * 2.2);
+        this.rearK = damp(this.rearK, 0, 6, dt);
+        for (let i = 0; i < CENTI_SEGS; i++) {
+          this.segs[i].position.y = damp(this.segs[i].position.y, this.segPos[i].y, 8, dt);
+          this.segs[i].rotation.z = lerp(0, (i % 2 ? 1 : -1) * 0.45 + 1.15, this.deathT);
+          this.segs[i].rotation.x = damp(this.segs[i].rotation.x, 0, 8, dt);
+        }
       }
       this.pos.y = this.y;
       return;
     }
+    if (!vis) {
+      if (this.alert) { this.alert = false; this.state = 'idle'; }
+      return;
+    }
 
-    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z;
-    const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
     const pv = playerAlive();
     const toP = Math.atan2(dx, dz);
 
@@ -1478,12 +1533,25 @@ function ossuaryGeos() {
 }
 
 const OSSUARY_FORMS = ['colossus', 'spider', 'wheel', 'wyrm'];
+function ossuaryLoot() {
+  return makeCont(6, 6, [
+    { t: 'ossblade', q: 1, cond: 100 },
+    { t: 'neck_ossuary', q: 1, cond: 100 },
+    { t: 'ring_marrow', q: 1, cond: 100 },
+    { t: 'poultice', q: 4, cond: 100 },
+    { t: 'herbs', q: 5, cond: 100 },
+    { t: 'bandage', q: 5, cond: 100 },
+    { t: 'wine', q: 3, cond: 100 },
+  ]);
+}
+const RELIQUARY_CONTS = new Map();
+let reliquarySeed = -1;
 
 class OssuaryBoss {
   constructor(mine, spot) {
     this.mine = mine;
     this.home = { x: spot.x, y: spot.y, z: spot.z, r: spot.r || 15.5 };
-    this.bossKey = 'ossuary:' + (mine.id || '0');
+    this.bossKey = 'ossuary:' + (mine?.id || '0');
     this.type = 'boss';
     this.name = 'The Ossuary Sovereign';
     this.monster = true;
@@ -1515,6 +1583,9 @@ class OssuaryBoss {
     this.lastHit = -1;
     this.scale = 1.0;
     this.corpseOwned = false;
+    this.corpse = null;
+    this.pendingMorph = false;
+    this.revTurnEnd = 0.45;
     this.scatterT = 0;
     this.buildRig();
   }
@@ -1610,9 +1681,8 @@ class OssuaryBoss {
     this.cd = 1.2;
     this.morphCd = 14 + Math.random() * 4;
     if (this.light) this.light.int = 1.35;
-    G.bossBar = this;
+    claimBossBar(this, { music: true, prio: 3 });
     sfx.bossRoar();
-    sfx.bossMusic(true);
     shake(0.28);
     msg('The Ossuary Sovereign rises from the marrow', '#d9a6ff');
     emitGlow(this.pos.x, this.y + 2.1, this.pos.z, 24, [0.82, 0.42, 1.0], [0.42, 0.10, 0.85], 4.5, 0.28, 0.04, 0.85);
@@ -1658,7 +1728,6 @@ class OssuaryBoss {
   takeHit(dmg, poise, from, o = {}) {
     if (this.dead || G.t === this.lastHit) return;
     this.lastHit = G.t;
-    if (!this.active) this.wake();
     const morphRed = this.state === 'morphing' ? 0.65 : 1.0;
     const d = applyArmor(dmg * morphRed, this.armor, o);
     this.hp -= d;
@@ -1667,15 +1736,18 @@ class OssuaryBoss {
     emitGlow(this.pos.x, this.y + 1.5, this.pos.z, 6, [0.78, 0.38, 1.0], [0.4, 0.1, 0.8], 2.8, 0.18, 0.03, 0.45);
     sfx.flesh(o.heavy);
     if (this.hp <= 0) { this.die(); return; }
+    if (!this.active) this.wake();
 
-    // Immediate morph on crossing 75%, 50%, 25% HP!
+    // Immediate morph on crossing 80%, 60%, 40%, 20% HP! (Never swallow thresholds during an active morph)
     const ratio = this.hp / this.maxHp;
     if (this.thresholds.length && ratio <= this.thresholds[0]) {
-      while (this.thresholds.length && ratio <= this.thresholds[0]) this.thresholds.shift();
       if (this.state !== 'morphing') {
+        while (this.thresholds.length && ratio <= this.thresholds[0]) this.thresholds.shift();
+        this.pendingMorph = false;
         this.startMorph();
         return;
       }
+      this.pendingMorph = true;
     }
 
     // Brief super-armor during morphing
@@ -1694,8 +1766,7 @@ class OssuaryBoss {
   die() {
     this.dead = true; this.active = false; this.state = 'dead'; this.stT = 0; this.hp = 0;
     this.vx = this.vz = this.vy = 0; this.air = false; this.ay = 0;
-    if (G.bossBar === this) G.bossBar = null;
-    sfx.bossMusic(false);
+    releaseBossBar(this);
     sfx.victory();
     shake(0.35);
     msg('The Ossuary Sovereign is slain', '#d9a6ff');
@@ -1717,22 +1788,23 @@ class OssuaryBoss {
     }
 
     // Permanent lootable Reliquary of the Ossuary with guaranteed pinnacle endgame relics
-    const cont = makeCont(6, 6, [
-      { t: 'ossblade', q: 1, cond: 100 },
-      { t: 'neck_ossuary', q: 1, cond: 100 },
-      { t: 'ring_marrow', q: 1, cond: 100 },
-      { t: 'poultice', q: 4, cond: 100 },
-      { t: 'herbs', q: 5, cond: 100 },
-      { t: 'bandage', q: 5, cond: 100 },
-      { t: 'wine', q: 3, cond: 100 },
-    ]);
-    addCorpse(this.pos.x, this.y, this.pos.z, 'Reliquary of the Ossuary', cont, this.rig, true);
+    const cont = ossuaryLoot();
+    const cid = 'boss:' + this.bossKey;
+    G.corpses = G.corpses.filter((c) => c.id !== cid);
+    this.corpse = addCorpse(this.pos.x, this.y, this.pos.z, 'Reliquary of the Ossuary', cont, this.rig, true, cid);
     this.corpseOwned = true;
+    RELIQUARY_CONTS.set(this.bossKey, { x: this.pos.x, y: this.y, z: this.pos.z, cont });
   }
 
-  dispose() {
-    if (G.bossBar === this) { G.bossBar = null; sfx.bossMusic(false); }
-    if (!this.corpseOwned) this.rig.dispose();
+  dispose(force = false) {
+    releaseBossBar(this);
+    if (force && this.corpse) {
+      if (this.corpse.cont) RELIQUARY_CONTS.set(this.bossKey, { x: this.corpse.x, y: this.corpse.y, z: this.corpse.z, cont: this.corpse.cont });
+      const ci = G.corpses.indexOf(this.corpse);
+      if (ci >= 0) G.corpses.splice(ci, 1);
+      this.corpse = null;
+    }
+    if (force || !this.corpseOwned) this.rig.dispose();
     else removeLight(this.light);
   }
 
@@ -1986,6 +2058,7 @@ class OssuaryBoss {
         this.state = 'w_charge';
         this.wheelPasses = this.hp < this.maxHp * 0.5 ? 2 : 1;
         this.wheelHitCd = 0;
+        this.revTurnEnd = 0.45;
       }
       sfx.zalert(this.pos);
     } else {
@@ -2006,6 +2079,8 @@ class OssuaryBoss {
 
     // Dead: scatter bones onto sanctum floor and fade light
     if (this.dead) {
+      const dd = flat(P.pos.x, P.pos.z, this.pos.x, this.pos.z);
+      this.root.visible = dd <= 75 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 24);
       this.scatterT += dt;
       if (this.scatterT < 2.2) {
         for (const b of this.bones) {
@@ -2036,9 +2111,13 @@ class OssuaryBoss {
     const d = Math.hypot(dx, dz), dy = Math.abs(P.y - this.y);
     const pv = playerAlive();
     const toP = Math.atan2(dx, dz);
+    const nearRealm = d <= 75 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 24);
 
     // Dormant wait until player enters Ossuary Sanctum at same vertical level & realm
     if (!this.active) {
+      this.root.visible = nearRealm;
+      if (this.light) this.light.on = nearRealm;
+      if (!nearRealm) return;
       if (pv && dy < 5.5 && d < 17.5 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 5.5) && mineLOS(this.mine, this.pos.x, this.y + 1.8, this.pos.z, P.pos.x, P.y + 1.2, P.pos.z)) {
         this.wake();
       } else {
@@ -2057,16 +2136,22 @@ class OssuaryBoss {
         return;
       }
     }
+    this.root.visible = nearRealm;
+    if (this.light) this.light.on = nearRealm;
 
-    // Reset if player dies or leaves sanctum far behind (or exits underground)
+    // Reset cleanly if player dies or leaves sanctum far behind (or exits underground)
     if (!pv || dy > 10 || !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 10) || flat(P.pos.x, P.pos.z, this.home.x, this.home.z) > 34) {
-      if (G.bossBar === this) G.bossBar = null;
-      sfx.bossMusic(false);
-      this.active = false; this.alert = false; this.state = 'dormant';
+      releaseBossBar(this);
+      this.active = false; this.alert = false; this.state = 'dormant'; this.stT = 0;
+      this.form = 'colossus'; this.nextForm = 'colossus';
+      this.numY = 3.1; this.lockY = 1.75;
+      this.vx = 0; this.vz = 0; this.vy = 0; this.ay = 0; this.air = false;
+      this.poiseAcc = 0; this.jawOpen = 0; this.wyrmSeen = false; this.pendingMorph = false;
+      this.thresholds = [0.80, 0.60, 0.40, 0.20];
+      this.hp = this.maxHp;
       this.pos.set(this.home.x, this.home.y, this.home.z);
       this.y = safeFloor(this.mine, this.pos.x, this.pos.z, this.home.y);
       this.pos.y = this.y;
-      this.hp = Math.min(this.maxHp, this.hp + 120);
       this.root.position.set(this.pos.x, this.y, this.pos.z);
       return;
     }
@@ -2081,6 +2166,13 @@ class OssuaryBoss {
     // ---------------- state machine ----------------
     switch (this.state) {
       case 'chase': {
+        if (this.pendingMorph && this.stT > 0.6) {
+          this.pendingMorph = false;
+          const ratio = this.hp / this.maxHp;
+          while (this.thresholds.length && ratio <= this.thresholds[0]) this.thresholds.shift();
+          this.startMorph();
+          break;
+        }
         if (this.morphCd <= 0) {
           this.startMorph();
           break;
@@ -2341,13 +2433,13 @@ class OssuaryBoss {
         // Bone-Wheel Charge: rev in place 0.85s -> barrel at 13 m/s for 1.1s, bouncing cleanly off walls!
         // Chains 2 passes below 50% HP!
         manual = true;
-        const rev = 0.85, rollDur = 1.10, brake = 0.45;
+        const rev = 0.85, rollDur = 1.10, brake = 0.45, turnEnd = this.revTurnEnd ?? 0.45;
         this.wheelHitCd -= dt;
         if (this.stT < rev) {
-          if (this.stT < 0.35) this.atkYaw = toP;
-          if (this.stT < 0.45) this.yaw = dampA(this.yaw, this.atkYaw, 9, dt);
+          if (this.stT < turnEnd - 0.10) this.atkYaw = toP;
+          if (this.stT < turnEnd) this.yaw = dampA(this.yaw, this.atkYaw, 11, dt);
           this.vx = damp(this.vx, 0, 12, dt); this.vz = damp(this.vz, 0, 12, dt);
-          this.wheelSpin += dt * (8 + (this.stT / rev) * 16);
+          this.wheelSpin = wrapA(this.wheelSpin + dt * (8 + (this.stT / rev) * 16));
           if (Math.random() < dt * 26) {
             emitGlow(this.pos.x, this.y + 0.25, this.pos.z, 1, [0.85, 0.48, 1.0], [0.42, 0.08, 0.85], 3.4, 0.18, 0.03, 0.35);
             emitBits(this.pos.x, this.y + 0.15, this.pos.z, this.y, 1, [0.45, 0.42, 0.40], 3.2, 0.07, 0.45);
@@ -2355,7 +2447,7 @@ class OssuaryBoss {
         } else if (this.stT < rev + rollDur) {
           const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
           this.vx = fx * 13.0; this.vz = fz * 13.0;
-          this.wheelSpin += dt * 15.5;
+          this.wheelSpin = wrapA(this.wheelSpin + dt * 15.5);
           if (Math.random() < dt * 18) emitGlow(this.pos.x, this.y + 0.8, this.pos.z, 1, [0.82, 0.44, 1.0], [0.4, 0.1, 0.85], 2.4, 0.18, 0.03, 0.32);
           if (this.wheelHitCd <= 0 && d < 2.25 && dy < 2.4) {
             this.wheelHitCd = 0.55;
@@ -2364,16 +2456,18 @@ class OssuaryBoss {
           }
         } else if (this.stT < rev + rollDur + brake) {
           this.vx = damp(this.vx, 0, 7, dt); this.vz = damp(this.vz, 0, 7, dt);
-          this.wheelSpin += dt * 5;
+          this.wheelSpin = wrapA(this.wheelSpin + dt * 5);
         } else {
           this.wheelPasses--;
           if (this.wheelPasses > 0) {
-            // Chain second pass below 50% HP!
-            this.stT = 0.32; // shorter second rev
+            // Chain second pass below 50% HP with full turn window!
+            this.stT = 0.32;
+            this.revTurnEnd = 0.72;
             this.atkYaw = toP;
             this.wheelHitCd = 0;
             sfx.zalert(this.pos);
           } else {
+            this.revTurnEnd = 0.45;
             this.state = 'chase'; this.stT = 0; this.cd = 1.05 + Math.random() * 0.5;
           }
         }
@@ -2386,7 +2480,7 @@ class OssuaryBoss {
         manual = true;
         const wind = 0.72, end = 1.35;
         this.vx = damp(this.vx, 0, 10, dt); this.vz = damp(this.vz, 0, 10, dt);
-        this.wheelSpin += dt * (this.stT < wind ? 18 : 3);
+        this.wheelSpin = wrapA(this.wheelSpin + dt * (this.stT < wind ? 18 : 3));
         anim.spin = this.wheelSpin;
         if (this.stT < wind && Math.random() < dt * 16) {
           emitGlow(this.pos.x, this.y + 1.3, this.pos.z, 1, [0.88, 0.52, 1.0], [0.45, 0.1, 0.85], 3.8, 0.22, 0.03, 0.35);
@@ -2543,9 +2637,10 @@ class OssuaryBoss {
     anim.stride = clamp(sp / 4.2, 0, 1.3);
     this.phase += dt * (2.5 + sp * 1.45);
     if (this.form === 'wheel' && this.state !== 'w_charge' && this.state !== 'w_nova') {
-      this.wheelSpin += dt * (2.4 + sp * 1.35);
+      this.wheelSpin = wrapA(this.wheelSpin + dt * (2.4 + sp * 1.35));
       anim.spin = this.wheelSpin;
     }
+    this.wheelSpin = wrapA(this.wheelSpin);
 
     if (this.state !== 'morphing') {
       this.computeFormPose(this.form, G.t, anim);
@@ -2583,6 +2678,8 @@ const POPULATED_MINES = new Set();
 
 function spawnMineCreatures(mine, site) {
   if (!mine || !mine.isMine || mine.spiderLair) return;
+  if (reliquarySeed !== W.seed) { RELIQUARY_CONTS.clear(); reliquarySeed = W.seed; }
+  mine.ready = true;
   // Prevent duplicate spawns for the same mine instance
   clearMineCreatures(mine);
   POPULATED_MINES.add(mine);
@@ -2623,8 +2720,19 @@ function spawnMineCreatures(mine, site) {
   // 2. Spawn Progression Boss #2: The Ossuary Sovereign in mine.bossSpot (unless already slain)
   if (mine.bossSpot) {
     const bossKey = 'ossuary:' + (mine.id || '0');
+    const cid = 'boss:' + bossKey;
     if (!slain(bossKey)) {
       ALL.push(new OssuaryBoss(mine, mine.bossSpot));
+    } else {
+      const bs = mine.bossSpot;
+      const saved = RELIQUARY_CONTS.get(bossKey);
+      const x = saved ? saved.x : bs.x, z = saved ? saved.z : bs.z;
+      const y = saved ? saved.y : safeFloor(mine, bs.x, bs.z, bs.y);
+      const cont = saved ? saved.cont : ossuaryLoot();
+      RELIQUARY_CONTS.set(bossKey, { x, y, z, cont });
+      G.corpses = G.corpses.filter((c) => c.id !== cid && c.cont !== cont);
+      addCorpse(x, y, z, 'Reliquary of the Ossuary', cont, null, true, cid);
+      G.restoreMonsterLoot?.();
     }
   }
 }
@@ -2634,8 +2742,18 @@ function clearMineCreatures(mine) {
   POPULATED_MINES.delete(mine);
   for (let i = ALL.length - 1; i >= 0; i--) {
     if (ALL[i].mine === mine) {
-      ALL[i].dispose();
+      ALL[i].dispose(true);
       ALL.splice(i, 1);
+    }
+  }
+  const bossKey = 'ossuary:' + (mine.id || '0');
+  const cid = 'boss:' + bossKey;
+  for (let i = G.corpses.length - 1; i >= 0; i--) {
+    const c = G.corpses[i];
+    if (c.id === cid) {
+      if (c.cont) RELIQUARY_CONTS.set(bossKey, { x: c.x, y: c.y, z: c.z, cont: c.cont });
+      c.rig?.dispose?.();
+      G.corpses.splice(i, 1);
     }
   }
   for (let i = PROJ.length - 1; i >= 0; i--) {
@@ -2645,9 +2763,8 @@ function clearMineCreatures(mine) {
 
 function ensureLoadedMinesPopulated() {
   for (const c of CAVES) {
-    if (c && c.isMine && !c.spiderLair && c.bossSpot && !POPULATED_MINES.has(c)) {
-      spawnMineCreatures(c);
-    }
+    if (!c || !c.ready || !c.isMine || c.spiderLair || !c.bossSpot || POPULATED_MINES.has(c)) continue;
+    spawnMineCreatures(c);
   }
 }
 
@@ -2677,14 +2794,18 @@ const mod = {
   update: (dt) => {
     if (G.mode === 'play') ensureLoadedMinesPopulated();
     if (!ALL.length && !PROJ.length) return;
-    // Remove & dispose creatures whose mine was unloaded from CAVES
+    // Remove & dispose creatures whose mine was unloaded from CAVES, and prune dead non-boss mobs
+    let unloaded = null;
+    for (const e of ALL) if (e.mine && !CAVES.includes(e.mine)) (unloaded || (unloaded = new Set())).add(e.mine);
+    if (unloaded) for (const m of unloaded) clearMineCreatures(m);
     for (let i = ALL.length - 1; i >= 0; i--) {
       const e = ALL[i];
-      if (e.mine && !CAVES.includes(e.mine)) {
-        POPULATED_MINES.delete(e.mine);
-        e.dispose();
-        ALL.splice(i, 1);
-        continue;
+      if (e.dead && e.type !== 'boss') {
+        if ((!e.corpseOwned && e.stT > 25) || (e.corpseOwned && e.corpse && !G.corpses.includes(e.corpse))) {
+          e.dispose(true);
+          ALL.splice(i, 1);
+          continue;
+        }
       }
       try {
         e.update(dt);
@@ -2693,21 +2814,20 @@ const mod = {
       }
     }
     updateProjectiles(dt);
-    const B = G.bossBar;
-    if (B && B.monster && (B.dead || !B.active)) G.bossBar = null;
+    syncBossBars();
   },
   populate: () => {
     // Critical: re-populate every loaded MineDungeon after startGame/Continue or death-respawn clears ALL!
     ensureLoadedMinesPopulated();
   },
   clear: () => {
-    for (const e of ALL) e.dispose();
+    for (const e of ALL) e.dispose(true);
     ALL.length = 0;
     POPULATED_MINES.clear();
     for (let i = PROJ.length - 1; i >= 0; i--) removeProj(i);
-    if (G.bossBar?.monster) { G.bossBar = null; sfx.bossMusic(false); }
+    syncBossBars();
   },
-  targets: () => ALL.filter((e) => !e.dead),
+  targets: () => ALL.filter((e) => !e.dead && e.root.visible),
 };
 
 G.mods.push(mod);

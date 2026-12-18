@@ -1,18 +1,13 @@
 import { THREE, G, clamp, lerp, smooth, damp, fetchBin } from './core.js';
-import { Builder, psx, TEX, scene, camera, U, charMaterial, NECK } from './gfx.js';
-import { hairPart, conformHairToBody, hairSetup } from './hair.js';
+import { psx, TEX, scene, camera, U, charMaterial, NECK } from './gfx.js';
+import { BONES, BI, NB, CAPE, REG, MALE_SHAPE, HAT_PART, CLOAKS, armorSpec } from './rig_defs.js';
+import { HAIR_PHYS, hairPart, conformHairToBody, hairSetup } from './hair.js';
 import { beardPart, recomputePartNormals } from './beard.js';
 
+export { BONES, BI, NB, CAPE, REG, HAT_PART };
+
 const D = Math.PI / 180;
-export const BONES = [
-  ['root', -1, [0, 0, 0]], ['hips', 0, [0, 0.95, 0]], ['spine', 1, [0, 0.1, 0]], ['chest', 2, [0, 0.25, 0]], ['head', 3, [0, 0.3, 0]],
-  ['lUA', 3, [0.21, 0.22, 0]], ['lFA', 5, [0, -0.29, 0]], ['lHand', 6, [0, -0.26, 0]],
-  ['rUA', 3, [-0.21, 0.22, 0]], ['rFA', 8, [0, -0.29, 0]], ['rHand', 9, [0, -0.26, 0]],
-  ['lTh', 1, [0.1, -0.04, 0]], ['lSh', 11, [0, -0.43, 0]], ['rTh', 1, [-0.1, -0.04, 0]], ['rSh', 13, [0, -0.43, 0]],
-  ['lFoot', 12, [0, -0.395, 0]], ['rFoot', 14, [0, -0.395, 0]],   // ankles (added after the rest: older bone lists stop at the shins)
-];
 const SHIN_BONES = 15;
-export const BI = {}; BONES.forEach((b, i) => (BI[b[0]] = i));
 
 // ---------------- bodies: proportions, hair and beards from a look ----------------
 // look: { sex: 'm'|'f', build: 'slim'|'average'|'stout', hair: style, beard: style }
@@ -24,69 +19,23 @@ export const HAIRS = [
 export const BEARDS = [
   'none', 'stubble', 'moustache', 'vandyke', 'goatee', 'muttonchops', 'short', 'full', 'forked', 'braided', 'long',
 ];
-// Natural Realistic male body proportions (Style A) + Compact Grounded vertical torso (Option D: -5.5 cm torso, 1.816 m stature)
-const MALE_SHAPE = {
-  sh: 0.194, shDrop: -0.022, trapLift: 0.018, neckW: 1.07,
-  chestW: 1.24, ribW: 1.15, waistW: 1.04, hipW: 1.00,
-  chestD: 1.09, waistD: 1.00, hipD: 1.00, pecFwd: 0.012, backPush: 0.008,
-  deltX: 0.96, deltZ: 0.90, armX: 1.06, armZ: 1.08, foreScale: 1.04,
-  thx: 0.100, thighScale: 1.08, calfScale: 1.08,
-};
 // Canonical base mesh landmarks in chars.bin: [sole, ankle, knee, hipJoint, shoulder, headBase, headTop]
 const M_LAND = [0, 0.085, 0.48, 0.91, 1.52, 1.615, 1.861];
 // Compact Grounded male proportions: -5.5 cm torso shortened downward, 1.816 m stature, 0.955x arm length
 const MALE_LAND = [0, 0.085, 0.488, 0.920, 1.475, 1.570, 1.816];
 const MALE_ARM_SCALE = 0.955;
 export function rigSpec(look = {}) {
-  const f = look.sex === 'f', bk = look.build === 'slim' ? 0.92 : look.build === 'stout' ? 1.13 : 1;
+  const f = look.sex === 'f';
   const sh = f ? 0.19 : MALE_SHAPE.sh, shY = f ? 0.22 : 0.22 + MALE_SHAPE.shDrop, thx = f ? 0.105 : MALE_SHAPE.thx;
-  const D = {
-    chestW: (f ? 0.35 : 0.4) * bk, chestD: (f ? 0.2 : 0.22) * (bk > 1 ? 1.08 : bk), waistW: (f ? 0.27 : 0.32) * bk, waistD: 0.19 * (bk > 1 ? 1.15 : bk),
-    hipW: (f ? 0.37 : 0.34) * (bk > 1 ? 1.06 : bk < 1 ? 0.95 : 1), arm: (f ? 0.095 : 0.11) * (bk > 1 ? 1.1 : bk < 1 ? 0.92 : 1), thigh: (f ? 0.16 : 0.155) * (bk > 1 ? 1.08 : bk < 1 ? 0.93 : 1), sh, thx,
-  };
   const bones = BONES.map(([n, p, pos]) => [n, p, pos.slice()]);
   const setB = (n, pos) => { bones[BI[n]][2] = pos; };
   setB('lUA', [sh, shY, 0]); setB('rUA', [-sh, shY, 0]); setB('lTh', [thx, -0.04, 0]); setB('rTh', [-thx, -0.04, 0]);
-  const a = D.arm, t = D.thigh, hw = f ? 0.18 : 0.19, hd = f ? 0.2 : 0.21;
-  D.hw = hw; D.hd = hd;
-  const parts = [
-    ['hips', 'legs', 0, 0.95, 0, D.hipW, 0.18, 0.2], ['spine', 'body', 0, 1.14, 0, D.waistW, 0.22, D.waistD], ['chest', 'body', 0, 1.4, 0, D.chestW, 0.3, D.chestD],
-    ['head', 'skin', 0, 1.62, 0, f ? 0.08 : 0.09, 0.08, f ? 0.08 : 0.09], ['head', 'skin', 0, 1.74, 0.01, hw, f ? 0.21 : 0.22, hd],
-    ['head', 'skin', 0, 1.73, 0.12, 0.04, 0.05, 0.04],
-    ['head', 'eye', 0.047, 1.765, 0.117, 0.04, 0.025, 0.01], ['head', 'eye', -0.047, 1.765, 0.117, 0.04, 0.025, 0.01],
-    ['head', 'brow', 0.048, 1.792, 0.117, 0.05, f ? 0.01 : 0.016, 0.012], ['head', 'brow', -0.048, 1.792, 0.117, 0.05, f ? 0.01 : 0.016, 0.012],
-    ['head', 'mouth', 0, 1.683, 0.117, f ? 0.05 : 0.06, f ? 0.018 : 0.012, 0.01],
-    ['lUA', 'arms', sh + 0.02, 1.38, 0, a, 0.29, a], ['lFA', 'fore', sh + 0.02, 1.1, 0, a * 0.86, 0.27, a * 0.86], ['lHand', 'skin', sh + 0.02, 0.92, 0.01, 0.08, 0.1, 0.085],
-    ['rUA', 'arms', -sh - 0.02, 1.38, 0, a, 0.29, a], ['rFA', 'fore', -sh - 0.02, 1.1, 0, a * 0.86, 0.27, a * 0.86], ['rHand', 'skin', -sh - 0.02, 0.92, 0.01, 0.08, 0.1, 0.085],
-    ['lTh', 'legs', thx, 0.69, 0, t, 0.44, t * 1.06], ['lSh', 'legs2', thx, 0.27, 0, t * 0.8, 0.42, t * 0.87], ['lSh', 'feet', thx, 0.045, 0.045, 0.125, 0.09, 0.25],
-    ['rTh', 'legs', -thx, 0.69, 0, t, 0.44, t * 1.06], ['rSh', 'legs2', -thx, 0.27, 0, t * 0.8, 0.42, t * 0.87], ['rSh', 'feet', -thx, 0.045, 0.045, 0.125, 0.09, 0.25],
-  ];
-  if (f) parts.push(['chest', 'body', 0, 1.36, D.chestD / 2 + 0.025, D.chestW * 0.72, 0.12, 0.05]);
-  if (bk > 1) parts.push(['spine', 'body', 0, 1.12, D.waistD / 2 + 0.03, D.waistW * 0.82, 0.17, 0.06]);
-  // hair (all of it stays inside the space a hat covers)
-  const H = (x, y, z, sx, sy, sz) => parts.push(['head', 'hair', x, y, z, sx, sy, sz]);
-  switch (look.hair || (f ? 'long' : 'short')) {
-    case 'short': H(0, 1.84, -0.015, hw + 0.015, 0.06, hd + 0.005); H(0, 1.76, -0.09, hw + 0.015, 0.16, 0.05); break;
-    case 'crop': H(0, 1.845, -0.008, hw + 0.006, 0.03, hd); H(0, 1.79, -0.098, hw + 0.006, 0.1, 0.03); break;
-    case 'long': H(0, 1.845, -0.012, hw + 0.016, 0.06, hd + 0.008); H(0, 1.68, -0.1, hw + 0.02, 0.36, 0.06); for (const s of [-1, 1]) H(s * (hw / 2 + 0.006), 1.72, -0.01, 0.022, 0.22, hd * 0.75); break;
-    case 'braid': H(0, 1.84, -0.015, hw + 0.012, 0.06, hd + 0.005); H(0, 1.76, -0.095, hw + 0.012, 0.16, 0.05); H(0, 1.58, -0.13, 0.06, 0.28, 0.06); H(0, 1.43, -0.13, 0.04, 0.06, 0.04); break;
-    case 'bun': H(0, 1.842, -0.012, hw + 0.012, 0.055, hd + 0.006); H(0, 1.77, -0.095, hw + 0.012, 0.14, 0.04); H(0, 1.8, -0.135, 0.09, 0.08, 0.06); break;
-    case 'wild': H(0, 1.85, -0.012, hw + 0.03, 0.075, hd + 0.02); H(0, 1.74, -0.1, hw + 0.04, 0.22, 0.06); for (const s of [-1, 1]) H(s * (hw / 2 + 0.012), 1.76, -0.02, 0.03, 0.14, hd * 0.6); break;
-    case 'bald': default: break;
-  }
-  const Bd = (x, y, z, sx, sy, sz) => parts.push(['head', 'beard', x, y, z, sx, sy, sz]);
-  switch (f ? 'none' : look.beard || 'none') {
-    case 'stubble': Bd(0, 1.665, 0.072, hw + 0.004, 0.085, 0.09); break;
-    case 'moustache': Bd(0, 1.703, 0.119, 0.1, 0.024, 0.02); break;
-    case 'short': Bd(0, 1.66, 0.072, hw + 0.006, 0.1, 0.092); Bd(0, 1.62, 0.095, 0.1, 0.05, 0.05); Bd(0, 1.703, 0.119, 0.1, 0.024, 0.02); break;
-    case 'full': Bd(0, 1.65, 0.07, hw + 0.01, 0.13, 0.1); Bd(0, 1.59, 0.09, 0.14, 0.08, 0.07); Bd(0, 1.703, 0.12, 0.11, 0.026, 0.022); break;
-  }
   // Compact Grounded male skeleton landmarks (-5.5 cm torso, 1.816 m stature, 0.955x arms)
   if (!f && !look.kind) {
     const toY = (y) => plerp1(y, M_LAND, MALE_LAND);
     const hipsY = toY(0.95), spineY = toY(1.05), chestY = toY(1.30), headY = toY(1.60);
     const ySh1 = toY(1.52) + MALE_SHAPE.shDrop;
-    const thY = toY(0.91), shY = toY(0.48), ftY = toY(0.085);
+    const thY = toY(0.91), shinY = toY(0.48), ftY = toY(0.085);
     setB('hips', [0, hipsY, 0]); setB('spine', [0, spineY - hipsY, 0]);
     setB('chest', [0, chestY - spineY, 0]); setB('head', [0, headY - chestY, 0]);
     for (const s of ['l', 'r']) {
@@ -95,8 +44,8 @@ export function rigSpec(look = {}) {
       setB(s + 'FA', [0, -0.29 * MALE_ARM_SCALE, 0]);
       setB(s + 'Hand', [0, -0.26 * MALE_ARM_SCALE, 0]);
       setB(s + 'Th', [sg * thx, thY - hipsY, 0]);
-      setB(s + 'Sh', [0, shY - thY, 0]);
-      setB(s + 'Foot', [0, ftY - shY, 0]);
+      setB(s + 'Sh', [0, shinY - thY, 0]);
+      setB(s + 'Foot', [0, ftY - shinY, 0]);
     }
   }
   // women keep MakeHuman's own proportions (chars.json jointsF): their skeleton is built from those joints
@@ -104,15 +53,17 @@ export function rigSpec(look = {}) {
   if (jf) {
     const rel = (a, b) => [jf[a][0] - jf[b][0], jf[a][1] - jf[b][1], jf[a][2] - jf[b][2]];
     setB('hips', [0, jf.hips[1], 0]); setB('spine', rel('spine', 'hips')); setB('chest', rel('chest', 'spine')); setB('head', rel('head', 'chest'));
-    for (const s of ['l', 'r']) { setB(s + 'UA', rel(s + 'UA', 'chest')); setB(s + 'FA', rel(s + 'FA', s + 'UA')); setB(s + 'Hand', rel(s + 'Hand', s + 'FA')); setB(s + 'Th', rel(s + 'Th', 'hips')); setB(s + 'Sh', rel(s + 'Sh', s + 'Th')); setB(s + 'Foot', rel('lAnkle', 'lSh')); }
+    for (const s of ['l', 'r']) {
+      const foot = jf[s + 'Ankle'] ? rel(s + 'Ankle', s + 'Sh') : (() => { const d = rel('lAnkle', 'lSh'); return [s === 'r' ? -d[0] : d[0], d[1], d[2]]; })();
+      setB(s + 'UA', rel(s + 'UA', 'chest')); setB(s + 'FA', rel(s + 'FA', s + 'UA')); setB(s + 'Hand', rel(s + 'Hand', s + 'FA'));
+      setB(s + 'Th', rel(s + 'Th', 'hips')); setB(s + 'Sh', rel(s + 'Sh', s + 'Th')); setB(s + 'Foot', foot);
+    }
   }
-  return { bones, parts, D, f };
+  return { bones, f };
 }
-// regions a paint call may leave out fall back to one it gave
-const REGION_FALLBACK = { brow: 'hair', beard: 'hair', mouth: 'skin' };
 
 // ---------------- poses: flat Float32Arrays, [bone*3 + axis] plus hipY, hipZ ----------------
-export const NB = BONES.length, PL = NB * 3 + 2, HY = NB * 3, HZ = NB * 3 + 1;
+export const PL = NB * 3 + 2, HY = NB * 3, HZ = NB * 3 + 1;
 export const newPose = () => new Float32Array(PL);
 const IX = {}; BONES.forEach((b, i) => (IX[b[0]] = i * 3));
 const set = (P, b, x, y, z) => { const i = IX[b]; P[i] = x; P[i + 1] = y; P[i + 2] = z; };
@@ -208,7 +159,6 @@ function withAnkles(b) {
   return [...b, ['lFoot', BI.lSh, [0, -knee * (1 - ANKLE / 0.48), 0]], ['rFoot', BI.rSh, [0, -knee * (1 - ANKLE / 0.48), 0]]];
 }
 export const FOE_KINDS = () => Object.keys(FOES.bones);
-export const REG = { skin: 0, hair: 1, body: 2, arms: 3, fore: 4, legs: 5, legs2: 6, feet: 7, leather: 8, metal: 9, brass: 10, lips: 11, stubble: 12, brow: 13, iris: 14, eyewhite: 15, hood: 16, cuff: 17, trim: 18, rope: 19, cloak: 20, cloak2: 21, cloak3: 22 };
 // normals averaged over every copy of a vertex (uv seams split them), so seams don't show in the shading
 function smoothNormals(pos, index, src) {
   let ns = 0; for (let i = 0; i < src.length; i++) ns = Math.max(ns, src[i] + 1);
@@ -540,7 +490,6 @@ function partFor(name) {
   return { n: m.count, pos: m.pos, nrm: smoothNormals(m.pos, m.index, m.src), uv: m.uv, ao: m.ao, si, sw, index: m.index, src: m.src };
 }
 // cloth head gear sculpted around the head (coif, hood, leather cap): tinted by the item, detailed in the shader
-export const HAT_PART = { coif: ['coif', 1], hood: ['hood', 1], leathercap: ['cap', 4], straw: ['straw', 7], beret: ['beret', 1], wimple: ['wimple', 1] };
 function hatPart([name, det]) {
   const p = partFor('hat_' + name); if (!p) return null;
   const uv = new Float32Array(p.n * 2);
@@ -550,11 +499,6 @@ function hatPart([name, det]) {
 // fit shoulder-draping cloth headgear (hood, coif, wimple) cleanly onto any sex/build/cloak/armor:
 // pulls hovering capelet fabric onto the real shoulders & chest, keeps it outside shirts/cloaks/plate, and
 // blends skinning from BI.head on the head to body chest/shoulder weights on the capelet so it never hovers or spins rigidly
-const HAT_BODY_PAD = {
-  ragtunic: 0.008, shirt: 0.007, tunic: 0.010, dress: 0.009, robe: 0.011,
-  jerkin: 0.011, chainshirt: 0.012, mail: 0.013, gambeson: 0.017,
-  brigandine: 0.020, lightplate: 0.021, heavyplate: 0.026,
-};
 function fitClothHat(part, body, mHead, fHead, fm, outfitEq) {
   if (!part) return null;
   let minY = 9;
@@ -586,7 +530,7 @@ function fitClothHat(part, body, mHead, fHead, fm, outfitEq) {
 
   // 2) Collect torso/neck/shoulder surface points from this body (excluding forearms, hands, lower legs)
   const yLo = fm ? fm.toF(1.38) : 1.38, yHi = fm ? fm.toF(1.67) : 1.67;
-  const yNeck = fm ? fm.toF(1.648) : 1.648, yTailMin = fm ? fm.toF(1.592) : 1.592;
+  const yNeck = fm ? fm.toF(1.648) : 1.648;
   const BP = body.pos, BN = body.nrm, BS = body.si, BW = body.sw, w8 = BW instanceof Uint8Array ? 1 : 255;
   const TORSO_B = new Set([BI.chest, BI.spine, BI.lUA, BI.rUA, BI.head]);
   const surf = [];
@@ -601,10 +545,11 @@ function fitClothHat(part, body, mHead, fHead, fm, outfitEq) {
 
   // Match garment + hoodCapelet / cloak shoulder mantle thickness from outfit.js so hood rests flush with zero hovering or neck seam gap
   const bt = outfitEq?.body?.t || '';
+  const as = armorSpec(bt);
   const ck = outfitEq?.cloak?.t || (outfitEq?.back?.t === 'cloak' ? 'woolcloak' : '');
   const isHood = part.name === 'hood';
   const hoodPad = isHood ? 0.008 : 0;
-  const baseOff = (HAT_BODY_PAD[bt] || 0.007) + hoodPad + (ck ? (ck === 'furcloak' ? 0.014 : 0.010) : 0);
+  const baseOff = (as.pad || 0.007) + hoodPad + (ck ? (CLOAKS[ck]?.hatPad ?? 0.010) : 0);
   // For 'hood', the smooth shoulder capelet is built skin-conforming in outfit.js (or covered by cloakMantle),
   // so pull the lower neck cuff cleanly onto the neck core and drop flared shoulder-skirt triangles below the neck base!
   const yHoodTop = fm ? fm.toF(1.662) : 1.662;
@@ -640,8 +585,8 @@ function fitClothHat(part, body, mHead, fHead, fm, outfitEq) {
     // Extra shoulder-pauldron clearance only for coif/wimple (hood's neck cuff stays strictly inboard on the neck!)
     let pad = baseOff;
     if (!isHood) {
-      if (bt === 'brigandine' || bt === 'lightplate' || bt === 'chitinplate') pad += 0.022 * smooth(0.11, 0.175, Math.abs(qx));
-      else if (bt === 'heavyplate' || bt === 'deepplate') pad += 0.032 * smooth(0.10, 0.175, Math.abs(qx));
+      if (as.pauldron === 1) pad += 0.022 * smooth(0.11, 0.175, Math.abs(qx));
+      else if (as.pauldron >= 2) pad += 0.032 * smooth(0.10, 0.175, Math.abs(qx));
     }
     // Flush seam right into the top of hoodCapelet / cloakMantle (and flush shoulder drape for coif/wimple)
     const targetOff = isHood ? (pad - 0.002 * capeK) : (pad + 0.002 * (1 - capeK));
@@ -719,7 +664,6 @@ function hideUnder(parts, ps) {
 // yk: the knuckle line; ua: the haft's axis; um, uf: the fingers' middle and palm face, which wrap at rf round the haft
 const FIST = { yk: -0.098, ua: 0.034, um: -0.008, uf: 0, rf: 0.025, curl: 0.1, fan: 0.3, tb: [0.012, -0.04, 0.045], tt: [0.05, -0.112, 0.085], td: [0.068, -0.05, -0.015] };
 const HAND_LEN = 0.203;
-const smooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // where a closed hand holds a haft, in the hand bone's frame (the haft runs along its z), for a hand of scale hs
 export const gripPoint = (side, hs = 1) => new THREE.Vector3((side === 'l' ? -1 : 1) * FIST.ua * hs, FIST.yk * hs, 0);
 function fistFor(b, rest) {
@@ -762,13 +706,13 @@ function fistFor(b, rest) {
     const perp = Math.hypot(ru - t * dx, ry - t * dy, rz - t * dz);
     const thumb = t > -0.01 && perp < 0.03 && (u > 0.012 || z > 0.05 || y > -0.1);
     if (thumb) {
-      const a = ang * smooth01(-0.005, 0.03, t);
+      const a = ang * smooth(-0.005, 0.03, t);
       vT.set(ru, ry, rz).applyAxisAngle(A, a); u2 = tb[0] + vT.x; y2 = tb[1] + vT.y; z2 = tb[2] + vT.z;
       nT.set(nu, ny, nz).applyAxisAngle(A, a); nu = nT.x; ny = nT.y; nz = nT.z;
     } else if (y < F.yk) {
       // a finger: drawn in to the haft and rolled round it from the knuckles, a little tighter toward the tip
-      const sd = F.yk - y, ph = sd / R0 * (1 + F.curl * sd / 0.1), r = F.ua - u - D * smooth01(0, 0.02, sd), c = Math.cos(ph), sn = Math.sin(ph);
-      u2 = F.ua - r * c; y2 = F.yk - r * sn; z2 = z * (1 - F.fan * smooth01(0, 0.05, sd));
+      const sd = F.yk - y, ph = sd / R0 * (1 + F.curl * sd / 0.1), r = F.ua - u - D * smooth(0, 0.02, sd), c = Math.cos(ph), sn = Math.sin(ph);
+      u2 = F.ua - r * c; y2 = F.yk - r * sn; z2 = z * (1 - F.fan * smooth(0, 0.05, sd));
       const nu2 = nu * c - ny * sn; ny = nu * sn + ny * c; nu = nu2;
     }
     fist[v * 4] = (u2 - u) * sg * k; fist[v * 4 + 1] = (y2 - y) * k; fist[v * 4 + 2] = (z2 - z) * k;
@@ -811,7 +755,6 @@ let outfitFn = null;
 export function setOutfitBuilder(fn) { outfitFn = fn; }
 // a cape hangs on a grid of extra bones (NR rows by NC columns, row 0 on the shoulders), made for bodies that may wear one; cape.js
 // sets them up for each outfit (capeHook) and moves them as cloth
-export const CAPE = { NC: 5, NR: 8 };
 let capeHook = null;
 export function setCapeHook(fn) { capeHook = fn; }
 
@@ -823,7 +766,7 @@ export class Rig {
   // opt.cape: give it cape bones even if this outfit has no cloak (the player, who may put one on)
   constructor(scale = 1, look = null, outfit = null, opt = {}) {
     const L0 = look || {}, foe = L0.kind && FOES.bones[L0.kind];
-    const spec = foe ? { bones: FOES.bones[L0.kind].map(([n, p, pos]) => [n, p, pos.slice()]), parts: [], D: {}, f: false } : rigSpec(L0);
+    const spec = foe ? { bones: FOES.bones[L0.kind].map(([n, p, pos]) => [n, p, pos.slice()]), f: false } : rigSpec(L0);
     this.spec = spec; this.look = L0; this.kind = foe ? L0.kind : 'human';
     this.hipH = spec.bones[BI.hips][2][1];
     this.body = bodyFor(this.look);
@@ -882,15 +825,21 @@ export class Rig {
       const h = rawH ? conformHairToBody(rawH, this.body, outfit?.eq, bm ? CH.mHead : null, fh) : fitHead(partFor('hair_' + hair));
       if (h) parts.push(h);
     }
-    hairSetup(this, hair !== 'bald' ? hair : null);
     if (HAT_PART[head]) { const h = fitClothHat(hatPart(HAT_PART[head]), this.body, bm ? CH.mHead : null, fh, bm, outfit?.eq); if (h) parts.push(h); }
     const bd = f ? 'none' : L.beard || 'none';
     const HIDE_BEARD = { wimple: 1, greathelm: 1, bascinet: 1, marshalhelm: 1, deephelm: 1 };
+    let beardShown = null;
     if (bd !== 'none' && bd !== 'stubble' && !HIDE_BEARD[head]) {
       const rawB = beardPart(bd, CH.m.body) || partFor('beard_' + bd);
       const b = fitHead(warpBeard(rawB, L.face));
-      if (b) parts.push(b);
+      if (b) { parts.push(b); beardShown = bd; }
     }
+    // Swaying beards (full, forked, braided, long) still animate when hair is bald or very short
+    const BEARD_SWAY = { full: 'bob', forked: 'shaggy', braided: 'vikingbraid', long: 'long' };
+    const beardPhys = beardShown && BEARD_SWAY[beardShown];
+    let physStyle = hair !== 'bald' ? hair : null;
+    if (beardPhys && (!physStyle || (HAIR_PHYS[physStyle]?.amp || 0) < (HAIR_PHYS[beardPhys]?.amp || 0))) physStyle = beardPhys;
+    hairSetup(this, physStyle);
     if (outfit && outfitFn) {
       // clothes are cut on the canonical male frame: show them this body in those heights, then carry them back onto it
       const real = this.body; if (bm) this.body = { ...real, pos: real.canonPos || mapY(real.pos, bm.toM) };
@@ -985,7 +934,6 @@ export class Rig {
       fx: ok ? (x0 + x1) / 2 : LEG0.fx * k, fw: ok ? Math.max(0.02 * k, (x1 - x0) / 2) : LEG0.fw * k };
   }
   setOutfit(outfit) { const g = this.assemble(outfit); this.leg = this.legDims(); this.mesh.geometry.dispose(); this.mesh.geometry = g; if (capeHook) capeHook(this); }
-  setExtras() {}
   // colours for each painted region (sRGB triples); unspecified regions fall back sensibly
   paint(cols) {
     const L = this.look, f = L.sex === 'f', T = this.mat.uniforms.uTint.value;
@@ -1041,7 +989,12 @@ export class Rig {
     if (shadow && U.uShadowOn.value && Math.hypot(x - camera.position.x, z - camera.position.z) < 44) shadow = false;
     if (shadow && shadowN < MAXSH) { const s = 0.95 * this.scale; shP.set(x, (groundY ?? y) + 0.03, z); shS.set(s, 1, s); shM.compose(shP, shQ, shS); shadowIM.setMatrixAt(shadowN++, shM); }
   }
-  dispose() { scene.remove(this.root); this.mesh.geometry.dispose(); this.mat.dispose(); }
+  dispose() {
+    this.root.parent?.remove(this.root);
+    this.mesh.skeleton?.dispose();
+    this.mesh.geometry.dispose();
+    this.mat.dispose();
+  }
 }
 
 // ---------------- legs and feet ----------------
@@ -1419,8 +1372,6 @@ const CARRY = {
   one: { idle: deg({ rUA: [-10, 0, -6], rFA: [-20, 0, 0], rHand: [60, 0, 0] }), run: deg({ rUA: [-5, 0, -18], rFA: [-70, 0, 0], rHand: [-35, -35, 0] }) },
   long: { idle: deg({ rUA: [8, 12, -16], rFA: [-52, 0, 0], rHand: [18, -6, 0] }), run: deg({ rUA: [12, 8, -18], rFA: [-72, 0, 0], rHand: [26, -6, 0] }) },
 };
-// the one-handed carry at rest (locomotion already gives it; kept for callers that layer it)
-const R_READY = CARRY.one.idle;
 export const CLIPS = {
   slash1: {
     roll: 8, dur: 0.78, act: [0.38, 0.55], move: 0.55, keys: [
@@ -1583,7 +1534,6 @@ const BSTEP_P = deg({ spine: [-12, 0, 0], chest: [-8, 0, 0], lTh: [20, 0, 0], rT
 const GB_P = deg({ spine: [-25, 0, 0], chest: [-15, 0, 0], lUA: [-120, 0, 60], rUA: [-110, 0, -60], lFA: [-30, 0, 0], rFA: [-30, 0, 0], head: [-20, 0, 0], hipY: -0.1 });
 const DEATH_B = deg({ spine: [10, 0, 0], head: [20, 30, 0], lUA: [-40, 0, 70], rUA: [-60, 0, -60], lFA: [-20, 0, 0], rFA: [-30, 0, 0], lTh: [-20, 0, 8], rTh: [-8, 0, -8], lSh: [25, 0, 0], rSh: [10, 0, 0] });
 const DEATH_F = deg({ spine: [10, 0, 0], head: [-20, 30, 0], lUA: [-40, 0, 70], rUA: [-60, 0, -60], lFA: [-20, 0, 0], rFA: [-30, 0, 0], lTh: [-20, 0, 8], rTh: [-8, 0, -8], lSh: [25, 0, 0], rSh: [10, 0, 0] });
-const JUMP_P = deg({ spine: [25, 0, 0], chest: [10, 0, 0], lTh: [-50, 0, 0], rTh: [-35, 0, 0], lSh: [80, 0, 0], rSh: [75, 0, 0], lUA: [-30, 0, 30], rUA: [-30, 0, -30], hipY: -0.28 });
 const LAND_P = deg({ spine: [30, 0, 0], chest: [8, 0, 0], lTh: [-65, 0, 4], rTh: [-55, 0, -4], lSh: [95, 0, 0], rSh: [90, 0, 0], lUA: [-20, 0, 35], rUA: [-20, 0, -35], hipY: -0.32 });
 export const KNEEL = rad({ spine: [0.5, 0, 0], head: [0.6, 0, 0], hipY: -0.45, lTh: [-1.5, 0, 0], lSh: [1.6, 0, 0], rTh: [0.2, 0, 0], rSh: [1.9, 0, 0], rUA: [-0.4, 0, 0], rFA: [-0.6, 0, 0], rHand: [1.2, 0, 0] });
 export function rollPose(t, base, out) {
@@ -1593,8 +1543,7 @@ export function rollPose(t, base, out) {
 }
 export function backstepPose(t, base, out) { return layer(out, base, BSTEP_P, Math.sin(Math.PI * clamp(t, 0, 1))); }
 export function guardBreakPose(t, base, out) { return layer(out, base, GB_P, Math.sin(Math.PI * clamp(t, 0, 1))); }
-// crouch before take-off (t: 0..1 over the wind-up) and the landing dip (t: 0..1)
-export function jumpPose(t, base, out) { return layer(out, base, JUMP_P, Math.sin(Math.PI * clamp(t, 0, 1))); }
+// landing dip (t: 0..1)
 export function landPose(t, base, out) { return layer(out, base, LAND_P, 1 - smooth(0, 1, t)); }
 export function hitPose(t, base, heavy, out) {
   out.set(base);
@@ -1610,4 +1559,3 @@ export function deathPose(t, base, fwd, out) {
   out[HY] = -0.8 * smooth(0.1, 0.9, t); out[HZ] = s * 0.1 * k;
   return out;
 }
-export const READY = R_READY;

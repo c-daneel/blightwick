@@ -1,10 +1,10 @@
 // Style B (Tiered Boughs) + Style D (Painterly Soft-Normal) 3D broadleaf tree builders for Blightwick.
 // Pure 3D solid geometry on MATS.TS atlas tiles — zero flat alpha cutout cards (cards: null).
-import { rng, clamp, lerp } from './core.js';
+import { rng, clamp, lerp, smooth } from './core.js';
 import {
   Part, addTube, sampleCurve, addCurvedBranch, rootFlute, addRoots,
-  addTierPad, addSoftPuff, addOcta, addGem, palette3,
-  add, sub, mul, len, norm, lerp3,
+  addTierPad, addSoftPuff, addOcta, addGem, getFloraLod, palette3,
+  add, sub, mul, len, lerp3, tangentBasis,
 } from './flora_lib.js';
 
 // Elongate a canopy pad gently along its bough azimuth so bough shelves sweep organically outward
@@ -95,7 +95,7 @@ export function buildOak(seed, variant = 0) {
   for (let i = 0; i < spec.nLow; i++) {
     const a = baseYaw + (i / spec.nLow) * 6.283 + (r() - 0.5) * 0.42;
     const ca = Math.cos(a), sa = Math.sin(a);
-    const ringIdx = v === 2 ? (i === 0 ? 5 : 6) : (i === 0 ? 5 : 6);
+    const ringIdx = v === 2 ? (i === 0 ? 6 : 7) : (i === 0 ? 5 : 6);
     const base = tPts[ringIdx];
     const rStart = tRads[ringIdx] * (v === 1 ? 0.76 : 0.70);
     const L = lerp(spec.lowReach[0], spec.lowReach[1], r());
@@ -270,7 +270,6 @@ export function buildBirch(seed, tall = 1.0) {
   const leanZ = (r() - 0.5) * 0.72;
 
   // Crisp dark charcoal horizontal lenticel bands over papery silver-white birch bark ('linen' tile)
-  const smooth01 = (x) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); };
   const bands = [];
   for (let y = 1.05; y < H * 0.88; y += 0.36 + r() * 0.42) {
     bands.push([y, 0.095 + r() * 0.085, r() * 6.283, 1 + Math.floor(r() * 2)]);
@@ -283,7 +282,7 @@ export function buildBirch(seed, tall = 1.0) {
       if (dy < bh) {
         const wave = 0.5 + 0.5 * Math.sin(a * freq + bph);
         if (wave > 0.38) {
-          const cut = smooth01(1 - dy / bh) * smooth01((wave - 0.38) / 0.62);
+          const cut = smooth(0, 1, 1 - dy / bh) * smooth(0.38, 1, wave);
           tone *= lerp(1.0, 0.24, cut);
         }
       }
@@ -319,7 +318,7 @@ export function buildBirch(seed, tall = 1.0) {
     ]);
     tRads.push(lerp(0.205, 0.036, Math.pow(f, 0.88)));
   }
-  addTube(solid, tPts, tRads, 7, 'linen', birchCol, 1.0, true);
+  addTube(solid, tPts, tRads, 7, 'linen', birchCol, 1.0, true, false, null, 24);
 
   // Spring sage-gold birch foliage palette
   const colBot = [0.52, 0.62, 0.32];
@@ -359,7 +358,7 @@ export function buildBirch(seed, tall = 1.0) {
       ]);
       cRads.push(lerp(0.132, 0.028, Math.pow(f, 0.86)));
     }
-    addTube(solid, cPts, cRads, 6, 'linen', birchCol, 1.0, true);
+    addTube(solid, cPts, cRads, 6, 'linen', birchCol, 1.0, true, false, null, 24);
 
     // 2 delicate ascending branches & airy birch pads on the companion stem
     for (let j = 0; j < 2; j++) {
@@ -736,6 +735,8 @@ export function buildOrchard(seed, fruiting = false) {
     colFn: makeFoliageCol(crownC, ylo, yhi, maxR, colBot, colMid, colTop, [1.02, 1.03, 1.0], 1.02),
   }));
 
+  if (getFloraLod() > 0) return { solid: solid.toGeometry(), cards: null };
+
   // Collect outer-facing crown surface vertices { P, N } for crisp 3D blossoms or plump apples
   const outerPts = [];
   for (const s of surfs) {
@@ -781,9 +782,7 @@ export function buildOrchard(seed, fruiting = false) {
         : [1.00, 0.95 + r() * 0.04, 0.87 + r() * 0.06, 1];
       const sz = 0.078 + r() * 0.024;
       // Tangent basis around surface normal so rosette buds sit cleanly flush on the crown surface
-      const ref = Math.abs(nrm[1]) < 0.88 ? [0, 1, 0] : [1, 0, 0];
-      const t1 = norm([nrm[1] * ref[2] - nrm[2] * ref[1], nrm[2] * ref[0] - nrm[0] * ref[2], nrm[0] * ref[1] - nrm[1] * ref[0]]);
-      const t2 = norm([nrm[1] * t1[2] - nrm[2] * t1[1], nrm[2] * t1[0] - nrm[0] * t1[2], nrm[0] * t1[1] - nrm[1] * t1[0]]);
+      const [t1, t2] = tangentBasis(nrm);
       const nBuds = (i % 2 === 0 && budsPlaced + 3 <= 62) ? 3 : 2;
       const rot0 = r() * 6.283;
       for (let b = 0; b < nBuds; b++) {

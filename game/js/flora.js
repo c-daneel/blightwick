@@ -3,7 +3,7 @@
 // use pure 3D Style B (Tiered Boughs) + Style D (Painterly Soft-Normal) solid geometry on MATS.TS with zero flat cutout cards.
 // Untouched species preserved verbatim: dead (from models/trees.bin), bramble, ferncluster, cattail, and wildflowers (world.js).
 import { rng, clamp, lerp } from './core.js';
-import { Part, tileOf, add, cross, norm, addTube, addOcta, addCard, vShade, setFloraLod } from './flora_lib.js';
+import { Part, tileOf, add, cross, norm, addTube, addOcta, addCard, vShade, setFloraLod, getFloraLod } from './flora_lib.js';
 import { buildOak, buildBirch, buildAutumn, buildOrchard } from './flora_broadleaf.js';
 import { buildPine, buildCypress, buildWillow, buildGnarled } from './flora_conifer.js';
 import { buildBush, buildBerry, buildGorse, buildHeather, buildHedgerow, buildMossLog } from './flora_shrubs.js';
@@ -118,12 +118,16 @@ function buildCattail(seed) {
 // ================ EXPORT: ALL FLORA (Style B+D overrides oak/pine/bush/berry + all extra flora; keeps dead0 from trees.bin!) ================
 // Builds unsimplified hero LOD0 (solid) alongside a matching true-3D solid mid-LOD & shadow proxy (mid) for every rebuilt species.
 function withLod(buildFn) {
-  setFloraLod(0);
-  const hi = buildFn();
-  setFloraLod(1);
-  const lo = buildFn();
-  setFloraLod(0);
-  return { ...hi, mid: lo.solid };
+  const prev = getFloraLod();
+  try {
+    setFloraLod(0);
+    const hi = buildFn();
+    setFloraLod(1);
+    const lo = buildFn();
+    return { ...hi, mid: lo.solid };
+  } finally {
+    setFloraLod(prev);
+  }
 }
 
 export function buildExtraFlora() {
@@ -188,18 +192,17 @@ export function buildExtraFlora() {
 }
 
 // ================ EXPORT: MATCHING FAR CROSSED-CARD IMPOSTORS (>280m horizon stand-ins) ================
-function farCard(part, tile, cy, w, h, nCross, col, nUp = 1.2, base = false, flipV = false) {
+function farCard(part, tile, cy, w, h, nCross, col, nUp = 1.2, base = false) {
   const tl = tileOf(tile);
   const y0 = base ? cy : cy - h * 0.5, y1 = base ? cy + h : cy + h * 0.5;
   const nc = [0, (y0 + y1) * 0.45, 0];
-  const vBot = flipV ? 0.98 : 0, vTop = flipV ? 0.16 : 1;
   for (let k = 0; k < nCross; k++) {
     const a = (k / nCross) * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
     const pts = [
-      [-w * 0.5 * ca, y0, w * 0.5 * sa, 0, vBot],
-      [w * 0.5 * ca, y0, -w * 0.5 * sa, 1, vBot],
-      [w * 0.5 * ca, y1, -w * 0.5 * sa, 1, vTop],
-      [-w * 0.5 * ca, y1, w * 0.5 * sa, 0, vTop],
+      [-w * 0.5 * ca, y0, w * 0.5 * sa, 0, 0],
+      [w * 0.5 * ca, y0, -w * 0.5 * sa, 1, 0],
+      [w * 0.5 * ca, y1, -w * 0.5 * sa, 1, 1],
+      [-w * 0.5 * ca, y1, w * 0.5 * sa, 0, 1],
     ];
     const idx = pts.map(([x, y, z, u, v]) => {
       const n = norm([x - nc[0], y - nc[1] + nUp, z - nc[2]]);
@@ -234,6 +237,11 @@ export function floraFarGeos() {
     orchardFar: mk((p) => {
       farCard(p, 'bark', 0, 0.34, 2.5, 2, [0.72, 0.64, 0.56, 1], 0, true);
       farCard(p, 'leaves', 4.0, 4.5, 3.6, 3, [0.64, 0.82, 0.52, 1], 1.2);
+    }),
+    gnarledFar: mk((p) => {
+      farCard(p, 'bark', 0, 0.52, 4.4, 2, [0.52, 0.49, 0.44, 1], 0, true);
+      farCard(p, 'leaves', 4.7, 5.2, 3.4, 3, [0.50, 0.62, 0.36, 1], 1.2);
+      farCard(p, 'leaves', 5.9, 3.4, 2.2, 3, [0.56, 0.68, 0.40, 1], 1.4);
     }),
   };
 }

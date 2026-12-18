@@ -8,23 +8,70 @@ export const G = {
   t: 0, dt: 0, mode: 'menu', paused: false,
   dayTime: 8.0,              // hours, 0..24
   daySpeed: 24 / (22 * 60),  // in-game hours per real second (a day lasts 22 minutes)
-  settings: { v: 3, res: 'native', scale: 1, shadows: 1, bloom: 1, aa: 1, grass: 1, sens: 1, inv: 0, vol: 0.7, touch: 'auto' },
+  settings: { v: 3, scale: 1, dyn: 0, shadows: 1, aa: 1, grass: 1, weather: 1, clouds: 1, sens: 1, inv: 0, vol: 0.7, touch: 'auto' },
   zombies: [], corpses: [], noise: [], lights: [],
+  bossBar: null, onBossMusic: null,
   // creature systems plug in here: { name, load(), update(dt), populate(initial), clear(), targets() }
   mods: [],
   pad: false,                // the last thing touched was a controller (key hints show its buttons)
   touch: false,              // mobile phone / touchscreen controls active
 };
 
-// ---------------- key hints: each action on the keyboard and on a controller (Dark Souls 3 layout) ----------------
+// ---------------- active boss bar & boss music registry ----------------
+const BOSS_REG = new Map(); // boss -> { music: boolean, prio: number }
+function refreshBossBars(keep = null) {
+  let best = null, bestPrio = -Infinity, hasMusic = false;
+  for (const [b, info] of BOSS_REG) {
+    if (!b || b.dead || (b !== keep && b.active === false)) { BOSS_REG.delete(b); continue; }
+    if (info.music) hasMusic = true;
+    if (b === G.boss || (best !== G.boss && info.prio >= bestPrio)) {
+      best = b;
+      bestPrio = b === G.boss ? Infinity : info.prio;
+    }
+  }
+  if (G.boss && !G.boss.dead && G.boss.active) {
+    best = G.boss;
+    if (!BOSS_REG.has(G.boss)) hasMusic = true;
+  }
+  G.bossBar = best;
+  G.onBossMusic?.(hasMusic);
+  return best;
+}
+export function claimBossBar(b, opts = {}) {
+  if (!b || b.dead) return;
+  const music = typeof opts === 'boolean' ? opts : (opts?.music ?? true);
+  const prio = (typeof opts === 'object' && opts !== null && Number.isFinite(opts.prio)) ? opts.prio : 1;
+  BOSS_REG.delete(b);
+  BOSS_REG.set(b, { music: !!music, prio });
+  refreshBossBars(b);
+}
+export function releaseBossBar(b) {
+  if (b) BOSS_REG.delete(b);
+  refreshBossBars();
+}
+export function clearBossBars() {
+  BOSS_REG.clear();
+  G.bossBar = null;
+  G.onBossMusic?.(false);
+}
+export function syncBossBars() {
+  return refreshBossBars();
+}
+
+// ---------------- key hints: each action on the keyboard, controller (Dark Souls 3 layout), and touch ----------------
 // G.pad says which the player last used; setInputDevice switches it and tells whoever listens (prompts, hotbar, help).
 export const BINDS = {
-  interact: ['E', 'X'], jump: ['X', 'A'], roll: ['Space', 'B'], light: ['Left click', 'RB'], heavy: ['F', 'RT'], skill: ['R', 'LT'],
-  block: ['Right click', 'LB'], sprint: ['Shift', 'L3'], crouch: ['C', 'R3'], lock: ['Q', 'R3'], torch: ['T', 'Y'], swap: ['Z', 'Y'],
-  inv: ['Tab', 'View'], map: ['M', 'View'], pause: ['Esc', 'Start'], close: ['Esc', 'B'], throw: ['G', null], hot: ['1-5', 'D-pad'],
+  interact: ['E', 'X', 'the prompt'], jump: ['X', 'A', 'JMP'], roll: ['Space', 'B', 'ROLL'], light: ['Left click', 'RB', 'ATK'], heavy: ['F', 'RT', 'HVY'], skill: ['R', 'LT', 'SKL'],
+  block: ['Right click', 'LB', 'BLK'], sprint: ['Shift', 'L3', 'RUN'], crouch: ['C', 'R3', 'CRH'], lock: ['Q', 'R3', 'LCK'], torch: ['T', 'Y', 'LGT'], swap: ['Z', 'Y', 'SWP'],
+  inv: ['Tab', 'View', 'BAG'], map: ['M', 'View', 'MAP'], pause: ['Esc', 'Start'], close: ['Esc', 'B'], throw: ['G', null], hot: ['1-5', 'D-pad'],
 };
 const HOLD = { torch: 1, crouch: 1, sprint: 1 };   // on a pad these are held
-export const keyText = (a) => { const b = BINDS[a]; if (!b) return a; return G.pad ? (b[1] ? (HOLD[a] ? 'hold ' : '') + b[1] : 'the quickbar') : b[0]; };
+export const keyText = (a) => {
+  const b = BINDS[a]; if (!b) return a;
+  if (G.pad) return b[1] ? (HOLD[a] ? 'hold ' : '') + b[1] : 'the quickbar';
+  if (G.touch && b[2]) return b[2];
+  return b[0];
+};
 export function keyHtml(a) {
   const b = BINDS[a]; if (!b) return '';
   if (!G.pad) return `<kbd>${b[0]}</kbd>`;
@@ -73,10 +120,14 @@ export function fbm(x, z, o = 4) {
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-export const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+export const wrapA = (a) => {
+  if (!Number.isFinite(a)) return 0;
+  const T = 2 * Math.PI;
+  if (a > Math.PI || a < -Math.PI) a = ((a + Math.PI) % T + T) % T - Math.PI;
+  return a;
+};
 export const dampA = (a, b, k, dt) => a + wrapA(b - a) * (1 - Math.exp(-k * dt));
 export const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
-export const dist2 = (ax, az, bx, bz) => { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; };
 // world = R(ry) * local, matching three.js rotation.y
 export const rotY = (lx, lz, c, s) => [lx * c + lz * s, -lx * s + lz * c];
 export const invRotY = (wx, wz, c, s) => [wx * c - wz * s, wx * s + wz * c];
@@ -88,7 +139,9 @@ export function emitNoise(x, z, radius, src, y = null, inCave = null) {
 
 let feedEl;
 export function msg(text, color) {
+  if (typeof document === 'undefined') return;
   feedEl = feedEl || document.getElementById('feed');
+  if (!feedEl) return;
   const d = document.createElement('div');
   d.textContent = text;
   if (color) d.style.color = color;

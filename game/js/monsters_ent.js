@@ -1,13 +1,13 @@
 // The tree-ent: an old gnarled oak in the deep woods. It stands with its limbs raised like branches until something
 // comes too close, then lowers them, pulls its roots out of the earth and walks. Slow, heavy slams, a raking sweep, roots that burst up.
-import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng } from './core.js';
+import { THREE, G, lerp, damp, dampA, wrapA, msg, rng, claimBossBar, releaseBossBar } from './core.js';
 import { scene, MATS, psx, TEX } from './gfx.js';
-import { W, groundH, forestAt, roadDist, treesNear, isWater, losClear, sameRealm } from './world.js';
+import { W, groundH, forestAt, roadDist, treesNear, isWater, sameRealm } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
-import { AS, makeGeo, makeRig, resetPose, step, shove, flat, splash, dust, FX, Deco, prims, lootCont, addCorpse, slain, markSlain, vn, ns, addWhite } from './monsters_lib.js';
+import { AS, makeGeo, makeRig, resetPose, step, shove, flat, splash, dust, FX, Deco, prims, lootCont, addCorpse, slain, markSlain, vn } from './monsters_lib.js';
 
-let GEO = null, LEAVES = null, ARMLEAF = null, EYE = null, ROOTS = null;
+let GEO = null, LEAVES = null, ARMLEAF = null, EYE = null, ROOT_GEO = null;
 const BARK = [0.74, 0.66, 0.54], MOSS = [0.55, 0.64, 0.36];
 function entColour(z, x, y, zz, nx, ny, nz, ao) {
   const o = 0.45 + 0.55 * ao, n = 0.8 + 0.4 * vn(x * 3, y * 3, zz * 3);
@@ -43,10 +43,17 @@ function assets() {
   ARMLEAF = leafGeo(ar, 1.1, 8);
   const eg = new THREE.SphereGeometry(0.06, 6, 4); const ec = new Float32Array(eg.attributes.position.count * 4); for (let i = 0; i < ec.length; i += 4) ec.set([1, 0.66, 0.22, 2], i);
   eg.setAttribute('color', new THREE.BufferAttribute(ec, 4)); EYE = { g: eg, m: psx(TEX.white, { emis: 1.5 }) };
-  // a burst of roots: five tapering spikes
+  // a burst of roots: five tapering spikes (cached as one shared geometry)
   const d = new Deco(), pr = prims();
   for (let i = 0; i < 6; i++) { const a = i / 6 * 6.28 + r() * 0.5, rr = i ? 0.55 + r() * 0.5 : 0, h = 1.3 + r() * 1.1; d.add(pr.cone, Math.cos(a) * rr, h / 2 - 0.15, Math.sin(a) * rr, Math.cos(a) * 0.35 * (rr > 0 ? 1 : 0), 0, -Math.sin(a) * 0.35 * (rr > 0 ? 1 : 0), 0.38, h, 0.38, [0.42, 0.36, 0.28], 9, 1, 0.3); }
-  ROOTS = d;
+  const rg = new THREE.BufferGeometry();
+  rg.setAttribute('position', new THREE.Float32BufferAttribute(d.P, 3)); rg.setAttribute('normal', new THREE.Float32BufferAttribute(d.N, 3));
+  rg.setAttribute('uv', new THREE.Float32BufferAttribute(d.UV, 2)); rg.setAttribute('color', new THREE.Float32BufferAttribute(d.C, 4));
+  rg.setAttribute('aT', new THREE.Float32BufferAttribute(d.T, 1)); rg.setIndex(d.I); rg.computeBoundingSphere();
+  ROOT_GEO = rg;
+}
+function entLoot(id) {
+  return lootCont([{ t: 'herbs', q: 5 }, { t: 'mushroom', q: 3 }, { t: 'poultice', q: 2 }, { t: 'firewood', q: 4 }, { table: 'crypt', n: 1 }, { table: 'wood', n: 2 }], (W.seed ^ (0xe17 + id)) >>> 0);
 }
 
 export class Ent {
@@ -60,16 +67,17 @@ export class Ent {
     for (const s of ['l', 'r']) { const w = AS.ent.extra.arms[s], el = w.elbow, wr = w.wrist; addTo(b[s + 'Fore'], ARMLEAF, MATS.AF, wr[0] - el[0], wr[1] - el[1], wr[2] - el[2]); }
     this.eyes = [-1, 1].map((s) => { const m = addTo(b.trunk, EYE.g, EYE.m, s * 0.17, 0.6, 0.4); m.visible = false; return m; });
     this.name = 'The Walking Oak'; this.type = 'boss'; this.active = false; this.alert = false; this.dead = false;
-    this.pos = new THREE.Vector3(x, 0, z); this.y = groundH(x, z); this.yaw = yaw; this.vx = 0; this.vz = 0;
+    this.y = groundH(x, z); this.pos = new THREE.Vector3(x, this.y, z); this.yaw = yaw; this.vx = 0; this.vz = 0;
     this.hp = this.maxHp = 575; this.rad = 1.05; this.numY = 5.2; this.lockY = 3.2;
     this.state = 'dormant'; this.stT = 0; this.cd = 2; this.poiseAcc = 0; this.wakeK = 0; this.ph = 0; this.lastHit = -1; this.rustle = 0;
-    this.pose = {}; this.roots = [];
+    this.roots = [];
   }
   get scale() { return this.rig.scale; }
   wake() {
     if (this.active || this.dead) return;
-    this.active = true; this.alert = true; this.state = 'waking'; this.stT = 0; G.bossBar = this;
-    sfx.timber(); sfx.bossMusic(true); msg('The old oak stirs and pulls its roots from the earth', '#9fb07a');
+    this.active = true; this.alert = true; this.state = 'waking'; this.stT = 0;
+    claimBossBar(this, { music: true, prio: 2 });
+    sfx.timber(); msg('The old oak stirs and pulls its roots from the earth', '#9fb07a');
     for (const e of this.eyes) e.visible = true;
     this.leafFall(60);
   }
@@ -83,20 +91,29 @@ export class Ent {
     dmg *= axe ? 1.7 : o.ranged ? 0.45 : 0.9;
     this.hp -= dmg; G.spawnDmg?.(this, dmg, { crit: axe || o.crit, label: axe ? 'hewn' : o.crit ? 'Crit' : '' });
     splash(this.pos.x, this.y + 1.6 * this.scale, this.pos.z, 10, [0.42, 0.33, 0.22], 3.5, 0.09); if (Math.random() < 0.5) this.leafFall(8);
-    sfx.chop(); if (!this.active) this.wake();
+    sfx.chop();
     if (this.hp <= 0) { this.die(); return; }
+    if (!this.active) this.wake();
+    else if (this.state === 'settle' || this.state === 'return') {
+      this.state = 'chase'; this.stT = 0; this.wakeK = 1; this.cd = Math.min(this.cd, 0.5);
+      claimBossBar(this, { music: true, prio: 2 });
+    }
     this.poiseAcc += poise * (axe ? 1.5 : 1);
     if (this.poiseAcc > 170 && this.state !== 'waking') { this.poiseAcc = 0; this.state = 'stagger'; this.stT = 0; sfx.groan && sfx.groan(this.pos, true); }
   }
   die() {
-    this.dead = true; this.state = 'dead'; this.stT = 0; this.hp = 0; for (const e of this.eyes) e.visible = false;
-    sfx.timber(); sfx.bossMusic(false); if (G.bossBar === this) G.bossBar = null; markSlain('ent' + this.id); G.clearBossMarker?.({ pinId: 'mb:ent:' + this.id, x: this.pos.x, z: this.pos.z });
+    this.dead = true; this.active = false; this.alert = false; this.state = 'dead'; this.stT = 0; this.hp = 0; this.vx = this.vz = 0;
+    for (const e of this.eyes) e.visible = false;
+    sfx.timber(); releaseBossBar(this); markSlain('ent' + this.id); G.clearBossMarker?.({ pinId: 'mb:ent:' + this.id, x: this.pos.x, z: this.pos.z });
     msg('The Walking Oak falls', '#c8d09a'); G.showVictory?.('The Walking Oak', 1600); setTimeout(() => sfx.victory(), 1800);
-    const cont = lootCont([{ t: 'herbs', q: 5 }, { t: 'mushroom', q: 3 }, { t: 'poultice', q: 2 }, { t: 'firewood', q: 4 }, { table: 'crypt', n: 1 }, { table: 'wood', n: 2 }], (W.seed ^ (0xe17 + this.id)) >>> 0);
+    const cont = entLoot(this.id);
     this.corpseAt = () => { const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw); return [this.pos.x + fx * 2.4 * this.scale, this.pos.z + fz * 2.4 * this.scale]; };
     const [cx, cz] = this.corpseAt();
-    this.corpse = addCorpse(cx, groundH(cx, cz), cz, 'Heartwood of the Walking Oak', cont, this.rig, true);
+    const cid = 'boss:ent:' + this.id;
+    G.corpses = G.corpses.filter((k) => k.id !== cid);
+    this.corpse = addCorpse(cx, groundH(cx, cz), cz, 'Heartwood of the Walking Oak', cont, this.rig, true, cid);
     this.cont = cont;
+    E.conts[this.id] = { x: cx, y: this.corpse.y, z: cz, cont };
   }
 
   // ---------------- brains ----------------
@@ -104,6 +121,7 @@ export class Ent {
     const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz), toP = Math.atan2(dx, dz);
     const pv = !P.dead && G.mode === 'play';
     this.stT += dt; this.cd -= dt;
+    if (!pv && this.active) releaseBossBar(this);
     let spd = 0, face = null;
     switch (this.state) {
       case 'dormant': {
@@ -117,7 +135,8 @@ export class Ent {
       case 'waking': { this.wakeK = Math.min(1, this.stT / 2.6); face = toP; if (this.stT > 2.8) { this.state = 'chase'; this.stT = 0; this.cd = 0.5; } break; }
       case 'stagger': if (this.stT > 1.3) { this.state = 'chase'; this.stT = 0; this.cd = 0.4; } break;
       case 'chase': {
-        if (!pv) { this.state = 'return'; break; }
+        if (!pv) { this.state = 'return'; this.stT = 0; break; }
+        this.wakeK = damp(this.wakeK, 1, 6, dt);
         face = toP;
         if (flat(this.pos.x, this.pos.z, this.home.x, this.home.z) > 38 || d > 40 || !sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 12)) { this.state = 'return'; this.stT = 0; break; }
         const ang = Math.abs(wrapA(toP - this.yaw));
@@ -131,17 +150,29 @@ export class Ent {
       case 'return': {
         const hx = this.home.x - this.pos.x, hz = this.home.z - this.pos.z, hd = Math.hypot(hx, hz);
         face = Math.atan2(hx, hz); spd = 1.6; this.hp = Math.min(this.maxHp, this.hp + dt * 12);
-        if (pv && d < 12 && this.stT > 4 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 10)) { this.state = 'chase'; this.stT = 0; }
-        if (hd < 1.5) { this.state = 'settle'; this.stT = 0; }
+        if (this.stT > 16 && d > 35) {
+          this.pos.x = this.home.x; this.pos.z = this.home.z;
+          this.y = groundH(this.home.x, this.home.z); this.pos.y = this.y;
+          this.vx = this.vz = 0; this.hp = this.maxHp;
+          this.state = 'settle'; this.stT = 0; releaseBossBar(this);
+          break;
+        }
+        if (pv && d < 12 && this.stT > 4 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 10)) { this.state = 'chase'; this.stT = 0; this.wakeK = 1; claimBossBar(this, { music: true, prio: 2 }); }
+        if (hd < 1.5) { this.state = 'settle'; this.stT = 0; releaseBossBar(this); }
         break;
       }
-      case 'settle': { this.wakeK = Math.max(0, 1 - this.stT / 2.5); if (this.stT > 2.6) { this.state = 'dormant'; this.active = false; this.alert = false; for (const e of this.eyes) e.visible = false; if (G.bossBar === this) G.bossBar = null; sfx.bossMusic(false); } if (pv && d < 6 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9)) { this.state = 'chase'; this.wakeK = 1; } break; }
+      case 'settle': {
+        this.wakeK = Math.max(0, 1 - this.stT / 2.5);
+        if (this.stT > 2.6) { this.state = 'dormant'; this.active = false; this.alert = false; for (const e of this.eyes) e.visible = false; releaseBossBar(this); }
+        if (pv && d < 6 && sameRealm(this.pos.x, this.y, this.pos.z, P.pos.x, P.y, P.pos.z, 9)) { this.state = 'chase'; this.stT = 0; this.wakeK = 1; claimBossBar(this, { music: true, prio: 2 }); }
+        break;
+      }
       case 'slam': case 'sweep': case 'roots': this.doAttack(dt, d, toP); break;
     }
     if (face !== null) this.yaw = dampA(this.yaw, face, this.state === 'chase' ? 1.1 : 1.6, dt);
     if (spd > 0) { this.vx = Math.sin(this.yaw) * spd; this.vz = Math.cos(this.yaw) * spd; } else { this.vx = damp(this.vx, 0, 6, dt); this.vz = damp(this.vz, 0, 6, dt); }
   }
-  attack(k) { this.state = k; this.stT = 0; this.hitDone = false; this.atkYaw = Math.atan2(P.pos.x - this.pos.x, P.pos.z - this.pos.z); sfx.groan && sfx.groan(this.pos, true); }
+  attack(k) { this.state = k; this.stT = 0; this.hitDone = false; this.whooshDone = false; this.atkYaw = Math.atan2(P.pos.x - this.pos.x, P.pos.z - this.pos.z); sfx.groan && sfx.groan(this.pos, true); }
   doAttack(dt, d, toP) {
     const t = this.stT, s = this.scale, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     this.vx = damp(this.vx, 0, 6, dt); this.vz = damp(this.vz, 0, 6, dt);
@@ -159,7 +190,7 @@ export class Ent {
         const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, dd = Math.hypot(dx, dz), a = Math.abs(wrapA(Math.atan2(dx, dz) - this.yaw));
         if (dd < 5.2 * s / 1.32 && a < 1.5 && Math.abs(P.y - this.y) < 2) { this.hitDone = true; hurtPlayer(28, { x: this.pos.x, z: this.pos.z }, { heavy: true, bleed: 0 }); sfx.thud(1); }
       }
-      if (t > 1.0 && t < 1.05) sfx.whoosh(1.5);
+      if (!this.whooshDone && t > 0.98) { this.whooshDone = true; sfx.whoosh(1.5); }
       if (t > 2.0) this.endAttack(1.0);
     } else if (this.state === 'roots') {
       if (t < 0.3) this.yaw = dampA(this.yaw, this.atkYaw, 2.4, dt);
@@ -177,21 +208,30 @@ export class Ent {
     for (let i = this.roots.length - 1; i >= 0; i--) {
       const R = this.roots[i]; R.t += dt; const y = groundH(R.x, R.z);
       if (R.t < 0) { if (Math.random() < 0.5) dust(R.x, y, R.z, 1, 1.0, [0.38, 0.32, 0.25]); if (Math.random() < 0.3) splash(R.x, y, R.z, 1, [0.3, 0.25, 0.18], 2, 0.06); continue; }
-      if (!R.m) { R.m = ROOTS.build(MATS.A); R.m.position.set(R.x, y, R.z); R.m.rotation.y = Math.random() * 6; sfx.chop(); dust(R.x, y, R.z, 8, 1.6); splash(R.x, y + 0.2, R.z, 10, [0.34, 0.28, 0.2], 4.5); }
+      if (!R.m) { R.m = new THREE.Mesh(ROOT_GEO, MATS.A); scene.add(R.m); R.m.position.set(R.x, y, R.z); R.m.rotation.y = Math.random() * 6; sfx.chop(); dust(R.x, y, R.z, 8, 1.6); splash(R.x, y + 0.2, R.z, 10, [0.34, 0.28, 0.2], 4.5); }
       const k = R.t < 0.15 ? R.t / 0.15 : R.t < 1.6 ? 1 : Math.max(0, 1 - (R.t - 1.6) / 0.5);
       R.m.scale.set(1, Math.max(0.01, k), 1);
       if (!R.hit && R.t < 0.25 && flat(P.pos.x, P.pos.z, R.x, R.z) < 1.5 && Math.abs(P.y - y) < 1.5) { R.hit = true; hurtPlayer(32, { x: R.x + 0.01, z: R.z }, { heavy: true, unblockable: true, bleed: 0 }); }
-      if (R.t > 2.1) { scene.remove(R.m); R.m.geometry.dispose(); this.roots.splice(i, 1); }
+      if (R.t > 2.1) { scene.remove(R.m); this.roots.splice(i, 1); }
     }
   }
 
   // ---------------- body ----------------
   update(dt) {
-    const far = flat(this.pos.x, this.pos.z, P.pos.x, P.pos.z) > 150;
+    const dPl = flat(this.pos.x, this.pos.z, P.pos.x, P.pos.z), far = dPl > 150;
+    if (dPl > 140 && this.active && !this.dead) {
+      this.pos.x = this.home.x; this.pos.z = this.home.z;
+      this.y = groundH(this.home.x, this.home.z); this.pos.y = this.y;
+      this.vx = this.vz = 0; this.hp = this.maxHp;
+      this.state = 'dormant'; this.stT = 0; this.wakeK = 0; this.active = false; this.alert = false;
+      for (const e of this.eyes) e.visible = false;
+      releaseBossBar(this);
+    }
     this.rig.mesh.visible = !far;
     if (!this.dead) this.think(dt); else this.stT += dt;
-    if (Math.abs(this.vx) + Math.abs(this.vz) > 0.01) step(this, this.vx, this.vz, dt, 0.9, 3);
+    if (!this.dead && Math.abs(this.vx) + Math.abs(this.vz) > 0.01) step(this, this.vx, this.vz, dt, 0.9, 3);
     this.y = damp(this.y, groundH(this.pos.x, this.pos.z), 8, dt);
+    this.pos.y = this.y;
     this.updateRoots(dt);
     if (far) return;
     this.animate(dt);
@@ -247,7 +287,7 @@ export class Ent {
     if (this.dead) { const k = Math.min(1, t / 1.9); fall = k * k * (Math.PI / 2 - 0.08); if (k >= 1 && !this.landed) { this.landed = true; const [cx, cz] = this.corpseAt(); dust(cx, groundH(cx, cz), cz, 30, 4); sfx.slam(); CAM.shake = Math.max(CAM.shake, 0.4); } }
     m.position.set(this.pos.x, this.y, this.pos.z); m.rotation.set(-fall, this.yaw, 0, 'YXZ');
   }
-  dispose() { this.rig.dispose(); for (const R of this.roots) if (R.m) scene.remove(R.m); }
+  dispose() { releaseBossBar(this); this.rig.dispose(); for (const R of this.roots) if (R.m) scene.remove(R.m); this.roots.length = 0; }
 }
 
 // ---------------- placement ----------------
@@ -267,11 +307,29 @@ export function planEnts(avoid) {
   }
 }
 export function populateEnts() {
+  if (E.list.length) clearEnts();
   E.spots.forEach((s, i) => {
-    if (slain('ent' + i)) { if (E.conts[i]) { const c = E.conts[i]; G.corpses = G.corpses.filter((k) => k.cont !== c.cont); addCorpse(c.x, c.y, c.z, 'Fallen heartwood', c.cont, null, true); } return; }
+    const cid = 'boss:ent:' + i;
+    if (slain('ent' + i)) {
+      const prev = E.conts[i];
+      const x = prev ? prev.x : s.x, z = prev ? prev.z : s.z, y = prev ? prev.y : groundH(s.x, s.z);
+      const cont = prev ? prev.cont : entLoot(i);
+      E.conts[i] = { x, y, z, cont };
+      G.corpses = G.corpses.filter((k) => k.id !== cid && k.cont !== cont);
+      addCorpse(x, y, z, 'Heartwood of the Walking Oak', cont, null, true, cid);
+      return;
+    }
     E.list.push(new Ent(s.x, s.z, i, s.yaw));
   });
 }
-export function clearEnts() { for (const e of E.list) { if (e.dead && e.cont) E.conts[e.id] = { x: e.corpse.x, y: e.corpse.y, z: e.corpse.z, cont: e.cont }; if (!e.corpse) e.dispose(); else for (const R of e.roots) if (R.m) scene.remove(R.m); } E.list.length = 0; if (G.bossBar instanceof Ent) G.bossBar = null; }
-export function updateEnts(dt) { for (const e of E.list) { e.update(dt); if (!e.dead) shove(e.pos.x, e.pos.z, (e.active ? 1.0 : 0.75) * e.scale); } }
+export function clearEnts() {
+  for (const e of E.list) {
+    releaseBossBar(e);
+    if (e.dead && e.cont && e.corpse) E.conts[e.id] = { x: e.corpse.x, y: e.corpse.y, z: e.corpse.z, cont: e.cont };
+    if (!e.corpse) e.dispose();
+    else { for (const R of e.roots) if (R.m) scene.remove(R.m); e.roots.length = 0; }
+  }
+  E.list.length = 0;
+}
+export function updateEnts(dt) { for (const e of E.list) { e.update(dt); if (!e.dead) shove(e.pos.x, e.pos.z, (e.active ? 1.0 : 0.75) * e.scale, e.y, 4.0); } }
 export function entTargets(out) { for (const e of E.list) if (!e.dead && e.rig.mesh.visible) out.push(e); }

@@ -1,8 +1,8 @@
 // Layered Medieval Shells volumetric 3D procedural hair built on the MakeHuman skull,
 // conformed per-body & per-outfit so it never clips through necks, shoulders, chests, cloaks, or armor,
 // and driven by ultra-low-cost head-local spring-pendulum physics (0 extra draw calls, 0 extra bones).
-import { THREE, G, clamp } from './core.js';
-import { BI, REG } from './rig.js';
+import { G, clamp, smooth } from './core.js';
+import { BI, REG, CLOAKS, armorSpec } from './rig_defs.js';
 import { WX } from './atmos.js';
 
 const CACHE = new Map();
@@ -135,7 +135,6 @@ function skullFrom(bodyPos, bodySi, bodySw) {
 }
 
 export const h1 = (x) => { const s = Math.sin(x * 127.1 + 31.7) * 43758.5453; return s - Math.floor(s); };
-export const sm01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // Hairline elevation (radians from skull center) as a function of azimuth (0 = forehead, PI = nape)
 function hairlineEl(az, style = 'normal') {
@@ -144,7 +143,7 @@ function hairlineEl(az, style = 'normal') {
   if (a < 0.65) return front + 0.04 * Math.sin((a / 0.65) * PI);
   if (a < 1.24) return lerp(front, -0.16, (a - 0.65) / 0.59);
   if (a < 1.72) return lerp(-0.16, -0.02, Math.sin(((a - 1.24) / 0.48) * PI)) - 0.14 * ((a - 1.24) / 0.48);
-  return lerp(-0.26, -0.56, sm01(1.72, PI, a));
+  return lerp(-0.26, -0.56, smooth(1.72, PI, a));
 }
 
 function biasAt(p, sk) {
@@ -258,7 +257,7 @@ export class HairBuilder {
         if (dr > 0) {
           p[1] -= dr;
           const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
-          const bk = sm01(1.2, 2.2, a);
+          const bk = smooth(1.2, 2.2, a);
           if (p[1] < sk.cy - 0.08) p[2] -= (sk.cy - 0.08 - p[1]) * (0.22 * bk + 0.04 * (1 - bk));
         }
         const ao = aoFn(az, el, fv, ray.theta);
@@ -337,7 +336,7 @@ export class HairBuilder {
         const ridgeWave = Math.sin(ridgePhase) * 0.65 + Math.sin(ridgePhase * 2.1 + 1.1) * 0.35;
         const hemTooth = 0.86 + 0.14 * Math.sin(u * PI * (ridgeN * 0.9) + s) + 0.08 * Math.cos(u * PI * (ridgeN * 1.8));
         const drop = Math.max(0, dropFn(u, s) * hemTooth);
-        const backK = sm01(0.35, 0.85, u);
+        const backK = smooth(0.35, 0.85, u);
         const pMid = sk.ptDir(dEnd, baseOff + rootLift * 0.62 + ridgeAmp * 0.45 * ridgeWave);
 
         const row = [];
@@ -347,13 +346,13 @@ export class HairBuilder {
           if (drop <= 0.004) {
             const d = slerpDir(dStart, dEnd, Math.pow(fv, 0.94));
             const partArch = Math.sin(Math.pow(fv, 0.55) * PI * 0.85);
-            const rMod = ridgeAmp * (0.25 + 0.75 * sm01(0.08, 0.45, fv)) * ridgeWave;
+            const rMod = ridgeAmp * (0.25 + 0.75 * smooth(0.08, 0.45, fv)) * ridgeWave;
             p = sk.ptDir(d, Math.max(0.0032, baseOff + rootLift * partArch + rMod));
           } else if (fv <= kCrown) {
             const t = fv / kCrown;
             const d = slerpDir(dStart, dEnd, Math.pow(t, 0.94));
             const partArch = Math.sin(Math.pow(t, 0.55) * PI * 0.85);
-            const rMod = ridgeAmp * (0.25 + 0.75 * sm01(0.08, 0.45, t)) * ridgeWave;
+            const rMod = ridgeAmp * (0.25 + 0.75 * smooth(0.08, 0.45, t)) * ridgeWave;
             p = sk.ptDir(d, Math.max(0.0032, baseOff + rootLift * partArch + rMod));
           } else {
             const t = (fv - kCrown) / (1 - kCrown);
@@ -366,7 +365,7 @@ export class HairBuilder {
               ? (sk.cy - 0.10 - y) * (0.25 * backK + 0.06 * (1 - backK)) + backClear * t
               : backClear * t * 0.35;
             const outR = (0.008 + 0.006 * backK) * Math.sin(t * PI * 0.82)
-              + shoulderPush * sm01(0.32, 0.92, t) + tipCurl * t * t + rMod;
+              + shoulderPush * smooth(0.32, 0.92, t) + tipCurl * t * t + rMod;
             p = [
               pMid[0] + sx * outR + cz * wv,
               y,
@@ -377,7 +376,7 @@ export class HairBuilder {
             }
           }
           if (iu === Math.floor(NU * 0.5) && iv === Math.floor(NV * 0.35)) midP = p;
-          const partAO = sm01(0.0, 0.14, fv);
+          const partAO = smooth(0.0, 0.14, fv);
           const grooveAO = 0.82 + 0.24 * ridgeWave;
           const ao = clamp((isUnder ? 0.56 : 0.78) * (0.56 + 0.44 * partAO) * grooveAO * lerp(0.86, 1.08, fv), 0.28, 1.08);
           const flex = flexTip * Math.pow(Math.max(0, (fv - 0.30) / 0.70), 1.5);
@@ -707,7 +706,7 @@ function traceGeodesicHair(sk, cfg) {
   const pMid = sk.ptDir(uEnd, off0 + loft * 0.62);
   const azEnd = Math.atan2(uEnd[0], uEnd[2]);
   const aMid = Math.abs(Math.atan2(Math.sin(azEnd), Math.cos(azEnd)));
-  const isBack = sm01(1.25, 2.25, aMid);
+  const isBack = smooth(1.25, 2.25, aMid);
 
   for (let s = 0; s <= steps; s++) {
     const t = s / steps;
@@ -725,7 +724,7 @@ function traceGeodesicHair(sk, cfg) {
       const pushBack = y < sk.cy - 0.10
         ? (sk.cy - 0.10 - y) * (0.24 * isBack + 0.05 * (1 - isBack)) + backClear * u
         : backClear * u * 0.35;
-      const outR = outSweep * Math.sin(u * PI * 0.80) + shoulderPush * sm01(0.35, 0.92, u) + tipCurl * u * u;
+      const outR = outSweep * Math.sin(u * PI * 0.80) + shoulderPush * smooth(0.35, 0.92, u) + tipCurl * u * u;
       const px = pMid[0] + sx * outR + cz * wv;
       const pz = pMid[2] + cz * outR - pushBack - sx * wv * 0.45;
       pts.push([px, y, pz]);
@@ -806,10 +805,10 @@ function addLissajousBraid(hb, spineFn, o = {}) {
     const pts = [], rxs = [], rzs = [];
     for (let s = 0; s <= steps; s++) {
       const t = s / steps, sp = spineFn(t);
-      const env = sm01(0, 0.08, t) * (1 - 0.45 * t);
+      const env = smooth(0, 0.08, t) * (1 - 0.45 * t);
       const ang = t * weaves * TAU + phS;
       pts.push([sp[0] + Math.sin(ang) * ampX * env, sp[1], sp[2] + Math.cos(ang * 2) * ampZ * env]);
-      const rad = (rBase - rBase * 0.36 * t) * (0.86 + 0.14 * sm01(0, 0.08, t));
+      const rad = (rBase - rBase * 0.36 * t) * (0.86 + 0.14 * smooth(0, 0.08, t));
       rxs.push(rad * 1.08); rzs.push(rad * 0.90);
     }
     hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.4, vScale: 4.4, ao0: 0.62, ao1: 0.98, flex0: 0, flex1: flexMax, flexPow: 1.38, ph, bias, chest: true, capEnd: true });
@@ -873,7 +872,7 @@ function buildStyle(style, sk, hat = null) {
         if (a < 0.65) return 0.36 + 0.05 * Math.sin((a / 0.65) * PI);
         if (a < 1.24) return lerp(0.36, -0.18, (a - 0.65) / 0.59);
         if (a < 1.72) return lerp(-0.18, -0.02, Math.sin(((a - 1.24) / 0.48) * PI)) - 0.14 * ((a - 1.24) / 0.48);
-        return lerp(-0.28, -0.58, sm01(1.72, PI, a));
+        return lerp(-0.28, -0.58, smooth(1.72, PI, a));
       };
       hb.whorlShell({
         whorlDir: W, na: 46, nr: 11, uTile: 5.5, sweepTwist: 0.18, det: 10, lineFn: shortLine,
@@ -905,7 +904,7 @@ function buildStyle(style, sk, hat = null) {
         if (a < 0.66) return 0.34 + 0.04 * Math.sin((a / 0.66) * PI);
         if (a < 1.28) return lerp(0.34, -0.22, (a - 0.66) / 0.62);
         if (a < 1.74) return lerp(-0.22, -0.06, Math.sin(((a - 1.28) / 0.46) * PI)) - 0.12 * ((a - 1.28) / 0.46);
-        return lerp(-0.28, -0.58, sm01(1.74, PI, a));
+        return lerp(-0.28, -0.58, smooth(1.74, PI, a));
       };
       hb.whorlShell({
         whorlDir: W, na: 46, nr: 11, uTile: 5.5, sweepTwist: 0.24, det: 10, lineFn: pixieLine,
@@ -1044,7 +1043,7 @@ function buildStyle(style, sk, hat = null) {
 
     // 8) PAGEBOY — historical medieval Knight's Page: rounded tucked-under collar cut + thick straight bangs
     case 'pageboy': {
-      const pageDrop = (u) => lerp(0.092, 0.122, sm01(0.2, 1.0, u));
+      const pageDrop = (u) => lerp(0.092, 0.122, smooth(0.2, 1.0, u));
       hb.partedShell({
         partX: 0.0, nu: 28, nv: 12, uTile: 5.5, det: 10, ridgeAmp: 0.0045, ridgeN: 12, rootLift: 0.011, baseOff: 0.006,
         dropFn: pageDrop, waveAmp: 0.003, tipCurl: -0.024, openFront: 0.58, isUnder: true, flexTip: 0.38,
@@ -1067,7 +1066,7 @@ function buildStyle(style, sk, hat = null) {
     // 9) BOB — tailored side-parted chin-length medieval bob with smooth inward cheek curl & swept bangs
     case 'bob': {
       const partX = -0.26;
-      const bobDrop = (u) => lerp(0.112, 0.142, sm01(0.2, 1.0, u));
+      const bobDrop = (u) => lerp(0.112, 0.142, smooth(0.2, 1.0, u));
       hb.partedShell({
         partX, nu: 28, nv: 12, uTile: 5.5, det: 10, ridgeAmp: 0.005, ridgeN: 11, rootLift: 0.010, baseOff: 0.006,
         dropFn: bobDrop, waveAmp: 0.005, tipCurl: -0.020, openFront: 0.66, isUnder: true, flexTip: 0.44,
@@ -1089,7 +1088,7 @@ function buildStyle(style, sk, hat = null) {
 
     // 10) CURLY — voluminous medieval curly shells + 20 true 3D helical corkscrew ringlet tubes & bouncy brow curls!
     case 'curly': {
-      const curlDrop = (u) => lerp(0.115, 0.185, sm01(0.15, 1.0, u));
+      const curlDrop = (u) => lerp(0.115, 0.185, smooth(0.15, 1.0, u));
       hb.partedShell({
         partX: -0.08, nu: 28, nv: 12, uTile: 6.0, det: 10, ridgeAmp: 0.0085, ridgeN: 12, rootLift: 0.015, baseOff: 0.0085,
         dropFn: curlDrop, waveAmp: 0.018, waveFreq: 2.8, tipCurl: 0.016, openFront: 0.68, isUnder: true, flexTip: 0.55,
@@ -1102,7 +1101,7 @@ function buildStyle(style, sk, hat = null) {
       for (let i = 0; i < 20; i++) {
         const az = 0.56 + (i / 19) * (TAU - 1.12);
         const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
-        const backK = sm01(1.3, 2.3, a);
+        const backK = smooth(1.3, 2.3, a);
         const yEnd = 1.60 - 0.060 * backK + (h1(i + 5) - 0.5) * 0.028;
         const el0 = 0.82 + (i % 2) * 0.28 + h1(i + 15) * 0.12;
         const off = 0.015 + (i % 2) * 0.006;
@@ -1122,7 +1121,7 @@ function buildStyle(style, sk, hat = null) {
             const bp = (yEq + (yEnd - yEq) * v) < 1.62 ? (1.62 - (yEq + (yEnd - yEq) * v)) * (0.26 * backK + 0.06 * (1 - backK)) : 0;
             bx = sk.cx + Math.sin(az) * rC; by = yEq + (yEnd - yEq) * v; bz = sk.cz + Math.cos(az) * rC - bp;
           }
-          const amp = coilR * sm01(0.12, 0.42, t) * (1 - 0.28 * t);
+          const amp = coilR * smooth(0.12, 0.42, t) * (1 - 0.28 * t);
           const ang = t * turns * TAU + ph;
           const sx = Math.cos(az), sz = -Math.sin(az), ox = Math.sin(az), oz = Math.cos(az);
           pts.push([bx + sx * Math.cos(ang) * amp + ox * Math.sin(ang) * amp * 0.85, by, bz + sz * Math.cos(ang) * amp + oz * Math.sin(ang) * amp * 0.85]);
@@ -1339,10 +1338,10 @@ function buildStyle(style, sk, hat = null) {
       hb.whorlShell({
         whorlDir: kDir, na: 44, nr: 11, uTile: 5.5, det: 10, lineFn: (az) => hairlineEl(az, 'tight'),
         liftFn: (az, el, fv, th) => {
-          const upper = sm01(0.32, 0.82, el);
+          const upper = smooth(0.32, 0.82, el);
           return 0.0044 + upper * (0.0065 + Math.sin(th * 14) * 0.0032);
         },
-        aoFn: (az, el, fv, th) => clamp(0.56 + 0.24 * sm01(0.3, 0.8, el) * (0.5 + 0.5 * Math.sin(th * 14)), 0.40, 1.02),
+        aoFn: (az, el, fv, th) => clamp(0.56 + 0.24 * smooth(0.3, 0.8, el) * (0.5 + 0.5 * Math.sin(th * 14)), 0.40, 1.02),
       });
       const knot = sk.ptDir(kDir, 0.012);
       hb.ellipsoid(add3(knot, mul3(kDir, 0.005)), 0.028, 0.026, 0.026, { nu: 10, nv: 6, ao0: 0.52, ao1: 0.78, bias: -1 });
@@ -1488,7 +1487,7 @@ function buildStyle(style, sk, hat = null) {
       // Snug sculpted 3-strand woven halo diadem perched high across the crown
       const haloPt = (t) => {
         const az = t * TAU, a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
-        const el = 0.74 - 0.46 * sm01(0.25, PI, a);
+        const el = 0.74 - 0.46 * smooth(0.25, PI, a);
         return sk.pt(az, el, 0.014);
       };
       const weaves = 9.0, steps = 60;
@@ -1535,12 +1534,12 @@ function buildStyle(style, sk, hat = null) {
         const phS = (strand / 3) * TAU, pts = [], rxs = [], rzs = [];
         for (let s = 0; s <= steps; s++) {
           const t = s / steps, sp = spinePt(t);
-          const env = sm01(0, 0.08, t) * (1 - 0.42 * Math.max(0, t - 0.52) / 0.48);
-          const ang = t * weaves * TAU + phS, backF = sm01(0.32, 0.58, t);
+          const env = smooth(0, 0.08, t) * (1 - 0.42 * Math.max(0, t - 0.52) / 0.48);
+          const ang = t * weaves * TAU + phS, backF = smooth(0.32, 0.58, t);
           const ny = 1 - backF, nz = -backF, nl = Math.hypot(ny, nz) || 1;
           const bAmp = 0.0115 * env * Math.cos(ang * 2);
           pts.push([sp[0] + Math.sin(ang) * 0.022 * env, sp[1] + (ny / nl) * bAmp, sp[2] + (nz / nl) * bAmp]);
-          const rad = (0.0145 - 0.0048 * Math.max(0, t - 0.52) / 0.48) * (0.8 + 0.2 * sm01(0, 0.08, t));
+          const rad = (0.0145 - 0.0048 * Math.max(0, t - 0.52) / 0.48) * (0.8 + 0.2 * smooth(0, 0.08, t));
           rxs.push(rad * 1.12); rzs.push(rad * 0.88);
         }
         hb.tube(pts, rxs, rzs, { sides: 5, uScale: 1.4, vScale: 6.0, ao0: 0.64, ao1: 0.98, flexFn: (t) => (t > 0.52 ? Math.pow((t - 0.52) / 0.48, 1.4) * 0.88 : 0), ph: 0.4, bias: -1, chest: true, capStart: true, capEnd: true });
@@ -1573,7 +1572,7 @@ function buildStyle(style, sk, hat = null) {
     case 'dreadlocks': {
       hb.partedShell({
         partX: 0.0, nu: 26, nv: 12, uTile: 6.0, det: 10, ridgeAmp: 0.0055, ridgeN: 12, rootLift: 0.009, baseOff: 0.006,
-        dropFn: (u) => lerp(0.14, 0.25, sm01(0.2, 1.0, u)), waveAmp: 0.008, backClear: 0.028, openFront: 0.74, isUnder: true, chest: true, flexTip: 0.72,
+        dropFn: (u) => lerp(0.14, 0.25, smooth(0.2, 1.0, u)), waveAmp: 0.008, backClear: 0.028, openFront: 0.74, isUnder: true, chest: true, flexTip: 0.72,
       });
       const rings = [
         { n: 18, el0: 0.96, off: 0.013, yBase: 1.545, az0: 0.56 },
@@ -1584,7 +1583,7 @@ function buildStyle(style, sk, hat = null) {
         for (let i = 0; i < rg.n; i++, locIdx++) {
           const az = rg.az0 + (i / (rg.n - 1)) * (TAU - rg.az0 * 2) + (h1(locIdx * 7) - 0.5) * 0.06;
           const a = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
-          const backK = sm01(1.1, 2.3, a);
+          const backK = smooth(1.1, 2.3, a);
           const yEnd = rg.yBase - 0.085 * backK + (h1(locIdx + 17) - 0.5) * 0.034;
           const segs = 12, tEq = 0.34, yEq = sk.cy;
           const pts = [], rxs = [], rzs = [], ph = locIdx * 1.93;
@@ -1662,12 +1661,6 @@ export function hairPart(style, baseBody, hat = null) {
 }
 
 // ---------------- Body & Outfit Clearance Solver ----------------
-const GARMENT_PAD = {
-  ragtunic: 0.010, shirt: 0.009, tunic: 0.012, dress: 0.011, robe: 0.014,
-  jerkin: 0.014, chainshirt: 0.015, mail: 0.016, gambeson: 0.019,
-  brigandine: 0.022, lightplate: 0.024, heavyplate: 0.030,
-};
-
 export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
   if (!part || !body) return part;
   const pos = new Float32Array(part.pos);
@@ -1687,7 +1680,7 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
       if (py >= jawY0) {
         pos[i] = hx; pos[i + 1] = hy; pos[i + 2] = hz;
       } else {
-        const blend = sm01(jawY0, jawY0 - 0.06, py);
+        const blend = smooth(jawY0, jawY0 - 0.06, py);
         const ux = c1[0] + (px - c0[0]) * sUni;
         const uy = jawY1 + (py - jawY0) * sUni;
         const uz = c1[2] + (pz - c0[2]) * sUni;
@@ -1737,9 +1730,10 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
   }
 
   const bt = outfitEq?.body?.t || '';
+  const as = armorSpec(bt);
   const ck = outfitEq?.cloak?.t || (outfitEq?.back?.t === 'cloak' ? 'woolcloak' : '');
-  const baseGarment = GARMENT_PAD[bt] || 0;
-  const cloakAdd = ck ? (ck === 'furcloak' || ck === 'hoodedcloak' ? 0.022 : 0.015) : 0;
+  const baseGarment = as.hairPad;
+  const cloakAdd = ck ? (CLOAKS[ck]?.hairPad ?? 0.015) : 0;
   const hp = part.hp, D = part.det;
 
   let moved = false;
@@ -1755,11 +1749,11 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
 
     // Keep det=11 outer shell slightly further out than det=10 inner shell even when pushed clear of armor!
     const layerOff = D && D[v] > 10.5 ? 0.004 : 0.0;
-    let pad = 0.015 + layerOff + baseGarment * sm01(1.65, 1.56, pyRef) + cloakAdd * sm01(1.64, 1.54, pyRef);
-    if (bt === 'brigandine' || bt === 'lightplate') {
-      pad += 0.028 * sm01(0.11, 0.18, Math.abs(px)) * sm01(1.59, 1.50, pyRef) * sm01(1.38, 1.46, pyRef);
-    } else if (bt === 'heavyplate') {
-      pad += 0.042 * sm01(0.10, 0.18, Math.abs(px)) * sm01(1.60, 1.50, pyRef) * sm01(1.36, 1.46, pyRef);
+    let pad = 0.015 + layerOff + baseGarment * smooth(1.65, 1.56, pyRef) + cloakAdd * smooth(1.64, 1.54, pyRef);
+    if (as.pauldron === 1) {
+      pad += 0.028 * smooth(0.11, 0.18, Math.abs(px)) * smooth(1.59, 1.50, pyRef) * smooth(1.38, 1.46, pyRef);
+    } else if (as.pauldron >= 2) {
+      pad += 0.042 * smooth(0.10, 0.18, Math.abs(px)) * smooth(1.60, 1.50, pyRef) * smooth(1.36, 1.46, pyRef);
     }
 
     const limBack = zb - pad;
@@ -1785,7 +1779,7 @@ export function conformHairToBody(part, body, outfitEq, mHead, fHead) {
       const pad = 0.014 + layerOff + baseGarment + cloakAdd;
       const bias = hp ? hp[v * 4 + 2] : 0;
       if (bias <= 0.35 && pos[i + 2] > zb - pad && pos[i + 2] < zf + pad) {
-        const t = sm01(1.665, 1.605, pyRef);
+        const t = smooth(1.665, 1.605, pyRef);
         pos[i + 2] = pos[i + 2] + ((zb - pad) - pos[i + 2]) * t;
       }
     }
@@ -1806,13 +1800,14 @@ export function hairSetup(rig, style) {
     return;
   }
   const old = rig.hairPhys;
+  const keep = !!(old && old.init && !old.asleep);
   rig.hairPhys = {
     cfg,
-    sx: old ? old.sx * 0.5 : 0, sy: old ? old.sy * 0.5 : 0, sz: old ? old.sz * 0.5 : 0,
-    vx: 0, vy: 0, vz: 0,
-    px: 0, py: 0, pz: 0,
-    fx: 0, fy: 0, fz: 1,
-    init: false, lastT: -9, asleep: false,
+    sx: keep ? old.sx * 0.5 : 0, sy: keep ? old.sy * 0.5 : 0, sz: keep ? old.sz * 0.5 : 0,
+    vx: keep ? old.vx * 0.5 : 0, vy: keep ? old.vy * 0.5 : 0, vz: keep ? old.vz * 0.5 : 0,
+    px: keep ? old.px : 0, py: keep ? old.py : 0, pz: keep ? old.pz : 0,
+    fx: keep ? old.fx : 0, fy: keep ? old.fy : 0, fz: keep ? old.fz : 1,
+    init: keep, lastT: keep ? old.lastT : -9, asleep: false,
     seed: old ? old.seed : Math.random() * 40,
   };
 }
@@ -1835,7 +1830,7 @@ export function hairStep(rig, dt, o = {}) {
 
   const head = rig.bones[BI.head];
   if (!head) return;
-  if (!rig.cape) head.updateWorldMatrix(true, false);
+  head.updateWorldMatrix(true, false);
   const e = head.matrixWorld.elements;
   const sc = rig.scale || 1, invS = 1 / sc;
   const hx = e[12], hy = e[13], hz = e[14];

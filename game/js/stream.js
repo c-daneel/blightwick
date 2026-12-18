@@ -4,11 +4,11 @@
 import { THREE, G, rng } from './core.js';
 import { scene, camera, Builder, MATS } from './gfx.js';
 import {
-  W, STATIC, useCtx, keepCtx, dropOwner, noteTaken, CHUNK, ckey, groundH, terrainH, trimHeights, buildChunkNav, dropChunkNav, hasNav, navBlocked,
-  vegChunk, setChunkNear, dropChunkVeg, indexRoads, explore, mapWork, mapPending,
+  W, STATIC, useCtx, keepCtx, dropOwner, CHUNK, ckey, groundH, terrainH, trimHeights, buildChunkNav, dropChunkNav, refreshNav, hasNav, navBlocked,
+  vegChunk, setChunkNear, dropChunkVeg, explore, mapWork, mapPending,
 } from './world.js';
 import { REGION, T, waterAround } from './terra.js';
-import { regionRec, regionPlan, stage, ensurePlan, ensureRoads, buildSite, siteSeed, densify, onRoads } from './gen.js';
+import { regionRec, regionPlan, ensurePlan, ensureRoads, buildSite, siteSeed, densify, onRoads } from './gen.js';
 import { terrainWork, terrainReady, markMade, flushTerrainHM } from './terrain.js';
 
 // how far things reach (metres from the player)
@@ -70,7 +70,7 @@ function* makeSite(s) {
   const ctx = { B: new Builder(s.big ? 128 : 1e6), R: rng(siteSeed(s)), CY: 6, own: s, style: s.style || null, group };
   // small places keep their trim with the rest: one or two meshes instead of half a dozen
   if (['shrine', 'bridge', 'stones', 'ruin', 'lodge', 'hunters', 'watch'].includes(s.kind)) ctx.B = new FlatBuilder(1e6);
-  s.nc = 0; s.ng = 0; s.groundIds = []; s.sceneObjs = [];
+  s.nc = 0; s.ng = 0; s.groundIds = []; s.sceneObjs = []; s.disposables = [];
   const it = buildSite(s);
   for (;;) { useCtx(ctx); let r; try { r = it.next(); } finally { keepCtx(ctx); useCtx(null); } if (r.done) break; yield; }
   let n = 0; s.meshes = [];
@@ -87,15 +87,25 @@ function* makeSite(s) {
   for (const c of W.castles) if (c.own === s && G.deadCastles?.has(c.id)) { c.fogGate.mesh.visible = false; c.fogGate.col.on = false; }
   s.state = 'built'; s.everBuilt = true; BUILT.add(s);
   const r = infl(s); markMade(s.x - r - 8, s.z - r - 8, s.x + r + 8, s.z + r + 8);
+  refreshNav(s.x - r, s.z - r, s.x + r, s.z + r);
   s.lod = -1;
 }
 function unloadSite(s) {
   // a place may leave things of its own to undo (a cave's hole in the terrain, its collision): s.onUnload(s)
   try { s.onUnload?.(s); } catch (e) { console.error('stream: unload', s.id, e); } s.onUnload = null;
-  noteTaken(s); dropOwner(s);
-  for (const m of s.sceneObjs || []) scene.remove(m);
-  if (s.group) { STATIC.remove(s.group); s.group.traverse((m) => { if (m.isMesh) m.geometry.dispose(); }); }
+  for (const fn of s.disposables || []) try { fn(); } catch (e) { console.error('stream: dispose', s.id, e); }
+  s.disposables = null;
+  dropOwner(s);
+  for (const m of s.sceneObjs || []) {
+    if (!m) continue;
+    const managed = !m.parent || m.userData?._customDispose;
+    scene.remove(m);
+    if (!managed) m.traverse((o) => { if (o.isMesh && o.geometry && !o.geometry.userData?.shared) o.geometry.dispose(); });
+  }
+  if (s.group) { STATIC.remove(s.group); s.group.traverse((m) => { if (m.isMesh && m.geometry && !m.geometry.userData?.shared) m.geometry.dispose(); }); }
   s.group = null; s.meshes = null; s.sceneObjs = null; s.state = 'none'; BUILT.delete(s);
+  const r = infl(s);
+  refreshNav(s.x - r, s.z - r, s.x + r, s.z + r);
 }
 // far places drop their small details: furniture first, then trim, then cut-out cloth and leaves
 function siteLod(s, d) {
@@ -111,12 +121,16 @@ function* vegJob(ch) {
   const x0 = ch.ci * CHUNK, z0 = ch.cj * CHUNK;
   // the scatter keeps off roads and everything the settlements around it built
   const L = yield* sitesTouching(x0 - 8, z0 - 8, x0 + CHUNK + 8, z0 + CHUNK + 8);
-  for (const s of L) if (!s.everBuilt) yield* siteJob(s);
+  for (const s of L) if (s.state === 'none') yield* siteJob(s);
   if (ch.veg) return;
   ch.veg = 1;
-  yield* vegChunk(ch);
-  ch.veg = 2;
-  const [px, pz] = focus(); setChunkNear(ch, Math.hypot(x0 + 32 - px, z0 + 32 - pz) < R_NEAR);
+  try {
+    yield* vegChunk(ch);
+    const [px, pz] = focus(); setChunkNear(ch, Math.hypot(x0 + 32 - px, z0 + 32 - pz) < R_NEAR);
+    ch.veg = 2;
+  } finally {
+    if (ch.veg === 1) { dropChunkVeg(ch); ch.veg = 0; }
+  }
 }
 function unloadChunk(ch) {
   if (ch.veg === 2) dropChunkVeg(ch);
@@ -151,9 +165,9 @@ function tick() {
   JOBS.clear();
   // During initial loadAround(), restrict queued work strictly to what readyAt() needs so we never block the
   // loading screen building 600m-away castles/mines/cities or hundreds of outer chunks; those stream in smoothly right after.
-  const rPlan = loading ? 460 : R_PLAN;
+  const rSiteScan = loading ? Math.max(READY_SITE_R + 180, 480) : R_SITE + 200;
+  const rPlan = loading ? Math.max(460, rSiteScan) : R_PLAN;
   const rRoads = loading ? 360 : R_ROADS;
-  const rSiteScan = loading ? READY_SITE_R + 180 : R_SITE + 200;
   // regions: plan their places, then their roads
   for (let j = Math.floor((pz - rPlan) / REGION); j <= Math.floor((pz + rPlan) / REGION); j++) for (let i = Math.floor((px - rPlan) / REGION); i <= Math.floor((px + rPlan) / REGION); i++) {
     const d = rd2(i * REGION, j * REGION, REGION, px, pz); if (d > rPlan) continue;
@@ -281,27 +295,44 @@ export async function loadAround(x, z, progress, minMs = 0) {
   tickT = 0;
 }
 export async function startStream(progress, at) {
-  W.respawnNear = respawnNear; W.loadAround = loadAround; W.streamStats = streamStats;
+  W.respawnNear = respawnNear; W.streamStats = streamStats;
   onRoads((x0, z0, x1, z1) => markMade(x0 - 16, z0 - 16, x1 + 16, z1 + 16));
   progress('Choosing where you wake');
   const st = findStart();
-  W.playerSpawns = st.spawns; W.home = st.home; W.startVillage = st.village || null;
+  W.playerSpawns = st.spawns; W.home = st.home;
   const p = at || W.playerSpawns[0];
   G.menuFocus = [p[0], groundH(p[0], p[1]), p[1]];
   await loadAround(p[0], p[1], progress);
-  // the wake-up spots step off anything that sits on them (only where nav is already built)
+  // the wake-up spots step off anything that sits on them (spiralling within dry nav-built ground)
   W.playerSpawns = W.playerSpawns.map(([x, z]) => {
-    if (!hasNav(Math.floor(x / CHUNK), Math.floor(z / CHUNK))) return [x, z];
-    for (let k = 0; k < 40 && navBlocked(x, z); k++) { x += 2; z -= 1; }
+    const safe = (px, pz) => hasNav(Math.floor(px / CHUNK), Math.floor(pz / CHUNK)) && terrainH(px, pz) >= 0.8 && !navBlocked(px, pz);
+    if (!hasNav(Math.floor(x / CHUNK), Math.floor(z / CHUNK)) || safe(x, z)) return [x, z];
+    for (let rad = 1.5; rad <= 24; rad += 1.5) {
+      const steps = Math.max(8, Math.round(rad * 4));
+      for (let k = 0; k < steps; k++) {
+        const a = (k / steps) * Math.PI * 2;
+        const nx = x + Math.cos(a) * rad, nz = z + Math.sin(a) * rad;
+        if (safe(nx, nz)) return [nx, nz];
+      }
+    }
     return [x, z];
   });
 }
 // somewhere on a road not far from a point (where the dead wake after dying far from the start)
 export function respawnNear(x, z) {
-  const walled = W.plan.sites.filter((s) => s.kind === 'city' || s.kind === 'town' || s.kind === 'castle'), c = [];
+  const avoid = W.plan.sites.filter((s) => s.kind === 'city' || s.kind === 'town' || s.kind === 'castle' || s.kind === 'village' || s.kind === 'bridge' || s.kind === 'watch'), c = [];
   for (const rd of W.roads) for (let i = 0; i < rd.length; i += 3) {
-    const p = rd[i], d = Math.hypot(p[0] - x, p[1] - z); if (d < 150 || d > 380 || terrainH(p[0], p[1]) < 0.8) continue;
-    if (walled.some((s) => Math.hypot(s.x - p[0], s.z - p[1]) < (s.S ? s.S * 1.42 + 50 : 110))) continue;
+    const p = rd[i], d = Math.hypot(p[0] - x, p[1] - z);
+    if (d < 150 || d > 380 || terrainH(p[0], p[1]) < 0.8) continue;
+    if (hasNav(Math.floor(p[0] / CHUNK), Math.floor(p[1] / CHUNK)) && navBlocked(p[0], p[1])) continue;
+    if (avoid.some((s) => {
+      const lim = (s.kind === 'city' || s.kind === 'town' || s.kind === 'castle')
+        ? (s.S ? s.S * 1.42 + 50 : 110)
+        : s.kind === 'village' ? 45
+        : s.kind === 'bridge' ? s.r + 6
+        : Math.max((s.r || 18) + 12, 36);
+      return Math.hypot(s.x - p[0], s.z - p[1]) < lim;
+    })) continue;
     c.push([p[0], p[1]]);
   }
   return c.length ? c[Math.floor(Math.random() * c.length)] : W.playerSpawns[0];

@@ -1,14 +1,16 @@
-import { THREE, G, CITY_H, WATER, clamp, lerp, smooth, wrapA, dampA, damp, emitNoise, msg } from './core.js';
-import { camera, addLight, MATS, TEX, psx } from './gfx.js';
+import { THREE, G, WATER, clamp, lerp, smooth, wrapA, dampA, damp, emitNoise, msg } from './core.js';
+import { camera, addLight, TEX, psx } from './gfx.js';
 import { W, groundH, terrainH, surfaceH, floorAt, moveCircle, rayCast, losClear, sameRealm, isIndoor, supportAt, ceilingAt, riverFlow, inCaveAt, caveRay, caveFloorAt, caveSdfAt } from './world.js';
-import { Rig, HAT_PART, stepRate, locomotion, CLIPS, kf, layer, deg, strafe, rollPose, backstepPose, hitPose, deathPose, guardBreakPose, landPose, READY, REST_ROLL, clipRoll, plantFeet } from './rig.js';
-import { launch, aimPoint, solveDir, bowMesh } from './ranged.js';
-import { outfitParts, cloakStandoff, garmentPad } from './outfit.js';
-import { ITEMS, mkItem, itemMesh, addTo, itemWeight, slotFor, wornBag, wornQuiver, backSurface } from './items.js';
+import { Rig, HAT_PART, stepRate, locomotion, CLIPS, kf, layer, deg, strafe, rollPose, backstepPose, hitPose, deathPose, guardBreakPose, landPose, REST_ROLL, clipRoll, plantFeet } from './rig.js';
+import { armorSpec } from './rig_defs.js';
+import { launch, aimPoint, solveDir, bowMesh, GRAV } from './ranged.js';
+import { cloakStandoff, garmentPad } from './outfit.js';
+import { ITEMS, mkItem, itemMesh, addTo, itemWeight, wornBag, wornQuiver, backSurface } from './items.js';
 import { sfx } from './audio.js';
 import { heldMesh, seatHeld, seatShield, heldTick, STYLE_CLIPS, READY2, BOW_REST } from './arms.js';
 import { capeStep, capeWake } from './cape.js';
 import { hairStep, hairWake } from './hair.js';
+import { clearWeb } from './monsters_lib.js';
 
 const FISTS = { name: 'Fists', dmg: 7, reach: 1.25, arc: 90, spd: 1.25, stam: 8, poise: 5, style: 'fist', bs: 2.0 };
 const v3 = new THREE.Vector3(), qTmp = new THREE.Quaternion();
@@ -19,14 +21,17 @@ export const P = {
   bleed: 0, fever: 0, regen: 0, sick: 0,
   crouch: false, crouchK: 0, blocking: false, sprinting: false,
   state: 'move', stT: 0, act: null, queue: null, lock: null, combo: 0,
-  eq: { head: null, body: null, legs: null, feet: null, cloak: null, back: null, main: null, off: null, main2: null, off2: null, neck: null, ring1: null, ring2: null },   // main2/off2: the spare loadout hot: [null, null, null, null, null],
-  torchLit: false, phase: 0, animSpeed: 0, actW: 0, lastPose: {}, dead: false, inBoss: false, indoor: false,
-  coughT: 60, stepT: 0, noiseT: 0, survT: 0, vy: 0, air: false, airK: 0, airT: 0,
+  eq: { head: null, body: null, legs: null, feet: null, cloak: null, back: null, main: null, off: null, main2: null, off2: null, neck: null, ring1: null, ring2: null },   // main2/off2: the spare loadout
+  hot: [null, null, null, null, null],
+  torchLit: false, phase: 0, animSpeed: 0, dead: false, inBoss: false, indoor: false,
+  coughT: 60, stepT: 0, noiseT: 0, vy: 0, air: false, airK: 0, airT: 0,
 };
 G.player = P;
 export const CAM = { yaw: 0, pitch: 0.28, dist: 4.4, cd: 4.4, pivot: new THREE.Vector3(), look: new THREE.Vector3(), shake: 0 };
 
+let bonusesCache = null, bonusesDirty = true;
 export function bonuses() {
+  if (!bonusesDirty && bonusesCache) return bonusesCache;
   const b = {
     maxHp: 0, maxSt: 0, hpRegen: 0, stRegen: 0, healMul: 0, armor: 0, poise: 0, blockStab: 0,
     dmgMul: 0, rangedDmgMul: 0, rangedSpdMul: 0, critChance: 0, backstabMul: 0, atkSpdMul: 0,
@@ -55,11 +60,14 @@ export function bonuses() {
   b.moveSpdMul = Math.min(0.35, b.moveSpdMul);
   b.atkSpdMul = Math.min(0.35, b.atkSpdMul);
   b.iframeBonus = Math.min(0.22, b.iframeBonus);
+  bonusesCache = b;
+  bonusesDirty = false;
   return b;
 }
 G.bonuses = bonuses;
 export function carryCap() { return Infinity; }
 export function syncEquipStats(preserveHp = false) {
+  bonusesDirty = true;
   const b = bonuses();
   P.maxHp = 100 + b.maxHp;
   P.maxSt = 100 + b.maxSt;
@@ -68,6 +76,16 @@ export function syncEquipStats(preserveHp = false) {
     P.st = Math.min(P.st, P.maxSt);
   }
   syncLight();
+}
+export function onMainEquipChanged() {
+  P.draw = 0;
+  P.aiming = false;
+  if (P.state === 'attack' || P.state === 'reload') {
+    P.state = P.air ? 'jump' : 'move';
+    P.stT = 0;
+    P.act = null;
+    P.queue = null;
+  }
 }
 const pNoise = (x, z, r, src) => emitNoise(x, z, r * (1 + bonuses().noiseMul), src, P.y, P.inCave);
 
@@ -145,7 +163,7 @@ export function dressPlayer(r = rig, eq = P.eq) {
   const L = lookColors(r.look || P.look), SKIN = L.skin, female = (r.look || P.look).sex === 'f';
   const body = col(eq.body, female ? [0.82, 0.78, 0.68] : SKIN), legs = col(eq.legs, [0.75, 0.7, 0.6]);
   const ck = eq.cloak && ITEMS[eq.cloak.t];
-  r.paint({ ...L, body, arms: eq.body || female ? body : SKIN, fore: eq.body && ['mail', 'brigandine', 'gambeson', 'robe', 'chainshirt', 'lightplate', 'heavyplate'].includes(eq.body.t) ? body : SKIN, legs, legs2: legs, feet: col(eq.feet, SKIN), hood: eq.head && HAT_PART[eq.head.t] ? ITEMS[eq.head.t].col : undefined, cloak: ck?.col, cloak2: ck?.col2 });
+  r.paint({ ...L, body, arms: eq.body || female ? body : SKIN, fore: armorSpec(eq.body?.t).longSleeve ? body : SKIN, legs, legs2: legs, feet: col(eq.feet, SKIN), hood: eq.head && HAT_PART[eq.head.t] ? ITEMS[eq.head.t].col : undefined, cloak: ck?.col, cloak2: ck?.col2 });
   r.setOutfit({ eq });
   const att = (slot, it, bone, fn) => { if (!it) { r.attach(slot, null); return; } const m = itemMesh(it.t); fn(m); r.attach(slot, m, bone); };
   const md = eq.main && ITEMS[eq.main.t], rk = md?.ranged, two = !!md?.two;
@@ -157,12 +175,7 @@ export function dressPlayer(r = rig, eq = P.eq) {
     if (r === rig) { P.xbMesh = g; const bolt = itemMesh('bolt'); bolt.scale.setScalar(0.9); bolt.position.set(0, 0.05, 0.12); bolt.name = 'bolt'; m.add(bolt); }
   }
   else if (eq.main) {
-    let raw;
-    if (eq.main.t === 'greatflail') {
-      raw = new THREE.Group(); const pv = new THREE.Group(); pv.position.z = 0.52;
-      pv.add(itemMesh('greatflail_chain')); raw.add(itemMesh('greatflail_haft'), pv); raw.userData.pivot = pv;
-    } else raw = heldMesh(eq.main.t);
-    const m = seatHeld(raw, eq.main.t, r); r.attach('main', m, 'rHand'); if (r === rig) P.meleeMesh = m;
+    const m = seatHeld(heldMesh(eq.main.t), eq.main.t, r); r.attach('main', m, 'rHand'); if (r === rig) P.meleeMesh = m;
   } else r.attach('main', null);
   // the bag on the back sits on any cloak; a shield slung on the back goes over both
   const so = cloakStandoff(eq), bag = eq.back && ITEMS[eq.back.t] ? wornBag(r, eq.back.t, so, garmentPad(eq)) : null;
@@ -195,6 +208,7 @@ export function startKit() {
   syncEquipStats();
 }
 export function spawnPlayer(at) {
+  bonusesDirty = true;
   const sp = at || W.playerSpawns[Math.floor(Math.random() * W.playerSpawns.length)];
   P.pos.set(sp[0], 0, sp[1]);
   if (sp && sp.length >= 3 && Number.isFinite(sp[2])) {
@@ -204,9 +218,21 @@ export function spawnPlayer(at) {
     P.y = groundH(sp[0], sp[1]);
   }
   P.pos.y = P.y;
-  P.hp = P.maxHp; P.st = P.maxSt; P.bleed = 0; P.fever = 0; P.regen = 0; P.sick = 0;
-  P.state = 'move'; P.stT = 0; P.dead = false; P.lock = null; P.air = false; P.vy = 0; P.queue = null; P.draw = 0; P.aiming = false; P.torchLit = false; P.crouch = false; P.inBoss = false;
-  P.yaw = Math.atan2(-sp[0], -sp[1]); CAM.yaw = P.yaw + Math.PI; CAM.pitch = 0.25; CAM.pivot.set(P.pos.x, P.y + 1.55, P.pos.z);
+  P.vel.x = 0; P.vel.z = 0;
+  P.hp = P.maxHp; P.st = P.maxSt; P.stDelay = 0; P.bleed = 0; P.fever = 0; P.regen = 0; P.sick = 0;
+  P.state = 'move'; P.stT = 0; P.act = null; P.buff = null; P.combo = 0; P.lastAtkEnd = -9; P.lastShot = 0; P.recoil = 0; P.throwT = null; P.drownT = 0;
+  P.useT = 0; P.useDur = 0; P.useDone = false; P.useFn = null; P.useClip = null;
+  P.dead = false; P.lock = null; P.air = false; P.vy = 0; P.airK = 0; P.airKv = 0; P.airT = 0; P.airVy = 0;
+  P.queue = null; P.draw = 0; P.aiming = false; P.aimK = 0; P.torchLit = false; P.blocking = false; P.sprinting = false;
+  P.crouch = false; P.crouchK = 0; P.crouchKv = 0; P.sprintK = 0; P.runK = 0; P.runKv = 0; P.animSpeed = 0; P.stepT = 0; P.noiseT = 0;
+  P.gripK = P.eq.main && ITEMS[P.eq.main.t]?.two ? 1 : 0;
+  P.inBoss = false; P.inCave = inCaveAt(P.pos.x, P.pos.z, P.y); G.inCave = P.inCave;
+  P.indoor = P.inCave || isIndoor(P.pos.x, P.pos.z, P.y + 1); P.wading = false;
+  P.yaw = Math.atan2(-sp[0], -sp[1]);
+  CAM.yaw = P.yaw + Math.PI; CAM.pitch = 0.25; CAM.shake = 0; CAM.cavePitchOff = 0; CAM.yawTarget = undefined; CAM.cd = CAM.dist;
+  CAM.pivot.set(P.pos.x, P.y + 1.55, P.pos.z);
+  poseKey = ''; blendT = 9;
+  clearWeb();
   dressPlayer();
 }
 
@@ -253,7 +279,7 @@ function skillOf() {
   return { slash: 'lunge', blunt: 'slam', great: 'whirl', greataxe: 'whirl', greatclub: 'slam', pole: 'reap', pike: 'charge', staff: 'whirl', flail: 'whirl' }[w.style] || 'lunge';
 }
 function startSkill() {
-  const k = skillOf(); if (!k) { msg('No skill with this weapon'); return true; }
+  const k = skillOf(); if (!k) { msg('No skill with this weapon'); return false; }
   const S = SKILLS[k], w = weapon(), b = bonuses();
   if (P.st <= 0) return false;
   const sc = STYLE_CLIPS[w.style];
@@ -318,29 +344,32 @@ export function hurtPlayer(dmg, src, o = {}) {
   const b = bonuses();
   const dx = src.x - P.pos.x, dz = src.z - P.pos.z; const ang = Math.abs(wrapA(Math.atan2(dx, dz) - P.yaw));
   if (P.blocking && ang < 1.35 && !o.unblockable) {
-    const wd = P.eq.main && ITEMS[P.eq.main.t], off = P.eq.off && !wd?.two ? ITEMS[P.eq.off.t] : null;
-    const hasOffBlock = off && off.block != null;
-    let block = hasOffBlock ? off.block : wd ? wd.guard?.[0] ?? 0.45 : 0.15;
-    const stab = (hasOffBlock ? (off.stab ?? 5) : wd ? wd.guard?.[1] ?? 22 : 5) + b.blockStab;
+    const wd = P.eq.main && ITEMS[P.eq.main.t], offIt = P.eq.off && !wd?.two ? P.eq.off : null, off = offIt ? ITEMS[offIt.t] : null;
+    const hasOffBlock = !!(off && off.block != null);
+    const shCf = hasOffBlock ? 0.65 + 0.35 * (offIt.cond ?? 100) / 100 : 1;
+    let block = hasOffBlock ? off.block * shCf : wd ? wd.guard?.[0] ?? 0.45 : 0.15;
+    if (o.over) block *= 0.3;
+    const stab = (hasOffBlock ? (off.stab ?? 5) * shCf : wd ? wd.guard?.[1] ?? 22 : 5) + b.blockStab;
+    const stabMul = Math.max(0.18, 1.55 - stab / 70);
     if (o.dragonfire) {
       const fireWard = !!(off && off.fireBlock);
       if (fireWard) {
-        P.st -= (dmg * (1.55 - stab / 70) + 4) * 0.35; P.stDelay = 0.9;
+        P.st -= (dmg * stabMul + 4) * 0.35; P.stDelay = 0.9;
         sfx.clang(); CAM.shake = 0.12;
         G.sparks?.(P.pos.x, P.y + 1.2, P.pos.z, 10);
-        if (hasOffBlock) P.eq.off.cond = Math.max(0, P.eq.off.cond - 0.25 * WEAR * (1 + b.wearMul));
+        if (hasOffBlock) offIt.cond = Math.max(0, offIt.cond - 0.25 * WEAR * (1 + b.wearMul));
         if (P.st < 0) { P.st = 0; P.state = 'guardbreak'; P.stT = 0; P.act = { dur: 1.0 }; P.blocking = false; applyDamage(dmg * 0.6, o); msg('Guard broken', '#d9963f'); return 'break'; }
-        applyDamage(dmg * 0.04, o, true);
+        applyDamage(dmg * 0.04, o, { blocked: true });
         knock(-dx, -dz, 0.12);
         return 'block';
       }
       block = Math.min(block, 0.25);
     }
-    P.st -= dmg * (1.55 - stab / 70) + 4; P.stDelay = 0.9;
+    P.st -= dmg * stabMul + 4; P.stDelay = 0.9;
     sfx.clang(); CAM.shake = 0.15;
-    if (hasOffBlock) P.eq.off.cond = Math.max(0, P.eq.off.cond - 0.4 * WEAR * (1 + b.wearMul));
+    if (hasOffBlock) offIt.cond = Math.max(0, offIt.cond - 0.4 * WEAR * (1 + b.wearMul));
     if (P.st < 0) { P.st = 0; P.state = 'guardbreak'; P.stT = 0; P.act = { dur: 1.0 }; P.blocking = false; applyDamage(dmg * 0.6, o); msg('Guard broken', '#d9963f'); return 'break'; }
-    applyDamage(dmg * (1 - block), o, true);
+    applyDamage(dmg * (1 - block), o, { blocked: true });
     knock(-dx, -dz, 0.25);
     return 'block';
   }
@@ -354,14 +383,20 @@ export function hurtPlayer(dmg, src, o = {}) {
   return 'hit';
 }
 function knock(dx, dz, amt) { const l = Math.hypot(dx, dz) || 1; P.vel.x += dx / l * amt * 6; P.vel.z += dz / l * amt * 6; }
-function applyDamage(dmg, o, blocked) {
-  const a = armor(), b = bonuses(); const red = blocked ? 1 : 1 - a / (a + 55);
+function applyDamage(dmg, o = {}, opts = false) {
+  const blocked = typeof opts === 'boolean' ? opts : !!opts?.blocked;
+  const trueDmg = typeof opts === 'object' && !!opts?.trueDmg;
+  const a = armor(), b = bonuses(); const red = trueDmg ? 1 : 1 - a / (a + 55);
   let d = dmg * red;
   if (o.fire && b.fireRes > 0) d *= (1 - b.fireRes);
-  P.hp -= d; G.hurtFlash = Math.min(1, (G.hurtFlash || 0) + d / 25); CAM.shake = Math.max(CAM.shake, 0.12 + d / 120);
-  if (d >= 0.5 && G.dmgNum) G.dmgNum(P.pos.x, P.y + 1.95, P.pos.z, String(Math.round(d)), blocked ? 'block' : 'hurt');
-  sfx.hurt();
-  if (!blocked) {
+  P.hp -= d;
+  if (d >= 0.5) {
+    G.hurtFlash = Math.min(1, (G.hurtFlash || 0) + d / 25);
+    CAM.shake = Math.max(CAM.shake, 0.12 + d / 120);
+    if (G.dmgNum) G.dmgNum(P.pos.x, P.y + 1.95, P.pos.z, String(Math.round(d)), blocked ? 'block' : 'hurt');
+    sfx.hurt();
+  }
+  if (!blocked && !trueDmg) {
     for (const k of ['body', 'head', 'legs']) if (P.eq[k]) P.eq[k].cond = Math.max(0, P.eq[k].cond - 1.2 * WEAR * (1 + b.wearMul));
     if (o.bleed !== 0 && Math.random() < (o.bleed ?? 0.32) * (1 - Math.min(0.7, a / 45)) * (1 - b.bleedRes)) { P.bleed = Math.min(3, P.bleed + 1); msg('You are bleeding', '#cc4d33'); }
     if (o.infect && !P.fever && Math.random() < o.infect * (1 - b.feverRes)) { P.fever = 1; msg('The wound festers. Rot-fever.', '#9bbf6a'); }
@@ -378,28 +413,34 @@ function die() {
 function swingHits() {
   const w = weapon(), a = P.act, heavy = a.heavy, b = bonuses();
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
-  const list = G.targets();
-  for (const z of list) {
-    if (z.dead || a.hit.has(z)) continue;
+  const S = a.skill, arc = S && S.arc ? S.arc : w.arc;
+  const reach = w.reach * (heavy ? 1.08 : 1) * (S && S.reach || 1);
+  const bestByRoot = new Map();
+  for (const z of G.targets()) {
+    const root = z.d || z;
+    if (z.dead || root.dead || a.hit.has(root)) continue;
     const dx = z.pos.x - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz);
-    const S = a.skill, arc = S && S.arc ? S.arc : w.arc;
-    if (d - z.rad > w.reach * (heavy ? 1.08 : 1) * (S && S.reach || 1) || Math.abs(z.y - P.y) > 2) continue;
+    if (d - z.rad > reach || Math.abs(z.y - P.y) > 2) continue;
     const ang = Math.acos(clamp((dx * fx + dz * fz) / (d || 1), -1, 1));
     if (arc < 360 && ang > (arc / 2) * Math.PI / 180 + (d < 0.9 ? 0.8 : 0.1)) continue;
-    if (rayCast(P.pos.x, P.y + 1.2, P.pos.z, z.pos.x, z.y + 1.2, z.pos.z) < 0.95) continue;
-    a.hit.add(z);
+    if (!losClear(P.pos.x, P.y + 1.2, P.pos.z, z.pos.x, z.y + 1.2, z.pos.z)) continue;
+    const prev = bestByRoot.get(root);
+    if (!prev || (z.mul ?? 1) > (prev.z.mul ?? 1)) bestByRoot.set(root, { z, dx, dz });
+  }
+  for (const [root, { z, dx, dz }] of bestByRoot) {
+    a.hit.add(root);
     const cf = P.eq.main ? 0.55 + 0.45 * P.eq.main.cond / 100 : 1;
     let dmg = w.dmg * cf * (heavy ? 1.55 : 1) * (a.air ? 1.15 : 1) * (S ? S.dmg || 1 : 1) * (P.buff && G.t < P.buff.until ? P.buff.dmg : 1) * (1 + b.dmgMul) * (0.92 + Math.random() * 0.16);
     let poise = w.poise * (heavy ? 2.3 : 1) * (S ? S.poise || 1 : 1) * (1 + b.poiseDmgMul);
     const behind = Math.abs(wrapA(Math.atan2(-dx, -dz) - z.yaw)) > 2.0;
-    const back = !z.alert && behind && z.type !== 'boss';
+    const back = !z.alert && behind && z.type !== 'boss' && root.type !== 'boss';
     if (back) { dmg *= (w.bs || 2.4) * 1.25 * (1 + b.backstabMul); poise *= 3; }
     const crit = b.critChance > 0 && Math.random() < b.critChance;
     if (crit) { dmg *= 1.65; poise *= 1.3; G.sparks && G.sparks(z.pos.x, z.y + 1.2 * (z.rig?.scale || 1), z.pos.z, 10); }
-    const wasDead = z.dead;
+    const wasDead = root.dead;
     z.takeHit(dmg, poise, P.pos, { heavy: heavy || !!(S && S.poise >= 2), back, crit, ap: w.ap, over: w.over });
     if (b.lifeSteal > 0) P.hp = Math.min(P.maxHp, P.hp + b.lifeSteal);
-    if (!wasDead && z.dead && b.killHeal > 0) P.hp = Math.min(P.maxHp, P.hp + b.killHeal);
+    if (!wasDead && root.dead && b.killHeal > 0) P.hp = Math.min(P.maxHp, P.hp + b.killHeal);
     if (P.eq.main) P.eq.main.cond = Math.max(0, P.eq.main.cond - (heavy ? 0.9 : 0.5) * WEAPON_WEAR * (1 + b.wearMul));
     const isColossal = w.style === 'great' || w.style === 'greataxe' || w.style === 'greatclub';
     CAM.shake = Math.max(CAM.shake, heavy ? (isColossal ? 0.24 : 0.18) : (isColossal ? 0.12 : 0.08)); G.hitStop = heavy ? (isColossal ? 0.095 : 0.07) : (isColossal ? 0.06 : 0.045);
@@ -421,20 +462,28 @@ function closeAhead() {
 // a ground slam: everything close by, all the way round, is struck and thrown off its feet
 function slamHits(S) {
   const w = weapon(), a = P.act, b = bonuses();
+  const bestByRoot = new Map();
   for (const z of G.targets()) {
-    if (z.dead || a.hit.has(z)) continue;
+    const root = z.d || z;
+    if (z.dead || root.dead || a.hit.has(root)) continue;
     const dx = z.pos.x - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz);
     if (d - z.rad > S.aoe || Math.abs(z.y - P.y) > 2) continue;
-    a.hit.add(z);
+    if (!losClear(P.pos.x, P.y + 1.2, P.pos.z, z.pos.x, z.y + 1.2, z.pos.z)) continue;
+    const prev = bestByRoot.get(root);
+    if (!prev || (z.mul ?? 1) > (prev.z.mul ?? 1)) bestByRoot.set(root, { z, d });
+  }
+  const cf = P.eq.main ? 0.55 + 0.45 * P.eq.main.cond / 100 : 1;
+  for (const [root, { z, d }] of bestByRoot) {
+    a.hit.add(root);
     const fall = 1 - 0.4 * clamp(d / S.aoe, 0, 1);
-    let dmg = w.dmg * S.dmg * fall * (P.buff && G.t < P.buff.until ? P.buff.dmg : 1) * (1 + b.dmgMul) * (0.92 + Math.random() * 0.16);
+    let dmg = w.dmg * cf * S.dmg * fall * (P.buff && G.t < P.buff.until ? P.buff.dmg : 1) * (1 + b.dmgMul) * (0.92 + Math.random() * 0.16);
     let poise = w.poise * S.poise * 2.3 * (1 + b.poiseDmgMul);
     const crit = b.critChance > 0 && Math.random() < b.critChance;
     if (crit) { dmg *= 1.65; poise *= 1.3; G.sparks && G.sparks(z.pos.x, z.y + 1.2 * (z.rig?.scale || 1), z.pos.z, 10); }
-    const wasDead = z.dead;
+    const wasDead = root.dead;
     z.takeHit(dmg, poise, P.pos, { heavy: true, crit, ap: w.ap, over: w.over });
     if (b.lifeSteal > 0) P.hp = Math.min(P.maxHp, P.hp + b.lifeSteal);
-    if (!wasDead && z.dead && b.killHeal > 0) P.hp = Math.min(P.maxHp, P.hp + b.killHeal);
+    if (!wasDead && root.dead && b.killHeal > 0) P.hp = Math.min(P.maxHp, P.hp + b.killHeal);
   }
   if (P.eq.main) P.eq.main.cond = Math.max(0, P.eq.main.cond - 1.2 * WEAPON_WEAR * (1 + b.wearMul));
   sfx.slam(); CAM.shake = Math.max(CAM.shake, 0.35); G.hitStop = 0.08; pNoise(P.pos.x, P.pos.z, 22);
@@ -450,14 +499,15 @@ function enterSwim() {
 }
 
 // ---------------- per-frame update ----------------
-const tmpP = {};
 export function updatePlayer(dt) {
   const I = G.input, w = weapon();
   P.stT += dt;
   if (P.state !== 'move') { P.draw = 0; P.aiming = false; }
   if (I.pressed.has('lock')) toggleLock();
   if (I.pressed.has('lockNext')) switchLock(1); if (I.pressed.has('lockPrev')) switchLock(-1);
-  if (P.lock && (P.lock.dead || P.lock.pos.distanceTo(P.pos) > 24)) P.lock = null;
+  if (P.lock && (P.lock.dead || (P.lock.type === 'boss' && !P.lock.active)
+    || Math.hypot(P.lock.pos.x - P.pos.x, P.lock.pos.z - P.pos.z) > 24
+    || !sameRealm(P.pos.x, P.y, P.pos.z, P.lock.pos.x, P.lock.y, P.lock.pos.z, P.lock.alt !== undefined ? 28 : 14))) P.lock = null;
   if (I.pressed.has('crouch') && !P.dead) P.crouch = !P.crouch;
   if (I.pressed.has('crouchOn') && !P.dead) P.crouch = true; if (I.pressed.has('crouchOff')) P.crouch = false;   // held on a pad
   if (I.pressed.has('torch')) toggleTorch();
@@ -481,6 +531,7 @@ export function updatePlayer(dt) {
   if (st === 'move' || st === 'use') {
     const using = st === 'use';
     const rd = rangedDef();
+    if (!rd || rd.ranged !== 'bow') P.draw = 0;
     P.aiming = !!rd && !using && I.held.block && !P.dead && !P.air;
     P.blocking = !using && I.held.block && !P.dead && !rd;
     if (rd) rangedInput(rd, I, dt, using);
@@ -493,15 +544,14 @@ export function updatePlayer(dt) {
     face = P.aiming || P.draw > 0 ? CAM.yaw + Math.PI : P.lock && !P.sprinting ? Math.atan2(P.lock.pos.x - P.pos.x, P.lock.pos.z - P.pos.z) : md ? Math.atan2(md.x, md.z) : null;
     const tv = md ? { x: md.x * speed, z: md.z * speed } : { x: 0, z: 0 };
     P.vel.x = damp(P.vel.x, tv.x, 11, dt); P.vel.z = damp(P.vel.z, tv.z, 11, dt);
-    if (P.yawHold !== undefined) face = P.yawHold;
     if (face !== null) P.yaw = dampA(P.yaw, face, P.aiming ? 22 : P.lock ? 12 : 13, dt);
     if (!using && P.queue) {
       const q = P.queue.a;
       if (P.air) { /* wait for the ground */ }
       else if (q === 'jump') { if (startJump()) P.queue = null; }
       else if (q === 'roll' && startRoll()) P.queue = null;
-      else if ((q === 'light' || q === 'heavy') && P.st > 0) { if (startAttack(q === 'heavy')) P.queue = null; }
-      else if (q === 'skill' && P.st > 0) { if (startSkill()) P.queue = null; }
+      else if ((q === 'heavy' || (q === 'light' && !rd)) && P.st > 0) { if (startAttack(q === 'heavy')) P.queue = null; }
+      else if (q === 'skill' && P.st > 0) { if (startSkill() || !skillOf()) P.queue = null; }
       else if (q === 'interact') { P.queue = null; G.interact && G.interact(); }
       else if (q === 'throw') { P.queue = null; startThrow(); }
     }
@@ -544,17 +594,16 @@ export function updatePlayer(dt) {
       const gx = P.pos.x + Math.sin(P.yaw) * 1.55, gz = P.pos.z + Math.cos(P.yaw) * 1.55;
       G.dust && G.dust(gx, P.y, gz, 0.7 + amt * 4.2);
     }
-    if (T >= win[0] && T <= win[1] && !(S && S.roar)) swingHits();
+    if (T >= win[0] && T <= win[1] && !(S && (S.roar || S.aoe))) swingHits();
     // a roll cuts a swing off the moment it is pressed: a blow that has not landed yet never lands; the next swing waits
     const cancel = a.heavy ? 0.78 : 0.64;
     if (P.queue && P.queue.a === 'roll' && !P.air) { if (startRoll()) P.queue = null; }
     if (P.state === 'attack' && T > cancel && P.queue) {
       const q = P.queue.a;
       if (P.air) { /* no cancels mid-air */ }
-      else if (q === 'roll') { if (startRoll()) P.queue = null; }
       else if (q === 'jump') { if (startJump()) P.queue = null; }
       else if (q === 'heavy' || (q === 'light' && !rangedDef())) { if (P.st > 0 && startAttack(q === 'heavy')) P.queue = null; }
-      else if (q === 'skill' && !S) { if (P.st > 0 && startSkill()) P.queue = null; }
+      else if (q === 'skill' && !S) { if (P.st > 0 && (startSkill() || !skillOf())) P.queue = null; }
     }
     if (P.state === 'attack' && P.stT >= a.dur && a.chain > 1 && !P.air) { P.stT = 0; a.chain--; a.hit = new Set(); a.swung = false; P.combo++; a.name = attackClip(false); a.clip = CLIPS[a.name]; a.dur = a.clip.dur / weapon().spd / (S.speed || 1) / (1 + bonuses().atkSpdMul); }
     else if (P.state === 'attack' && P.stT >= a.dur) { P.state = P.air ? 'jump' : 'move'; P.lastAtkEnd = G.t; }
@@ -562,10 +611,14 @@ export function updatePlayer(dt) {
     const a = P.act; const t = T;
     const sp = (a.heavyLoad ? 5.2 : 7.6) * Math.pow(Math.max(0, 1 - t), 0.7) * smooth(0, 0.08, t);
     P.vel.x = a.dir.x * sp; P.vel.z = a.dir.z * sp;
-    if (t > 0.72 && P.queue && P.queue.a !== 'roll') { if (P.queue.a === 'light' || P.queue.a === 'heavy') { P.state = 'move'; startAttack(P.queue.a === 'heavy'); P.queue = null; } else if (P.queue.a === 'skill') { P.state = 'move'; startSkill(); P.queue = null; } }
+    if (!a.thudded && P.stT >= 0.25) { a.thudded = true; sfx.thud(0.5); }
+    if (t > 0.72 && P.queue && P.queue.a !== 'roll') {
+      const q = P.queue.a;
+      if (q === 'heavy' || (q === 'light' && !rangedDef())) { if (startAttack(q === 'heavy')) P.queue = null; }
+      else if (q === 'skill') { if (startSkill() || !skillOf()) P.queue = null; }
+    }
     if (P.state === 'roll' && t > 0.84 && P.queue && P.queue.a === 'roll') { if (startRoll()) P.queue = null; }
     else if (P.state === 'roll' && P.stT >= a.dur) P.state = 'move';
-    if (P.stT > 0.25 && P.stT < 0.3) sfx.thud(0.5);
   } else if (st === 'backstep') {
     const a = P.act, sp = 5.2 * Math.max(0, 1 - T);
     P.vel.x = a.dir.x * sp; P.vel.z = a.dir.z * sp;
@@ -576,7 +629,7 @@ export function updatePlayer(dt) {
   } else if (st === 'jump') {
     // limited air control; a press of attack in the air becomes a jump attack
     if (md) { P.vel.x = damp(P.vel.x, md.x * Math.max(3.2, Math.hypot(P.vel.x, P.vel.z)), 2.2, dt); P.vel.z = damp(P.vel.z, md.z * Math.max(3.2, Math.hypot(P.vel.x, P.vel.z)), 2.2, dt); P.yaw = dampA(P.yaw, Math.atan2(md.x, md.z), 5, dt); }
-    if (P.queue && (P.queue.a === 'light' || P.queue.a === 'heavy') && P.stT > 0.08 && P.st > 0) { startAttack(true); P.act.air = true; P.queue = null; }
+    if (P.queue && (P.queue.a === 'heavy' || (P.queue.a === 'light' && !rangedDef())) && P.stT > 0.08 && P.st > 0) { if (startAttack(true)) { P.act.air = true; P.queue = null; } }
     if (!P.air && P.stT > 0.05) { P.state = 'land'; P.stT = 0; P.act = { dur: 0.2 }; }
   } else if (st === 'land') {
     P.vel.x = damp(P.vel.x, 0, 7, dt); P.vel.z = damp(P.vel.z, 0, 7, dt);
@@ -585,7 +638,7 @@ export function updatePlayer(dt) {
     const sp = md ? 1.3 * md.mag : 0; P.vel.x = damp(P.vel.x, md ? md.x * sp : 0, 10, dt); P.vel.z = damp(P.vel.z, md ? md.z * sp : 0, 10, dt);
     if (md) P.yaw = dampA(P.yaw, Math.atan2(md.x, md.z), 8, dt);
     if (P.queue && P.queue.a === 'roll' && startRoll()) P.queue = null;
-    else if (P.stT >= P.act.dur) { if (P.eq.main && G.inv.takeOne('bolt')) { P.eq.main.loaded = true; sfx.thunk(); } P.state = 'move'; }
+    else if (P.stT >= P.act.dur) { if (P.eq.main && ITEMS[P.eq.main.t]?.ranged === 'xbow' && !P.eq.main.loaded && G.inv.takeOne('bolt')) { P.eq.main.loaded = true; sfx.thunk(); } P.state = 'move'; }
   } else if (st === 'throw') {
     P.vel.x = damp(P.vel.x, 0, 8, dt); P.vel.z = damp(P.vel.z, 0, 8, dt);
     P.yaw = dampA(P.yaw, P.lock ? Math.atan2(P.lock.pos.x - P.pos.x, P.lock.pos.z - P.pos.z) : CAM.yaw + Math.PI, 14, dt);
@@ -607,7 +660,7 @@ export function updatePlayer(dt) {
     P.vel.x = damp(P.vel.x, md ? md.x * speed : 0, 2.5, dt); P.vel.z = damp(P.vel.z, md ? md.z * speed : 0, 2.5, dt);
     if (md) P.yaw = dampA(P.yaw, Math.atan2(md.x, md.z), 4, dt);
     P.st -= (fast ? 14 : md ? 4.5 : 2) * dt; P.stDelay = 0.8; P.sprinting = !!fast;
-    if (P.st <= 0) { P.drownT = (P.drownT || 0) + dt; if (P.drownT > 1) { P.drownT = 0; applyDamage(6, { bleed: 0 }, true); msg('You are going under', '#7fb0d9'); } }
+    if (P.st <= 0) { P.drownT = (P.drownT || 0) + dt; if (P.drownT > 1) { P.drownT = 0; applyDamage(6, { bleed: 0 }, { trueDmg: true }); msg('You are going under', '#7fb0d9'); } }
     else P.drownT = 0;
     P.queue = null;
   }
@@ -647,7 +700,7 @@ export function updatePlayer(dt) {
     if (P.y <= sup && P.vy <= 0) {
       const impact = -P.vy; P.y = sup; P.vy = 0; P.air = false;
       sfx.thud(clamp(impact / 8, 0.3, 1)); pNoise(P.pos.x, P.pos.z, 6);
-      if (impact > 13 && !P.dead) { applyDamage((impact - 13) * 9 * (1 - bonuses().fallRes), { bleed: 0 }, true); msg('You land badly', '#d9963f'); }
+      if (impact > 13 && !P.dead) { applyDamage((impact - 13) * 9 * (1 - bonuses().fallRes), { bleed: 0 }, { trueDmg: true }); msg('You land badly', '#d9963f'); }
       if (P.state === 'move' && impact > 5) { P.state = 'land'; P.stT = 0; P.act = { dur: 0.16 }; }
     }
   } else if (sup < P.y - 0.55 && P.state !== 'fog') { P.air = true; P.vy = 0; P.airT = 0; }
@@ -747,7 +800,9 @@ function animate(dt, w) {
     if (hs > 0.5) strafe(base, clamp(Math.abs(rel) > Math.PI / 2 ? wrapA(rel + Math.PI) : rel, -1.1, 1.1));
   }
   const rd = rangedDef();
-  P.aimK = damp(P.aimK, (P.aiming || P.draw > 0 || (rd && P.state === 'move' && P.lastShot && G.t - P.lastShot < 0.5)) && P.state === 'move' ? 1 : 0, 12, dt);
+  const wantAim = (P.aiming || P.draw > 0 || (rd && P.state === 'move' && P.lastShot && G.t - P.lastShot < 0.5)) && P.state === 'move' ? 1 : 0;
+  P.aimK = damp(P.aimK, wantAim, 12, dt);
+  if (!wantAim && P.aimK < 0.002) P.aimK = 0;
   // a two-hander's guard over the walk and as the start/end base of attacks (so swings return cleanly to guard, not 1H hip carry)
   if (two && !rd && READY2[md.style] && (P.state === 'move' || P.state === 'attack') && !P.blocking) layer(base, base, READY2[md.style], 0.85);
   if (rd?.ranged === 'bow' && P.state === 'move' && P.aimK < 0.99) layer(base, base, BOW_REST, 1 - P.aimK);
@@ -833,6 +888,10 @@ function rangedInput(rd, I, dt, using) {
   if (rd.ranged === 'bow') {
     const press = P.queue && P.queue.a === 'light'; if (press) P.queue = null;
     if (I.held.fire && (P.draw > 0 || press)) {
+      if (P.st <= 0) {
+        if (P.draw > 0) { P.draw = 0; msg('Your arms shake and the arrow slips'); }
+        return;
+      }
       if (P.draw === 0) { if (!G.inv.countOf(rd.ammo)) { msg('No arrows'); return; } P.draw = 0.001; sfx.whoosh(0.25); }
       P.draw = Math.min(1, P.draw + (dt / rd.draw) * (1 + bonuses().rangedSpdMul));
       if (P.draw >= 1) { P.st -= 7 * dt; P.stDelay = 0.4; if (P.st <= 0) { P.draw = 0; msg('Your arms shake and the arrow slips'); } }
@@ -849,9 +908,10 @@ function startReload(rd) {
   P.state = 'reload'; P.stT = 0; P.act = { dur: rd.reload / (1 + bonuses().rangedSpdMul) }; P.lastShot = 0; sfx.whoosh(0.3);
 }
 function startThrow() {
+  const req = P.throwT; P.throwT = null;
   if (P.air || P.st <= 0) return false;
   // what to throw: the kind asked for, else knives, else javelins
-  const t = [P.throwT, 'throwknife', 'javelin'].find((k) => k && G.inv.countOf(k));
+  const t = [req, 'throwknife', 'javelin'].find((k) => k && G.inv.countOf(k));
   if (!t) { msg('Nothing to throw'); return false; }
   const jav = t === 'javelin';
   P.state = 'throw'; P.stT = 0; P.act = { dur: jav ? 0.7 : 0.55, thrown: false, t }; P.st -= jav ? 12 : 8; P.stDelay = 0.6; P.draw = 0;
@@ -866,10 +926,11 @@ function shoot(kind, d, power) {
   let to;
   if (P.lock && !P.aiming && !P.lock.dead) { const T = P.lock; to = new THREE.Vector3(T.pos.x, T.y + (T.numY ? T.numY * 0.6 : 1.25 * (T.rig?.scale || 1)), T.pos.z); }
   else to = aimPoint();
-  const speed = d.vel * (0.5 + 0.5 * power), dir = solveDir(fromV, to, speed);
+  const speed = d.vel * (0.5 + 0.5 * power), dir = solveDir(fromV, to, speed, GRAV * (kind === 'knife' ? 1.2 : 1));
   if (!P.aiming && !P.lock) { dir.x += (Math.random() - 0.5) * 0.06; dir.y += (Math.random() - 0.5) * 0.05; dir.z += (Math.random() - 0.5) * 0.06; dir.normalize(); }
   const b = bonuses();
-  launch(kind, fromV, dir, speed, d.rdmg * (kind === 'arrow' ? 0.35 + 0.65 * power : 1) * (1 + b.rangedDmgMul), { keep: kind === 'knife' ? 0.92 : kind === 'javelin' ? 0.85 : kind === 'bolt' ? 0.75 : 0.7, poise: kind === 'bolt' ? 34 : kind === 'javelin' ? 28 : kind === 'knife' ? 8 : 16 * power, from: P.pos.clone() });
+  const cf = !th && P.eq.main ? 0.65 + 0.35 * (P.eq.main.cond ?? 100) / 100 : 1;
+  launch(kind, fromV, dir, speed, d.rdmg * cf * (kind === 'arrow' ? 0.35 + 0.65 * power : 1) * (1 + b.rangedDmgMul), { keep: kind === 'knife' ? 0.92 : kind === 'javelin' ? 0.85 : kind === 'bolt' ? 0.75 : 0.7, poise: kind === 'bolt' ? 34 : kind === 'javelin' ? 28 : kind === 'knife' ? 8 : 16 * power, from: P.pos.clone() });
   if (th) sfx.swing(kind === 'javelin' ? 0.8 : 0.6); else sfx.twang();
   pNoise(P.pos.x, P.pos.z, kind === 'bolt' ? 6 : 4);
   if (!th && P.eq.main) P.eq.main.cond = Math.max(0, P.eq.main.cond - 0.15 * WEAPON_WEAR * (1 + b.wearMul));
@@ -895,13 +956,14 @@ function candidates() {
   return out;
 }
 function toggleLock() {
+  if (P.dead) return;
   if (P.lock) { P.lock = null; return; }
   const c = candidates().sort((a, b) => a.score - b.score);
   if (c.length) { P.lock = c[0].z; sfx.lock(); }
   else { CAM.yawTarget = P.yaw + Math.PI; }
 }
 function switchLock(dir) {
-  if (!P.lock) return;
+  if (P.dead || !P.lock) return;
   const c = candidates().filter((e) => e.z !== P.lock).filter((e) => Math.sign(e.ang) === -dir || Math.abs(e.ang) < 0.05).sort((a, b) => Math.abs(a.ang) - Math.abs(b.ang));
   if (c.length) { P.lock = c[0].z; sfx.lock(); }
 }
@@ -916,20 +978,25 @@ G.useShortcut = (node) => {
   sfx.clang(); sfx.whoosh(0.55);
   if (fade) fade.style.opacity = '1';
   setTimeout(() => {
-    if (!P.dead) {
-      P.pos.set(dst.x, dst.y, dst.z);
-      P.y = dst.y; P.vel.x = P.vel.z = 0; P.vy = 0; P.air = false; P.airT = 0;
-      P.lock = null; P.state = 'move'; P.stT = 0; P.blocking = false; P.aiming = false;
-      P.yaw = dst.yaw;
-      CAM.yaw = dst.yaw + Math.PI;
-      CAM.pivot.set(dst.x, dst.y + 1.55, dst.z);
-      if (rig) { capeWake(rig); hairWake(rig); }
-      if (dst.destName) msg(dst.destName, '#e8c66a');
+    if (G.mode !== 'play' || P.dead) {
+      if (fade) fade.style.opacity = '0';
+      scBusy = false;
+      return;
     }
+    P.pos.set(dst.x, dst.y, dst.z);
+    P.y = dst.y; P.vel.x = P.vel.z = 0; P.vy = 0; P.air = false; P.airT = 0;
+    P.lock = null; P.state = 'move'; P.stT = 0; P.blocking = false; P.aiming = false; P.draw = 0; P.queue = null; P.act = null;
+    clearWeb();
+    P.yaw = dst.yaw;
+    CAM.yaw = dst.yaw + Math.PI;
+    CAM.pivot.set(dst.x, dst.y + 1.55, dst.z);
+    if (rig) { capeWake(rig); hairWake(rig); }
+    if (dst.destName) msg(dst.destName, '#e8c66a');
     setTimeout(() => { if (fade) fade.style.opacity = '0'; scBusy = false; }, 90);
   }, 170);
 };
 function toggleTorch() {
+  if (P.dead) return;
   if (P.state === 'swim') { msg('Not while swimming'); return; }
   const it = P.eq.off;
   if (!isLight(it)) {
@@ -1032,7 +1099,7 @@ export function updateCamera(dt) {
       camera.position.lerp(CAM.pivot, 0.35);
     }
   }
-  if (P.lock && !P.dead) { camTmp.set(P.lock.pos.x, P.lock.y + (P.lock.type === 'boss' ? 1.8 : 1.1), P.lock.pos.z); CAM.look.lerpVectors(CAM.pivot, camTmp, 0.35); }
+  if (P.lock && !P.dead && !P.aiming) { camTmp.set(P.lock.pos.x, P.lock.y + (P.lock.lockY ?? (P.lock.type === 'boss' ? 1.8 : 1.1)), P.lock.pos.z); CAM.look.lerpVectors(CAM.pivot, camTmp, 0.35); }
   else CAM.look.copy(CAM.pivot);
   if (CAM.shake > 0) {
     CAM.shake = Math.max(0, CAM.shake - dt * 1.2);
@@ -1073,14 +1140,14 @@ export function previewTick(dt, x, y, z, yaw) {
   rig.root.visible = true; animate(dt, weapon());
 }
 export function startUse(it, fn, kind = 'use') {
-  if (P.dead || !(P.state === 'move')) return false;
+  if (P.dead || P.air || P.state !== 'move') return false;
   P.state = 'use'; P.stT = 0; P.useT = 0; P.useDone = false; P.useFn = fn; P.useClip = kind === 'bandage' ? 'bandage' : 'use';
   P.useDur = kind === 'bandage' ? 2.6 : kind === 'drink' ? 1.4 : 1.6; P.act = { dur: P.useDur };
   return true;
 }
-export function cancelUse() { if (P.state === 'use') P.state = 'move'; }
 export function nearWater() {
-  const g = terrainH(P.pos.x, P.pos.z); if (g < WATER - 0.05) return 'river';
-  for (const o of W.inter) if (o.kind === 'well' && Math.hypot(o.x - P.pos.x, o.z - P.pos.z) < 2.6) return 'well';
+  const g = groundH(P.pos.x, P.pos.z, P.y);
+  if (g < WATER - 0.05 && Math.abs(P.y - WATER) < 1.3) return 'river';
+  for (const o of W.inter) if (o.kind === 'well' && Math.hypot(o.x - P.pos.x, o.z - P.pos.z) < 2.6 && Math.abs((o.y ?? groundH(o.x, o.z)) - P.y) < 2.2) return 'well';
   return null;
 }

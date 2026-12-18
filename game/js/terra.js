@@ -16,7 +16,6 @@ export function seedTerra(seed) {
 // a hash of integer coordinates and a salt, different for every world
 export const hs = (i, j, k = 0) => hash2((i * 73 + k * 1013 + T.sa) | 0, (j * 151 + k * 7919 + T.sb) | 0);
 export const seedOf = (i, j, k = 0) => Math.floor(hs(i, j, k) * 4294967295) >>> 0;
-export const regionOf = (x) => Math.floor(x / REGION);
 export const rkey = (i, j) => i + ',' + j;
 
 // ======================= biomes =======================
@@ -130,20 +129,25 @@ function creekCourse(r, start, dirAng, targetLen, box, target = null) {
   const pts = [[start[0], start[1]]];
   let x = start[0], z = start[1], ang = dirAng;
   const p1 = r() * 6.28, p2 = r() * 6.28, f1 = 0.18 + r() * 0.1, f2 = 0.48 + r() * 0.18;
-  const steps = Math.max(8, Math.round(targetLen / 8));
-  const m = 36;
+  const steps = Math.max(8, target ? Math.ceil(targetLen * 1.65 / 8) : Math.round(targetLen / 8));
+  const m = target ? 12 : 36;
+  let reached = false;
   for (let i = 0; i < steps; i++) {
     if (target) {
       const dx = target[0] - x, dz = target[1] - z, dist = Math.hypot(dx, dz);
-      if (dist < 10) { pts.push([target[0], target[1]]); break; }
+      if (dist <= 10) { pts.push([target[0], target[1]]); reached = true; break; }
       ang = Math.atan2(dz, dx) + (Math.sin(i * f1 + p1) * 0.55 + Math.sin(i * f2 + p2) * 0.25) * Math.min(1, dist / 90);
     } else {
       ang += (Math.sin(i * f1 + p1) * 0.22 + Math.sin(i * f2 + p2) * 0.12);
     }
     const nx = x + Math.cos(ang) * 8, nz = z + Math.sin(ang) * 8;
-    if (nx < box[0] + m || nx > box[2] - m || nz < box[1] + m || nz > box[3] - m) break;
+    if (nx < box[0] + m || nx > box[2] - m || nz < box[1] + m || nz > box[3] - m) {
+      if (target && Math.hypot(target[0] - x, target[1] - z) <= 24) { pts.push([target[0], target[1]]); reached = true; }
+      break;
+    }
     x = nx; z = nz; pts.push([x, z]);
   }
+  if (target && !reached && Math.hypot(target[0] - x, target[1] - z) <= 18) pts.push([target[0], target[1]]);
   return pts;
 }
 // smooth polynomial min for organic fusion of lake lobes/channels (zero sharp circle creases)
@@ -484,17 +488,26 @@ export function cutWater(x, z, h) {
   const c = cellAt(x, z);
   for (const s of c.s) {
     const a = s[0], b = s[1], w = s[2];
-    const d = segDist(x, z, a, b), hw = w / 2;
-    if (d < hw + 4) {
-      const dep = channelDepth(w);
-      h = Math.min(h, d < hw ? channelBed(d, hw, dep) : 0.12 + (d - hw) * 0.55);
+    const d = segDist(x, z, a, b), hw = w / 2, e = d - hw;
+    if (e < 14) {
+      if (e < 0) {
+        h = Math.min(h, channelBed(d, hw, channelDepth(w)));
+      } else {
+        const bH = 0.12 + e * 0.55;
+        h = Math.min(h, e < 4 ? bH : lerp(bH, h, smooth(4, 14, e)));
+      }
     }
   }
   for (const l of c.l) {
     const d = lakeDist(l, x, z);
-    if (d < 4) {
-      const rr = l.depthR || l.r, t = Math.max(0, 1 + d / rr), dep = lerp(1.2, 3.2, smooth(8, 34, rr));
-      h = Math.min(h, d < 0 ? -dep + (dep + 0.12) * t * t : 0.12 + d * 0.55);
+    if (d < 14) {
+      if (d < 0) {
+        const rr = l.depthR || l.r, t = Math.max(0, 1 + d / rr), dep = lerp(1.2, 3.2, smooth(8, 34, rr));
+        h = Math.min(h, -dep + (dep + 0.12) * t * t);
+      } else {
+        const bH = 0.12 + d * 0.55;
+        h = Math.min(h, d < 4 ? bH : lerp(bH, h, smooth(4, 14, d)));
+      }
     }
   }
   return h;
