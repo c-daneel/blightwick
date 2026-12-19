@@ -379,6 +379,7 @@ function fillSettings() {
   $('sShadow').value = String(s.shadows ?? 1);
   $('sAA').value = String(s.aa ?? 1);
   $('sGrass').value = String(s.grass ?? 1);
+  $('sAtmos').value = s.atmos || 'ashen';
   $('sWeather').value = String(s.weather ?? 1);
   $('sClouds').value = String(s.clouds ?? 1);
   $('sSens').value = s.sens;
@@ -386,13 +387,14 @@ function fillSettings() {
   $('sVol').value = s.vol;
   $('sTouch').value = s.touch ?? 'auto';
 }
-for (const id of ['sRes', 'sDyn', 'sShadow', 'sAA', 'sGrass', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol', 'sTouch']) $(id).addEventListener('input', () => {
+for (const id of ['sRes', 'sDyn', 'sShadow', 'sAA', 'sGrass', 'sAtmos', 'sWeather', 'sClouds', 'sSens', 'sInv', 'sVol', 'sTouch']) $(id).addEventListener('input', () => {
   const s = G.settings;
   s.scale = +$('sRes').value;
   s.dyn = +$('sDyn').value;
   s.shadows = +$('sShadow').value;
   s.aa = +$('sAA').value;
   s.grass = +$('sGrass').value;
+  s.atmos = $('sAtmos').value || 'ashen';
   s.weather = +$('sWeather').value;
   s.clouds = +$('sClouds').value;
   s.sens = +$('sSens').value;
@@ -1008,9 +1010,10 @@ async function boot() {
   const s = store.get(SET);
   if (s && s.v >= 3) Object.assign(G.settings, s);
   else {
-    if (s) { for (const k of ['sens', 'inv', 'vol']) if (k in s) G.settings[k] = s[k]; }
+    if (s) { for (const k of ['sens', 'inv', 'vol', 'atmos']) if (k in s) G.settings[k] = s[k]; }
     if (mobile) Object.assign(G.settings, { scale: 0.75, dyn: 1, shadows: 0, aa: 0, clouds: 0, grass: 1, weather: 1 });
   }
+  if (!['ashen', 'moor', 'dusk', 'soot', 'classic'].includes(G.settings.atmos)) G.settings.atmos = 'ashen';
   initTouch({ openBag: () => journal('inv'), openMap: () => journal('map'), openPause: () => pause(true), onResize: resize });
   initRenderer(canvas);
   // which graphics device the browser is drawing with: remote desktops and some laptops fall back to software

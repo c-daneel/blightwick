@@ -955,17 +955,32 @@ export function resize() {
 }
 export const renderScale = () => DYN.scale / Math.min(devicePixelRatio || 1, 2);   // share of native pixels
 
-// gameplay sets these; they drive the overlays and exposure
-const POST = { uRed: { value: 0 }, uFade: { value: 0 }, uDesat: { value: 0 }, uBloom: { value: 0 }, uExpo: { value: 1 } };
+// gameplay and atmosphere presets drive the overlays, grading, light boost, and exposure
+const DEFAULT_VIGN = 'radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.32) 100%)';
+const POST = {
+  uRed: { value: 0 }, uFade: { value: 0 }, uDesat: { value: 0 }, uBloom: { value: 0 }, uExpo: { value: 1 },
+  uAtmFilter: { value: '' }, uAtmVign: { value: DEFAULT_VIGN }, uLightBoost: { value: 1 },
+};
 export const postU = () => POST;
-let lastDesat = -1, lastRed = -1, lastFade = -1;
+let lastRed = -1, lastFilter = null, lastVign = null;
 function applyPost() {
   const r = Math.round(POST.uRed.value * 100) / 100, d = Math.round(POST.uDesat.value * 20) / 20;
   if (r !== lastRed) { overlay.style.opacity = String(Math.min(1, r * 2.2)); lastRed = r; }
   const f = Math.round(POST.uFade.value * 100) / 100;
-  if (d !== lastDesat || f !== lastFade) {
-    renderer.domElement.style.filter = d > 0 || f > 0 ? `grayscale(${d}) brightness(${1 - f})` : '';
-    lastDesat = d; lastFade = f;
+  const atmF = G.mode === 'create' ? '' : (POST.uAtmFilter.value || '');
+  const parts = [];
+  if (atmF) parts.push(atmF);
+  if (d > 0) parts.push(`grayscale(${d})`);
+  if (f > 0) parts.push(`brightness(${1 - f})`);
+  const flt = parts.join(' ');
+  if (flt !== lastFilter) {
+    renderer.domElement.style.filter = flt;
+    lastFilter = flt;
+  }
+  const vg = G.mode === 'create' ? DEFAULT_VIGN : (POST.uAtmVign.value || DEFAULT_VIGN);
+  if (vg !== lastVign && vign) {
+    vign.style.background = vg;
+    lastVign = vg;
   }
   renderer.toneMappingExposure = POST.uExpo.value;
 }
@@ -1116,9 +1131,10 @@ export function updateLights() {
     const e = i < n ? best[i] : null, p = PL[i];
     if (e) {
       const l = e; const f = l.flicker ? 0.82 + 0.18 * Math.sin(G.t * 13 + l.pos.x) * Math.sin(G.t * 7.3 + l.pos.z) : 1;
+      const boost = POST.uLightBoost.value || 1;
       U.uPL.value[i].set(l.pos.x, l.pos.y, l.pos.z, l.range * (0.95 + 0.05 * f));
-      U.uPLc.value[i].copy(l.lin).multiplyScalar(l.int * f * 2.2);
-      p.position.copy(l.pos); p.distance = l.range * (0.95 + 0.05 * f); p.color.copy(l.lin); p.intensity = l.int * f * 2.2 * Math.PI;
+      U.uPLc.value[i].copy(l.lin).multiplyScalar(l.int * f * 2.2 * boost);
+      p.position.copy(l.pos); p.distance = l.range * (0.95 + 0.05 * f); p.color.copy(l.lin); p.intensity = l.int * f * 2.2 * Math.PI * boost;
     } else { U.uPL.value[i].set(0, -999, 0, 0.001); U.uPLc.value[i].setRGB(0, 0, 0); p.intensity = 0; }
   }
 }

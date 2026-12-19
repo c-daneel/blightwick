@@ -8,7 +8,7 @@ export const G = {
   t: 0, dt: 0, mode: 'menu', paused: false,
   dayTime: 8.0,              // hours, 0..24
   daySpeed: 24 / (22 * 60),  // in-game hours per real second (a day lasts 22 minutes)
-  settings: { v: 3, scale: 1, dyn: 0, shadows: 1, aa: 1, grass: 1, weather: 1, clouds: 1, sens: 1, inv: 0, vol: 0.7, touch: 'auto' },
+  settings: { v: 3, scale: 1, dyn: 0, shadows: 1, aa: 1, grass: 1, weather: 1, clouds: 1, atmos: 'ashen', sens: 1, inv: 0, vol: 0.7, touch: 'auto' },
   zombies: [], corpses: [], noise: [], lights: [],
   bossBar: null, onBossMusic: null,
   // creature systems plug in here: { name, load(), update(dt), populate(initial), clear(), targets() }
