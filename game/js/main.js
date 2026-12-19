@@ -20,6 +20,7 @@ import './mines_creatures.js';
 import './treasures.js';
 import { updateRanged, clearProjectiles } from './ranged.js';
 import { updateCamp, clearCamp, restoreFelled, saveFires, restoreFires } from './camp.js';
+import { restoreMinedVeins, clearMining } from './mining.js';
 import { TOUCH, initTouch, syncTouchMode, updateTouchUI, resetTouchState, isMobileDevice } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -501,7 +502,7 @@ function saveGame() {
   saveMonsterLoot();
   const dropped = W.ground.filter((g) => g.item && !g.gid && !g.own).map((g) => ({ x: g.x, y: g.y, z: g.z, ry: g.ry, item: g.item }));
   const ok = store.set(SAVE, { v: 2, seed: W.seed, pos: [P.pos.x, P.pos.z, P.y], yaw: P.yaw, hp: P.hp, regen: P.regen, bleed: P.bleed, fever: P.fever, sick: P.sick || 0, eq: P.eq, hot: P.hot, day: G.dayTime, t: G.t, look: P.look, corpses, bossCorpses, uid: maxId(),
-    deltas: worldDeltas(), dropped, fires: saveFires(), castles: [...G.deadCastles], doors: [...G.unlockedDoors], bossMapRead: !!G.bossMapRead, mineMapRead: !!G.mineMapRead, explored: [...W.explored], markers: G.markers || [], notePins: G.notePins || [], lootedStashes: [...(G.lootedStashes || [])] });
+    deltas: worldDeltas(), dropped, fires: saveFires(), minedVeins: [...(G.minedVeins || [])], castles: [...G.deadCastles], doors: [...G.unlockedDoors], bossMapRead: !!G.bossMapRead, mineMapRead: !!G.mineMapRead, explored: [...W.explored], markers: G.markers || [], notePins: G.notePins || [], lootedStashes: [...(G.lootedStashes || [])] });
   if (!ok) msg('Could not save progress (storage full)', '#d9963f');
 }
 G.saveGame = saveGame;
@@ -579,6 +580,7 @@ function loadGame(s) {
   if (s.felled && !s.deltas) restoreFelled(s.felled);
   else restoreFelled(G.felled);
   restoreFires(s.fires);
+  restoreMinedVeins(s.minedVeins);
   dressPlayer(); refresh();   // (anything that changed size since it was packed is moved to a free place)
 }
 
@@ -751,6 +753,7 @@ function startGame(cont) {
   if (G.boss) { G.boss.rig?.dispose?.(); G.boss = null; }
   G.bossDead = false;
   clearCamp();
+  clearMining();
   clearWaterCd();
   resetLife();
   resetWeather();

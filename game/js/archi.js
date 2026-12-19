@@ -987,7 +987,7 @@ Object.assign(BUILD, {
     lbox(F, 'white', hx + 1.05, fy + 0.6, hz, 0.5, 0.4, 0.8, { col: [0.32, 0.2, 0.12, 1] });
     const ax = sx0 + 1.2, az = 0.6; B.cyl('bark', ...P3(F, ax, fy, az), 0.32, 0.55, 7, { top: true, col: [0.9, 0.8, 0.7, 1] });
     lbox(F, 'white', ax, fy + 0.68, az, 0.62, 0.18, 0.26, { col: [0.22, 0.22, 0.24, 1] }); lbox(F, 'white', ax + 0.39, fy + 0.72, az, 0.16, 0.1, 0.14, { col: [0.22, 0.22, 0.24, 1] });
-    { const [cx, cz] = F.P(ax, az); addCol(cx, cz, 0.35, 0.3, F.ry, fy, fy + 0.8); }
+    { const [cx, cz] = F.P(ax, az); addCol(cx, cz, 0.35, 0.3, F.ry, fy, fy + 0.8); W.inter.push({ x: cx, y: fy + 0.8, z: cz, r: 2.35, kind: 'anvil', label: 'Forge weapon at anvil' }); }
     {
       const tx = sx1 - 0.7, tz = d / 2 - 1.0, tw = 0.8, td = 1.2, th = 0.6, wt = 0.07, tc = [0.6, 0.48, 0.36, 1];
       lbox(F, 'planks', tx, fy + 0.05, tz, tw - wt * 2, 0.1, td - wt * 2, { col: tc });

@@ -446,7 +446,7 @@ function swingHits() {
     CAM.shake = Math.max(CAM.shake, heavy ? (isColossal ? 0.24 : 0.18) : (isColossal ? 0.12 : 0.08)); G.hitStop = heavy ? (isColossal ? 0.095 : 0.07) : (isColossal ? 0.06 : 0.045);
     pNoise(P.pos.x, P.pos.z, 16);
   }
-  if (!a.chopped && G.chop) { a.chopped = true; G.chop(w, heavy, a); }
+  if (!a.chopped) { a.chopped = true; G.chop?.(w, heavy, a); G.tryMineSwing?.(w, heavy, a); }
 }
 
 // a lunge stops once a foe ahead is within the weapon's reach, so the blow lands on it rather than past it

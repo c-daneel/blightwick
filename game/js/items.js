@@ -49,7 +49,7 @@ export const ITEMS = {
   steelhalberd: S({ name: 'Royal Halberd', w: 1, h: 5, wt: 3.6, cat: 'weapon', rarity: 'rare', dmg: 56, spd: 0.80, reach: 3.25, arc: 140, stam: 28, poise: 46, ap: 0.35, style: 'pole', two: true, hold: 0, grip: 0.44, guard: [0.60, 36], desc: 'Gilded-brass and blued-steel palace guard halberd with an elongated armor-piercing spike.' }),
   recurvebow: S({ name: 'Ashwood Recurve Bow', w: 1, h: 5, wt: 1.2, cat: 'weapon', rarity: 'rare', ranged: 'bow', ammo: 'arrow', rdmg: 64, vel: 64, draw: 0.90, dmg: 10, spd: 0.98, reach: 1.7, arc: 90, stam: 11, poise: 8, style: 'blunt', desc: 'Sinew-backed ash and horn recurve bow. Draws faster and drives arrows deeper than any yew stave.' }),
   arbalest: S({ name: 'Heavy Steel Arbalest', w: 2, h: 3, wt: 3.8, cat: 'weapon', rarity: 'relic', ranged: 'xbow', ammo: 'bolt', rdmg: 84, vel: 74, reload: 2.35, dmg: 12, spd: 0.9, reach: 1.6, arc: 90, stam: 14, poise: 10, style: 'blunt', desc: 'A steel-prodded siege crossbow with a brass stirrup and windlass ratchet. Punches cleanly through heavy armour.' }),
-  pickaxe: S({ name: "Miner's Pickaxe", w: 1, h: 4, wt: 2.2, cat: 'weapon', dmg: 32, spd: 0.94, reach: 1.9, arc: 115, stam: 17, poise: 26, ap: 0.55, style: 'blunt', hold: -0.04, desc: "A forged iron miner's pick. Punches straight through rock, bone, and plate alike." }),
+  pickaxe: S({ name: "Miner's Pickaxe", w: 1, h: 2, wt: 2.2, cat: 'weapon', dmg: 32, spd: 0.94, reach: 1.9, arc: 115, stam: 17, poise: 26, ap: 0.55, style: 'blunt', hold: -0.04, desc: "A forged iron miner's pick. Mines ore veins in caves and shafts, and punches straight through rock, bone, and plate alike." }),
   shovel: S({ name: 'Iron-Shod Shovel', w: 1, h: 5, wt: 2.4, cat: 'weapon', dmg: 28, spd: 0.95, reach: 2.35, arc: 150, stam: 17, poise: 28, style: 'pole', two: true, hold: 0, grip: 0.42, guard: [0.46, 26], desc: 'An ash-hafted digging spade shod with riveted iron. Heavy enough to sweep tunnels clear of vermin.' }),
   foremanpick: S({ name: "Foreman's Greatpick", w: 2, h: 5, wt: 5.0, cat: 'weapon', rarity: 'relic', dmg: 80, spd: 0.74, reach: 2.9, arc: 155, stam: 31, poise: 72, ap: 0.65, style: 'greatclub', skill: 'slam', two: true, hold: -0.06, grip: -0.26, guard: [0.60, 40], desc: "The Pit Foreman's colossal brass-bound war-pick. Driven two-handed, it splits stone pillars and heavy plate in one blow." }),
   ossblade: S({ name: 'Marrow-Cleaver', w: 2, h: 5, wt: 4.8, cat: 'weapon', rarity: 'relic', dmg: 92, spd: 0.82, reach: 3.2, arc: 175, stam: 30, poise: 70, ap: 0.45, style: 'great', two: true, hold: 0.18, grip: -0.04, guard: [0.68, 44], desc: "Forged from the Ossuary Sovereign's fused spine and blackened steel. A violet soul-flame hums along its serrated edge." }),
@@ -155,6 +155,8 @@ export const ITEMS = {
   feather: S({ name: 'Feathers', w: 1, h: 1, wt: 0.005, cat: 'craft', stack: 30, desc: 'Plucked from hens and wild birds. Two fletch an arrow.' }),
   pelt: S({ name: 'Pelt', w: 2, h: 2, wt: 0.8, cat: 'craft', stack: 5, desc: 'A raw hide. Bears and the great elk give two. With a hunting knife, cut it into rags or craft a shoulder bag.' }),
   antler: S({ name: 'Deer Antler', w: 2, h: 2, wt: 0.6, cat: 'craft', desc: 'Carve it with a hunting knife into arrowheads.' }),
+  ironore: S({ name: 'Raw Iron Ore', w: 1, h: 1, wt: 0.6, cat: 'craft', stack: 6, desc: 'Heavy ironstone chipped from cave or mine walls. Smelt two at a blacksmith furnace into an iron bar.' }),
+  ironbar: S({ name: 'Iron Bar', w: 1, h: 2, wt: 1.2, cat: 'craft', stack: 4, desc: 'A heavy smelted ingot of wrought iron. Bring two bars and a blacksmith\'s hammer to an anvil to forge a weapon.' }),
   firewood: S({ name: 'Firewood', w: 2, h: 1, wt: 1.2, cat: 'tool', stack: 4, desc: 'Split logs. Two of them make a campfire: use them from your gear.' }),
   rawmeat: S({ name: 'Raw Meat', w: 1, h: 2, wt: 0.6, cat: 'food', regen: 6, sick: 0.35, stack: 3, desc: 'Cook it over a fire first, unless you like gambling.' }),
   cookedmeat: S({ name: 'Roast Meat', w: 1, h: 2, wt: 0.5, cat: 'food', regen: 40, stack: 3, desc: 'Charred, smoky, wonderful.' }),
@@ -283,7 +285,7 @@ const LOOT = {
   food: [['apple', 8], ['turnip', 6], ['bread', 6], ['cheese', 4], ['pork', 4], ['fish', 4], ['berries', 3], ['ale', 3], ['waterskin', 2]],
   market: [['arrow', 2], ['satchel', 3], ['tunic', 3], ['hose', 3], ['boots', 2], ['knife', 3], ['hatchet', 2], ['waterskin', 4], ['rag', 4], ['torch', 3], ['whetstone', 2], ['sewkit', 2], ['pack', 1], ['apple', 3]],
   farm: [['straw', 3], ['feather', 2], ['firewood', 3], ['pitchfork', 5], ['woodaxe', 3], ['hatchet', 4], ['apple', 8], ['turnip', 8], ['cheese', 3], ['bread', 4], ['waterskin', 5], ['rag', 6], ['boots', 2], ['pack', 2], ['satchel', 2], ['hood', 2], ['torch', 4], ['knife', 3], ['club', 3]],
-  smith: [['throwknife', 3], ['bolt', 2], ['knife', 3], ['dagger', 2], ['hatchet', 4], ['woodaxe', 2], ['sword', 3], ['falchion', 2], ['mace', 3], ['buckler', 3], ['roundshield', 1.5], ['kettlehat', 1.5], ['whetstone', 6], ['leathercap', 3.5], ['jerkin', 3], ['gambeson', 2], ['chausses', 2.5], ['boots', 2]],
+  smith: [['throwknife', 3], ['bolt', 2], ['knife', 3], ['dagger', 2], ['hatchet', 4], ['woodaxe', 2], ['sword', 3], ['falchion', 2], ['mace', 3], ['buckler', 3], ['roundshield', 1.5], ['kettlehat', 1.5], ['whetstone', 6], ['leathercap', 3.5], ['jerkin', 3], ['gambeson', 2], ['chausses', 2.5], ['boots', 2], ['smithhammer', 1.4]],
   military: [['crossbow', 2], ['bolt', 4], ['arrow', 3], ['shortbow', 1], ['spear', 5], ['sword', 4], ['mace', 3], ['roundshield', 3], ['buckler', 3], ['gambeson', 4], ['jerkin', 3], ['mail', 1], ['kettlehat', 4], ['leathercap', 3], ['chausses', 3], ['boots', 4], ['bandage', 6], ['rag', 5], ['pack', 2], ['waterskin', 3], ['bread', 3], ['torch', 3], ['whetstone', 3]],
   armory: [['warbow', 2], ['crossbow', 3], ['bolt', 4], ['arrow', 4], ['longsword', 4], ['hammer', 4], ['sword', 3], ['spear', 3], ['heater', 2], ['roundshield', 3], ['mail', 3], ['mailchausses', 3], ['greathelm', 2], ['kettlehat', 3], ['gambeson', 3], ['frame', 2], ['bandage', 4]],
   church: [['robe', 5], ['herbs', 6], ['poultice', 5], ['bandage', 6], ['wine', 4], ['bread', 4], ['torch', 4], ['rag', 4], ['hood', 3], ['wimple', 3]],
@@ -1749,6 +1751,28 @@ const MODELS = {
   antler: (b) => { const c = [0.84, 0.78, 0.66, 1], seg = (x0, y0, z0, x1, y1, z1, r) => { const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz); const g = new THREE.CylinderGeometry(r * 0.75, r, L, 5); const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / L, dy / L, dz / L)); const m = new THREE.Matrix4().compose(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), q, new THREE.Vector3(1, 1, 1)); b.geo('white', g, m, c); };
     seg(0, 0.02, -0.12, 0.02, 0.03, 0.1, 0.018); seg(0.02, 0.03, 0.1, -0.02, 0.04, 0.2, 0.014); seg(0.01, 0.025, -0.02, 0.09, 0.03, 0.04, 0.011); seg(0.015, 0.03, 0.06, 0.1, 0.035, 0.12, 0.01); seg(0, 0.02, -0.12, -0.05, 0.02, -0.16, 0.022); },
   firewood: (b) => { for (const [x, y] of [[-0.06, 0.06], [0.06, 0.06], [0, 0.16]]) { const m = new THREE.Matrix4().makeRotationZ(Math.PI / 2); m.setPosition(0, y, x); b.geo('white', new THREE.CylinderGeometry(0.06, 0.065, 0.5, 6), m, [0.55, 0.4, 0.28, 1]); } },
+  ironore: (b) => {
+    const ROCK = [0.24, 0.22, 0.23, 1], RUST = [0.40, 0.20, 0.11, 1], ORE = [0.44, 0.47, 0.52, 1], PYR = [0.74, 0.58, 0.26, 1];
+    const mk = (x, y, z, sx, sy, sz, rx, ry, rz, col) => {
+      const g = new THREE.IcosahedronGeometry(0.5, 0); g.userData.flat = true;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+      b.geo('white', g, m, col);
+    };
+    mk(0.0, 0.048, 0.0, 0.145, 0.105, 0.135, 0.3, 0.4, 0.2, ROCK);
+    mk(-0.045, 0.042, 0.032, 0.095, 0.082, 0.088, 0.8, 1.1, 0.4, RUST);
+    mk(0.042, 0.056, -0.022, 0.090, 0.075, 0.085, 0.2, 1.8, 0.7, ORE);
+    mk(-0.014, 0.072, 0.020, 0.072, 0.055, 0.065, 1.2, 0.5, 0.9, ORE);
+    mk(0.026, 0.064, 0.038, 0.036, 0.030, 0.034, 0.6, 2.1, 0.3, PYR);
+  },
+  ironbar: (b) => {
+    const BASE = [0.44, 0.46, 0.50, 1], TOP = [0.62, 0.65, 0.70, 1], EDGE = [0.34, 0.36, 0.40, 1];
+    // Trapezoidal smelted iron ingot: wider base, beveled top face & stamped forge fuller
+    jMetal(b, new THREE.BoxGeometry(0.115, 0.028, 0.275), new THREE.Matrix4().setPosition(0, 0.015, 0), BASE);
+    jMetal(b, new THREE.BoxGeometry(0.094, 0.024, 0.245), new THREE.Matrix4().setPosition(0, 0.039, 0), TOP);
+    jMetal(b, new THREE.BoxGeometry(0.072, 0.008, 0.215), new THREE.Matrix4().setPosition(0, 0.052, 0), EDGE);
+    // Subtle forged ridge bars across top
+    for (const z of [-0.065, 0, 0.065]) jMetal(b, new THREE.BoxGeometry(0.068, 0.006, 0.014), new THREE.Matrix4().setPosition(0, 0.055, z), TOP);
+  },
   rawmeat: (b) => { ball(b, 0, 0.05, 0.02, 0.07, [0.72, 0.18, 0.18, 1], 1, 0.7, 1.5); bx(b, 0, 0.05, -0.12, 0.03, 0.03, 0.1, [0.92, 0.88, 0.8, 1]); ball(b, 0, 0.05, -0.17, 0.025, [0.92, 0.88, 0.8, 1]); },
   cookedmeat: (b) => { ball(b, 0, 0.05, 0.02, 0.07, [0.45, 0.24, 0.12, 1], 1, 0.7, 1.5); bx(b, 0, 0.05, -0.12, 0.03, 0.03, 0.1, [0.92, 0.88, 0.8, 1]); ball(b, 0, 0.05, -0.17, 0.025, [0.92, 0.88, 0.8, 1]); },
   map: (b) => { bx(b, 0, 0.006, 0, 0.3, 0.012, 0.24, [0.85, 0.78, 0.6, 1]); bx(b, 0.05, 0.013, 0.02, 0.1, 0.002, 0.08, [0.5, 0.4, 0.28, 1]); bx(b, -0.06, 0.013, -0.04, 0.08, 0.002, 0.06, [0.55, 0.45, 0.3, 1]); },

@@ -1221,6 +1221,7 @@ export function smithy(cx, cz) {
   addLight(cx - 3, fy + 1.8, cz - 2.4, 0xff7a2a, 10, 1.3); addFire(cx - 3, fy + 1.2, cz - 2.4, 'forge');
   lbox(F, 'white', 0.5, fy + 0.4, -0.5, 0.5, 0.8, 0.4, { col: [0.25, 0.22, 0.2, 1] }, true);
   lbox(F, 'white', 0.5, fy + 0.88, -0.5, 1.0, 0.18, 0.35, { col: [0.2, 0.2, 0.22, 1] });
+  W.inter.push({ x: cx + 0.5, y: fy + 0.9, z: cz - 0.5, r: 2.35, kind: 'anvil', label: 'Forge weapon at anvil' });
   lbox(F, 'timber', 4.3, fy + 1, 0, 0.2, 2, 3, { col: [0.7, 0.6, 0.5, 1] }, true); addContainer(F, 3.9, fy + 1, 0, 'rack', 'smith');
   pCrate(F, 3.6, -3.2, fy, 'smith'); pBarrel(F, -4.3, 3.2, fy, 'smith', false);
   groundLoot(cx + 0.5, fy + 0.98, cz - 0.5, 'smith', 1);
@@ -2204,6 +2205,7 @@ export function treesNear(x, z, r) {
   return out;
 }
 W.felled = new Set();
+W.minedVeins = new Set();
 export function fellTree(t) {
   if (!t.alive) return; t.alive = false; t.col.on = false; W.felled.add(t.id);
   if (t.slots) { for (const [c, key, i] of t.slots) { const r = c.runs.get(key); if (r) r.fill(0, i * 16, i * 16 + 16); } t.slots = null; if (NEAR) NEAR.dirty = true; }
@@ -2608,6 +2610,7 @@ export function resetWorldSession() {
   W.loot = {}; W.lootAt = {};
   W.taken.clear(); W.takenAt = {};
   W.felled.clear();
+  W.minedVeins?.clear();
   W.explored.clear();
   mapPending.length = 0;
   let k = 0;
@@ -2620,6 +2623,11 @@ export function resetWorldSession() {
   for (const c of W.containers) c.items = null;
   for (const node of W.inter) {
     if (node.kind === 'shortcut') { node.unlocked = false; node._sync?.(false); }
+    if (node.kind === 'ore' && node.vein) {
+      node.vein.mined = false; node.vein.hp = node.vein.maxHp || 3;
+      if (node.vein.intactMesh) node.vein.intactMesh.visible = true;
+      if (node.vein.minedMesh) node.vein.minedMesh.visible = false;
+    }
   }
   const touched = new Set();
   for (const id in W.trees) {

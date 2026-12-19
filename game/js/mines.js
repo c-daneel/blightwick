@@ -1228,41 +1228,7 @@ export class MineDungeon {
       }
     };
 
-    // 1. Metallic ore veins (gold-pyrite & copper-iron seams) embedded flush inside solid mineshaft rock walls
-    for (let di = 0; di < this.mineDrifts.length; di++) {
-      const dr = this.mineDrifts[di];
-      const vx = dr.b[0] - dr.a[0], vz = dr.b[2] - dr.a[2], vl = Math.hypot(vx, vz) || 1;
-      const tx = vx / vl, tz = vz / vl, px = -tz, pz = tx;
-      const nVeins = dr.main ? (R() < 0.7 ? 2 : 1) : 2;
-      for (let k = 0; k < nVeins; k++) {
-        const t = 0.2 + R() * 0.6, side = R() < 0.5 ? -1 : 1;
-        const cx = lerp(dr.a[0], dr.b[0], t), cz = lerp(dr.a[2], dr.b[2], t);
-        const fy = lerp(dr.fa, dr.fb, t), wy = fy + 0.9 + R() * 1.4;
-        // Walk laterally out until genuinely hitting solid rock (skip open junctions/side-drifts completely!)
-        let dist = dr.r * 0.55, hit = false;
-        for (let step = 0; step < 26; step++) {
-          const sx = cx + px * side * dist, sz = cz + pz * side * dist;
-          if (this.sdf(sx, wy, sz) >= 0.06) { hit = true; break; }
-          dist += 0.12;
-        }
-        if (!hit) continue;
-        const ox = cx + px * side * dist, oz = cz + pz * side * dist;
-        const col = ORE_PALS[(di + k) % ORE_PALS.length];
-        for (let g2 = 0; g2 < 3; g2++) {
-          // Spread along the tunnel wall face (tangent + vertical), verifying every nugget is embedded in rock!
-          const along = (R() - 0.5) * 0.55, dy = (R() - 0.5) * 0.36;
-          let nx = ox + tx * along, ny = wy + dy, nz = oz + tz * along;
-          let sd = this.sdf(nx, ny, nz);
-          if (sd < 0.02) {
-            // Nudge slightly deeper into the rock wall until flush
-            nx += px * side * 0.14; nz += pz * side * 0.14;
-            sd = this.sdf(nx, ny, nz);
-          }
-          if (sd < 0.0 || sd > 0.38) continue;
-          b.box('rock', nx, ny, nz, 0.20 + R() * 0.16, 0.14 + R() * 0.14, 0.18 + R() * 0.16, R() * 3, { col });
-        }
-      }
-    }
+    // 1. Mine wall ore veins are now spawned interactively (6 subtle-but-visible styles A-F) via mining.js!
 
     // 2. Room decorations: Stage 1 ore alcoves, Stage 3 deep caverns, Stage 4 Ossuary Sanctum
     let mushClusters = 0;

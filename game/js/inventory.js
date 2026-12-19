@@ -364,6 +364,14 @@ function actions(it) {
     const nearF = W.fires.find((f) => f.lit && Math.hypot(f.x - P.pos.x, f.z - P.pos.z) < 2.6 && Math.abs((f.y ?? groundH(f.x, f.z)) - P.y) < 2.2);
     if (nearF) A.push([nearF.kind === 'pot' ? 'Cook in the pot' : 'Cook over the fire', () => { closeInv(); G.cook && G.cook(nearF); }]);
   }
+  if (it.t === 'ironore' && mine) {
+    const nf = G.nearForge?.();
+    if (nf) A.push([countOf('ironore') >= 2 ? 'Smelt into Iron Bar' : 'Smelt (need 2 Raw Iron Ore)', () => { closeInv(); G.smeltOre?.(nf); }]);
+  }
+  if (it.t === 'ironbar' && mine) {
+    const na = G.nearAnvil?.();
+    if (na) A.push([G.hasSmithHammer?.() && countOf('ironbar') >= 2 ? 'Forge weapon at anvil' : 'Forge weapon (need Hammer & 2 Bars)', () => { closeInv(); G.forgeWeapon?.(na); }]);
+  }
   if (d.cat === 'thrown' && mine) A.push(['Throw one', () => { closeInv(); G.throwKnife && G.throwKnife(d.key); }]);
   const sl = defaultSlotFor(d, P.eq);
   if (sl) {
@@ -860,11 +868,35 @@ export function nearestInteract() {
       consider(o.x, o.y, o.z, o.r, { kind: 'pot', o, label });
       continue;
     }
+    if (o.kind === 'ore') {
+      if (!o.vein || o.vein.mined) continue;
+      const label = G.hasPickaxe?.() ? 'Mine iron ore' : 'Iron ore vein (need a pickaxe)';
+      consider(o.x, o.y, o.z, o.r, { kind: 'ore', o, label });
+      continue;
+    }
+    if (o.kind === 'anvil') {
+      const hasH = G.hasSmithHammer?.(), bars = countOf('ironbar');
+      const label = !hasH ? "Blacksmith anvil (need Blacksmith's Hammer)"
+        : bars >= 2 ? 'Forge weapon (2 Iron Bars)' : 'Blacksmith anvil (need 2 Iron Bars)';
+      consider(o.x, o.y, o.z, o.r, { kind: 'anvil', o, label });
+      continue;
+    }
     consider(o.x, o.y, o.z, o.r, { kind: o.kind, o, label: o.kind === 'container' && o.ref.items && !o.ref.items.length ? o.label + ' (empty)' : o.label });
   }
   for (const g of W.ground) if (g.item) consider(g.x, g.y + 0.5, g.z, 1.9, { kind: 'ground', g, label: 'Take ' + ITEMS[g.item.t].name });
   for (const c of G.corpses) if (c.zo ? c.zo.stT > 0.9 : true) consider(c.x, c.y + 0.6, c.z, 2.1, { kind: 'corpse', c, label: 'Search ' + c.name + (c.cont.items.length ? '' : ' (empty)') });
-  if (countOf('rawmeat')) for (const f of W.fires) if (f.lit && f.kind !== 'pot') consider(f.x, f.y + 0.6, f.z, 2.4, { kind: 'fire', f, label: 'Cook raw meat' });
+  const oreQty = countOf('ironore'), rawQty = countOf('rawmeat');
+  for (const f of W.fires) {
+    if (!f.lit || f.kind === 'pot') continue;
+    if (f.kind === 'forge' && oreQty >= 2) {
+      const n = Math.floor(oreQty / 2);
+      consider(f.x, f.y + 0.6, f.z, 3.0, { kind: 'smelt', f, label: `Smelt iron ore (${n} bar${n > 1 ? 's' : ''})` });
+    } else if (rawQty) {
+      consider(f.x, f.y + 0.6, f.z, 2.4, { kind: 'fire', f, label: 'Cook raw meat' });
+    } else if (f.kind === 'forge' && oreQty === 1) {
+      consider(f.x, f.y + 0.6, f.z, 3.0, { kind: 'smelt', f, label: 'Blacksmith furnace (need 2 Raw Iron Ore)' });
+    }
+  }
   if (!best && nearWater() === 'river') best = { kind: 'river', label: 'Drink from the river' };
   return best;
 }
@@ -905,6 +937,9 @@ export function interact() {
     case 'fog': G.enterFog && G.enterFog(); break;
     case 'fire': G.cook && G.cook(t.f); break;
     case 'pot': G.cook && G.cook(t.o); break;
+    case 'ore': G.mineVein && G.mineVein(t.o.vein); break;
+    case 'smelt': G.smeltOre && G.smeltOre(t.f); break;
+    case 'anvil': G.forgeWeapon && G.forgeWeapon(t.o); break;
     case 'locked_door': {
       const d = t.o;
       if (countOf(d.key) > 0) {

@@ -12,6 +12,7 @@ import {
 } from './world.js';
 import { Cave } from './caves.js';
 import { MineDungeon } from './mines.js';
+import { spawnCaveOreVeins } from './mining.js';
 import { buildCastleDungeon } from './dungeon.js';
 import { building, footprint, styleAt, planKinds, waterside, STYLES as ASTYLES } from './archi.js';
 // the building style of a place: its land's (set by the planner), else guessed from the ground around it
@@ -453,6 +454,7 @@ function* caveSite(s) {
   yield;
   yield* cave.build();
   ownScene(cave.mesh); if (cave.deco) ownScene(cave.deco);
+  spawnCaveOreVeins(cave, R, siteSeed(s), false);
   LIVE_CAVES.push(cave);
   { const b = cave.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); }   // tile skirts over the cave are taken up
   // the ground opens exactly where the cave's hollow breaks the surface (the terrain mesh is cut finely round it)
@@ -785,6 +787,7 @@ function* mineSite(s) {
   yield;
   yield* mine.build();
   ownScene(mine.mesh); if (mine.deco) ownScene(mine.deco);
+  spawnCaveOreVeins(mine, R, c.seed ?? siteSeed(s), true);
   LIVE_CAVES.push(mine);
   { const b = mine.bounds; terrainEvents.changed?.(b.x0 - 4, b.z0 - 4, b.x1 + 4, b.z1 + 4); }
 
@@ -2784,6 +2787,7 @@ function* castle(s) {
     addFire(cx - 23.2, y + 1.28, cz + 33.8, 'forge');
     lbox(FF, 'metal', 0.4, y + 0.42, -0.3, 0.55, 0.84, 0.42, { col: [0.24, 0.24, 0.26, 1] }, true);
     lbox(FF, 'metal', 0.4, y + 0.90, -0.3, 1.05, 0.18, 0.36, { col: [0.20, 0.20, 0.24, 1] });
+    { const [ax, az] = FF.P(0.4, -0.3); W.inter.push({ x: ax, y: y + 0.9, z: az, r: 2.35, kind: 'anvil', label: 'Forge weapon at anvil' }); }
     lbox(FF, 'timber', 3.4, y + 1.0, -0.4, 0.22, 2.0, 2.6, { col: [0.64, 0.52, 0.42, 1] }, true);
     addContainer(FF, 3.0, y + 1.0, -0.4, 'rack', 'smith');
     pCrate(FF, 2.6, -1.8, y, 'smith'); pBarrel(FF, -3.4, 1.8, y, 'smith', false);
