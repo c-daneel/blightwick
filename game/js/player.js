@@ -418,7 +418,7 @@ function swingHits() {
   const bestByRoot = new Map();
   for (const z of G.targets()) {
     const root = z.d || z;
-    if (z.dead || root.dead || a.hit.has(root)) continue;
+    if (z.dead || z.rangedOnly || root.dead || a.hit.has(root)) continue;
     const dx = z.pos.x - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz);
     if (d - z.rad > reach || Math.abs(z.y - P.y) > 2) continue;
     const ang = Math.acos(clamp((dx * fx + dz * fz) / (d || 1), -1, 1));
@@ -453,7 +453,7 @@ function swingHits() {
 function closeAhead() {
   const w = weapon(), fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
   for (const z of G.targets()) {
-    if (z.dead || Math.abs(z.y - P.y) > 2) continue;
+    if (z.dead || z.rangedOnly || Math.abs(z.y - P.y) > 2) continue;
     const dx = z.pos.x - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz);
     if (d - z.rad < w.reach * 0.7 && (dx * fx + dz * fz) > d * 0.6) return true;
   }
@@ -465,7 +465,7 @@ function slamHits(S) {
   const bestByRoot = new Map();
   for (const z of G.targets()) {
     const root = z.d || z;
-    if (z.dead || root.dead || a.hit.has(root)) continue;
+    if (z.dead || z.rangedOnly || root.dead || a.hit.has(root)) continue;
     const dx = z.pos.x - P.pos.x, dz = z.pos.z - P.pos.z, d = Math.hypot(dx, dz);
     if (d - z.rad > S.aoe || Math.abs(z.y - P.y) > 2) continue;
     if (!losClear(P.pos.x, P.y + 1.2, P.pos.z, z.pos.x, z.y + 1.2, z.pos.z)) continue;

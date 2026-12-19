@@ -31,12 +31,30 @@ function strand(p, x, y, z) {
   const t = p.kind === 'knife' ? 'throwknife' : p.kind;   // arrows, bolts and javelins are their own items
   G.inv?.dropGround(mkItem(t, { q: 1 }), x, z, y);
 }
-const A = new THREE.Vector3(), Bv = new THREE.Vector3(), H = new THREE.Vector3();
+const A = new THREE.Vector3(), Bv = new THREE.Vector3(), H = new THREE.Vector3(), SD = new THREE.Vector3();
 function hitTargets(p, a, b) {
-  const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 0.2));
+  const segLen = a.distanceTo(b);
+  const steps = Math.max(1, Math.ceil(segLen / 0.2));
+  SD.subVectors(b, a);
   let best = null, bestT = Infinity;
+  let bestWeak = null, bestWeakT = Infinity;
   for (const z of G.targets()) {
     if (z.dead || (z === G.boss && !z.active)) continue;
+    if (z.sphere) {
+      // Exact 3D spherical weak spot (e.g. Vaskhar's scarred underside belly)
+      if (z.normal && segLen > 1e-5 && SD.dot(z.normal) >= -0.12 * segLen) continue;
+      const r = z.rad || 0.45, r2 = r * r;
+      if (Math.abs(z.pos.x - a.x) > 6 + r && Math.abs(z.pos.x - b.x) > 6 + r) continue;
+      if (Math.abs(z.pos.z - a.z) > 6 + r && Math.abs(z.pos.z - b.z) > 6 + r) continue;
+      // Closest point on segment [a, b] to sphere center z.pos
+      const t = segLen > 1e-6 ? Math.max(0, Math.min(1, ((z.pos.x - a.x) * SD.x + (z.pos.y - a.y) * SD.y + (z.pos.z - a.z) * SD.z) / (segLen * segLen))) : 0;
+      H.lerpVectors(a, b, t);
+      if (H.distanceToSquared(z.pos) <= r2 && t < bestWeakT) {
+        bestWeakT = t;
+        bestWeak = { z, at: H.clone(), t };
+      }
+      continue;
+    }
     const zx = z.pos.x, zz = z.pos.z, top = z.numY ? z.numY - 0.05 : 1.85 * (z.rig?.scale || 1), r = (z.rad || 0.4) + 0.12;
     if (Math.abs(zx - a.x) > 6 + r && Math.abs(zx - b.x) > 6 + r) continue;
     if (Math.abs(zz - a.z) > 6 + r && Math.abs(zz - b.z) > 6 + r) continue;
@@ -47,10 +65,16 @@ function hitTargets(p, a, b) {
       if (H.y < z.y + 0.05 || H.y > z.y + top) continue;
       if ((H.x - zx) * (H.x - zx) + (H.z - zz) * (H.z - zz) < r * r) {
         bestT = t;
-        best = { z, at: H.clone() };
+        best = { z, at: H.clone(), t };
         break;
       }
     }
+  }
+  if (bestWeak) {
+    // Allow a precise weak-spot hit to beat an overlapping coarse body/hips cylinder on the same boss
+    if (!best || bestWeakT <= bestT) return bestWeak;
+    const sameBoss = bestWeak.z.d && (best.z === bestWeak.z.d || best.z.d === bestWeak.z.d);
+    if (sameBoss && (best.z === bestWeak.z.d || best.z.part === 'hips' || bestWeakT <= bestT + 0.35)) return bestWeak;
   }
   return best;
 }
@@ -144,6 +168,16 @@ export function aimPoint(maxD = 170) {
   const hl2 = cdir.x * cdir.x + cdir.z * cdir.z;
   for (const z of G.targets()) {
     if (z.dead || (z === G.boss && !z.active)) continue;
+    if (z.sphere) {
+      if (z.normal && cdir.dot(z.normal) >= -0.12) continue;
+      const vx = z.pos.x - cpos.x, vy = z.pos.y - cpos.y, vz = z.pos.z - cpos.z;
+      const tt = vx * cdir.x + vy * cdir.y + vz * cdir.z;
+      if (tt < 1 || tt > best) continue;
+      tmp.copy(cpos).addScaledVector(cdir, tt);
+      const r = (z.rad || 0.45) + 0.08;
+      if (tmp.distanceToSquared(z.pos) < r * r) best = Math.min(best, tt);
+      continue;
+    }
     const top = z.numY ? z.numY : 1.85 * (z.rig?.scale || 1), r = (z.rad || 0.4) + 0.15;
     const vx = z.pos.x - cpos.x, vz = z.pos.z - cpos.z;
     const tt = hl2 > 1e-6 ? (vx * cdir.x + vz * cdir.z) / hl2 : (cdir.y !== 0 ? (z.y + top * 0.5 - cpos.y) / cdir.y : -1);

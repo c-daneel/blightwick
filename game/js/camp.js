@@ -165,7 +165,7 @@ export function updateCamp(dt) {
       const dx = Math.sin(f.yaw), dz = Math.cos(f.yaw), L = 2.2 * f.t.s;
       G.inv.dropGround(mkItem('firewood', { q: Math.min(4, n) }), f.t.x + dx * L, f.t.z + dz * L, f.t.y);
       // anything standing where the trunk came down gets a nasty surprise
-      for (const z of G.targets()) if (!z.dead && z.type !== 'boss' && Math.abs(z.y - f.t.y) < 2.5) { const px = z.pos.x - f.t.x, pz = z.pos.z - f.t.z, along = px * dx + pz * dz, side = Math.abs(px * dz - pz * dx); if (along > 0.5 && along < 5 * f.t.s && side < 1) z.takeHit(60, 80, { x: f.t.x, z: f.t.z }, { heavy: true }); }
+      for (const z of G.targets()) if (!z.dead && !z.rangedOnly && z.type !== 'boss' && Math.abs(z.y - f.t.y) < 2.5) { const px = z.pos.x - f.t.x, pz = z.pos.z - f.t.z, along = px * dx + pz * dz, side = Math.abs(px * dz - pz * dx); if (along > 0.5 && along < 5 * f.t.s && side < 1) z.takeHit(60, 80, { x: f.t.x, z: f.t.z }, { heavy: true }); }
     }
     if (f.k > 3.2) f.g.position.y -= dt * 1.2;
     if (f.k > 4.6) { scene.remove(f.g); falling.splice(i, 1); }

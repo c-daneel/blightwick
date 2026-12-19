@@ -3,14 +3,83 @@
 // a six-bone tail, bat wings with a fiery skinned membrane. Dual-head snap bites, crossing dragonfire breath,
 // magma meteor volleys, wing-buffet gale, tail whip, and Phase 2 aerial twin-fire strafing.
 import { THREE, G, clamp, lerp, damp, dampA, wrapA, msg, rng, claimBossBar, releaseBossBar } from './core.js';
-import { scene, MATS, addLight } from './gfx.js';
+import { scene, MATS, addLight, psx, U } from './gfx.js';
 import { W, groundH, terrainH, roadDist, isWater, rayCast, losClear, sameRealm, addCol, removeCol, treesNear } from './world.js';
 import { P, CAM, hurtPlayer, bonuses } from './player.js';
 import { sfx } from './audio.js';
 import { AS, MAT, MAT_T, makeGeo, makeRig, resetPose, ik2, step, shove, flat, dust, FX, Deco, prims, groundPatch, lootCont, addCorpse, slain, markSlain, vn } from './monsters_lib.js';
 
 const SC = 1.12;
-let GEO = null, MEM = null, LEGS = null, H2 = null;
+let GEO = null, MEM = null, LEGS = null, H2 = null, DRAGON_MAT = null;
+// Local offset of the Smaug-style Battle Gash on b.body (rest mesh coord (0.17, 1.10, 0.40) minus b.body rest (0, 2.0, 0.90))
+const WOUND_REST = new THREE.Vector3(0.17, 1.10, 0.40);
+const WOUND_LOCAL = new THREE.Vector3(0.17, -0.90, -0.50);
+function dragonMat() {
+  if (DRAGON_MAT) return DRAGON_MAT;
+  const m = psx(null, { atlas: true, norm: 0.9 });
+  m.uniforms.uWoundPos = { value: WOUND_REST.clone() };
+  m.uniforms.uNoiseTex = U.tNoise;
+  const baseCompile = m.onBeforeCompile;
+  m.onBeforeCompile = function (sh, r) {
+    baseCompile.call(this, sh, r);
+    sh.vertexShader = 'varying vec3 vRestP;\n' + sh.vertexShader.replace(
+      '#include <uv_vertex>',
+      '#include <uv_vertex>\nvRestP = position;'
+    );
+    const woundFn = /* glsl */`
+uniform vec3 uWoundPos;
+uniform sampler2D uNoiseTex;
+varying vec3 vRestP;
+float wN(vec2 p) { return texture2D(uNoiseTex, p).r; }
+float wFbm(vec2 p) { return wN(p) * 0.52 + wN(p * 2.13 + 0.31) * 0.30 + wN(p * 4.71 + 0.73) * 0.18; }
+`;
+    const woundPatch = /* glsl */`
+  float wGlowSuppress = 0.0;
+  if (vRestP.y < 1.38) {
+    vec2 dp = vec2(vRestP.x - uWoundPos.x, vRestP.z - uWoundPos.z);
+    float d0 = length(dp);
+    if (d0 < 0.46) {
+      wGlowSuppress = smoothstep(0.44, 0.24, d0);
+      float micro = wN(dp * 28.0 + vec2(0.11, 0.67));
+      float cs = cos(0.58), sn = sin(0.58);
+      vec2 rp = vec2(dp.x * cs - dp.y * sn, dp.x * sn + dp.y * cs);
+      float bend = (wFbm(rp * 3.5 + vec2(0.4, 0.2)) - 0.5) * 0.060 + sin(rp.y * 14.0) * 0.012;
+      float halfLen = 0.225;
+      float t = clamp(abs(rp.y) / halfLen, 0.0, 1.0);
+      float serrate = (wFbm(rp * 10.0 + vec2(0.2, 0.9)) - 0.5) * 0.026;
+      float halfW = 0.062 * pow(max(0.0, 1.0 - t * t), 0.78) + serrate;
+      float sd = (abs(rp.x + bend) - halfW) + max(0.0, abs(rp.y) - halfLen) * 1.5;
+      float bruise = smoothstep(0.085, -0.005, sd);
+      float tear = smoothstep(0.007, -0.010, sd);
+      float cleft = smoothstep(-0.014, -0.044, sd);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.028, 0.005, 0.005), bruise * 0.78);
+      float fibers = wFbm(vec2(rp.x * 24.0, rp.y * 6.5) + 0.5);
+      vec3 rawLip = vec3(0.26, 0.032, 0.024);
+      vec3 rawMid = vec3(0.14, 0.012, 0.011);
+      vec3 rawDeep = vec3(0.032, 0.004, 0.005);
+      vec3 raw = mix(rawLip, rawMid, smoothstep(-0.005, -0.024, sd));
+      raw = mix(raw, rawDeep, cleft * 0.85);
+      raw *= (0.78 + 0.45 * fibers) * (0.90 + 0.20 * micro);
+      float upperLip = smoothstep(0.016, 0.0, abs(sd + 0.006)) * smoothstep(-0.02, 0.04, rp.x + bend) * (1.0 - t * 0.7);
+      raw = mix(raw, vec3(0.32, 0.095, 0.075), upperLip * 0.55);
+      diffuseColor.rgb = mix(diffuseColor.rgb, raw, tear * 0.96);
+    }
+  }
+`;
+    sh.fragmentShader = woundFn + sh.fragmentShader
+      .replace(
+        'diffuseColor *= vec4(tx.rgb * vCol.rgb, tx.a * uAlpha);',
+        'diffuseColor *= vec4(tx.rgb * vCol.rgb, tx.a * uAlpha);\n' + woundPatch
+      )
+      .replace(
+        'float glowV = step(1.5, vCol.a); totalEmissiveRadiance += diffuseColor.rgb * (uEmis * 1.6 + glowV * 2.4);',
+        'float glowV = step(1.5, vCol.a) * (1.0 - wGlowSuppress); totalEmissiveRadiance += diffuseColor.rgb * (uEmis * 1.6 + glowV * 2.4);'
+      );
+  };
+  m.customProgramCacheKey = () => 'psx_dragon_gash';
+  DRAGON_MAT = m;
+  return m;
+}
 const BACK = [0.22, 0.16, 0.18], FLANK = [0.38, 0.18, 0.14], BELLY = [0.78, 0.36, 0.14], IVORY = [0.86, 0.78, 0.64];
 const MAGMA = [1.0, 0.45, 0.12];
 function dragonColour(z, x, y, zz, nx, ny, nz, ao) {
@@ -186,6 +255,8 @@ function legData() {
 const _w = new THREE.Vector3(), _l = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _inv = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _f = new THREE.Vector3();
 const _wE = new THREE.Vector3(), _wWr = new THREE.Vector3(), _wdH = new THREE.Vector3(), _wdF = new THREE.Vector3(), _wfH = new THREE.Vector3(), _wfF = new THREE.Vector3(), _wwH = new THREE.Vector3(), _wwF = new THREE.Vector3(), _wdT = new THREE.Vector3(), _wfT = new THREE.Vector3(), _wwT = new THREE.Vector3(), _wDead = new THREE.Vector3();
 const _wfl2 = new THREE.Quaternion(), _wq1 = new THREE.Quaternion(), _wq2w = new THREE.Quaternion(), _wq2 = new THREE.Quaternion(), _wqw = new THREE.Quaternion(), _wqInv = new THREE.Quaternion();
+const _wyAx = new THREE.Vector3(0, 1, 0), _wSw = new THREE.Quaternion(), _wSw2 = new THREE.Quaternion(), _wTipQ = new THREE.Quaternion();
+function shapedFlap(ph, asym = 0.28) { return Math.sin(ph) + asym * Math.sin(2.0 * ph - 0.35); }
 function carcassLoot() {
   return lootCont([
     { t: 'kingcrown', q: 1, cond: 100 },
@@ -200,14 +271,17 @@ function carcassLoot() {
 class Part {
   constructor(d, name, rad, mul) { this.d = d; this.part = name; this.rad = rad; this.mul = mul; this.pos = new THREE.Vector3(); this.y = 0; this.yaw = 0; this.type = 'part'; this.alert = true; this.noLock = true; this.numY = 2; this.lockY = 1; this.rig = { scale: 1 }; this.name = d.name; }
   get dead() { return this.d.dead; } get hp() { return this.d.hp; } get maxHp() { return this.d.maxHp; }
-  takeHit(dmg, poise, from, o = {}) { this.d.takeHit(dmg * this.mul, poise, from, { ...o, part: this.part }, this); }
+  takeHit(dmg, poise, from, o = {}) {
+    const mul = (this.part === 'wound' && !o.ranged) ? 0.85 : this.mul;
+    this.d.takeHit(dmg * mul, poise, from, { ...o, part: this.part }, this);
+  }
 }
 
 export class Dragon {
   constructor(L) {
     if (!GEO) { GEO = makeGeo('dragon', dragonColour, { 18: 28 }); MEM = membrane(); initHead2Geos(); }
     this.lair = L; this.monster = true;
-    this.rig = makeRig('dragon', GEO, SC);
+    this.rig = makeRig('dragon', GEO, SC, dragonMat());
     // membrane shares the skeleton
     const mm = new THREE.SkinnedMesh(MEM, MAT_T); mm.frustumCulled = false; this.rig.mesh.add(mm); mm.bind(this.rig.mesh.skeleton, new THREE.Matrix4());
     this.mem = mm; this.rig.extra.push(mm);
@@ -219,8 +293,16 @@ export class Dragon {
     this.lie = 1; this.fold = 1; this.airK = 0; this.flapPh = 0; this.jaw = 0; this.gait = 0; this.neckPitch = 0; this.neckYaw = 0;
     this.neck2Pitch = 0; this.neck2Yaw = 0; this.jaw2Open = 0; this.strafeDir = 1;
     this.tailCurl = 0; this.rear = 0; this.claw = 0; this.clawSide = 1; this.bodyDy = 0;
+    this.flyPitch = 0; this.flyBank = 0; this.hoverK = 0; this.prevYaw = this.yaw;
     this.legs = legData().map((L) => ({ L, plant: new THREE.Vector3(), from: new THREE.Vector3(), cur: new THREE.Vector3(), t: 1, stepping: false }));
-    this.parts = [new Part(this, 'head', 1.1, 1.5), new Part(this, 'head2', 1.1, 1.5), new Part(this, 'tail', 1.3, 0.75), new Part(this, 'hips', 1.6, 0.9)];
+    this.parts = [new Part(this, 'head', 1.1, 1.5), new Part(this, 'head2', 1.1, 1.5), new Part(this, 'tail', 1.3, 0.75), new Part(this, 'hips', 1.25, 0.9)];
+    // Small, hard-to-hit Smaug belly weak spot: exposed in flight/rearing, 4x ranged crit only
+    this.woundPart = new Part(this, 'wound', 0.46, 4.0);
+    this.woundPart.rangedOnly = true;
+    this.woundPart.sphere = true;
+    this.woundPart.weakSpot = true;
+    this.woundPart.numY = 0.25;
+    this.woundPart.normal = new THREE.Vector3(0, -1, 0);
     this.mouth = new THREE.Vector3(); this.fdir = new THREE.Vector3(0, 0, 1);
     this.mouth2 = new THREE.Vector3(); this.fdir2 = new THREE.Vector3(0, 0, 1);
     this.light = addLight(0, -50, 0, 0xff7a2a, 18, 0, true); this.light.on = false;
@@ -290,19 +372,30 @@ export class Dragon {
   // put it back asleep on the hoard at once (nobody near to see), whatever it was doing
   sendHome() {
     const L = this.lair; this.stopBreath();
-    this.y = groundH(L.sx, L.sz); this.pos.set(L.sx, this.y, L.sz); this.yaw = L.syaw; this.vx = this.vz = this.vy = 0; this.alt = 0; this.airK = 0; this.lie = 1; this.fold = 1;
+    this.y = groundH(L.sx, L.sz); this.pos.set(L.sx, this.y, L.sz); this.yaw = L.syaw; this.prevYaw = L.syaw; this.vx = this.vz = this.vy = 0; this.alt = 0; this.airK = 0; this.lie = 1; this.fold = 1; this.flyPitch = 0; this.flyBank = 0; this.hoverK = 0;
     this.active = false; this.alert = false; this.roared = false; this.hp = this.maxHp; this.goal = null; this.go('sleep');
     releaseBossBar(this);
     this.placeFeet();
   }
+  woundExposed() { return this.alt > 1.35 || this.rear > 0.28; }
   takeHit(dmg, poise, from, o = {}) {
     if (this.dead || G.t === this.lastHit) return; this.lastHit = G.t;
     dmg *= o.part ? 1 : 0.85;
     this.hp -= dmg;
+    const isWound = o.part === 'wound' && o.ranged;
     const isHead = o.part === 'head' || o.part === 'head2';
-    const at = o.part === 'head' ? this.parts[0] : o.part === 'head2' ? this.parts[1] : o.part === 'tail' ? this.parts[2] : this;
-    G.spawnDmg?.(at, dmg, { crit: isHead || o.crit, label: (isHead || o.crit) ? 'Crit' : '' });
-    G.blood?.(at.pos.x, at.y + 1.4, at.pos.z, 4); sfx.flesh(o.heavy);
+    const at = isWound ? this.woundPart : o.part === 'head' ? this.parts[0] : o.part === 'head2' ? this.parts[1] : o.part === 'tail' ? this.parts[2] : this;
+    G.spawnDmg?.(at, dmg, { crit: isWound || isHead || o.crit, label: isWound ? 'Weak Spot! 4×' : (isHead || o.crit) ? 'Crit' : '' });
+    if (isWound) {
+      G.sparks?.(at.pos.x, at.pos.y, at.pos.z, 18);
+      G.blood?.(at.pos.x, at.pos.y, at.pos.z, 12);
+      sfx.flesh(true); sfx.zalert(this.pos);
+      CAM.shake = Math.max(CAM.shake, 0.26);
+      msg("Direct hit to the wyrm's scarred belly! (4× Crit)", '#ffcf66');
+      poise *= 2.5;
+    } else {
+      G.blood?.(at.pos.x, at.y + 1.4, at.pos.z, 4); sfx.flesh(o.heavy);
+    }
     if (this.hp <= 0) { this.die(); return; }
     if (!this.active) this.wake();
     this.poiseAcc += poise;
@@ -598,7 +691,7 @@ export class Dragon {
       this.yaw = dampA(this.yaw, want, g.home && gd < 25 ? 4 : 1.6, dt);
       const sp = clamp(gd * 0.9, g.home ? 1.5 : 3.5, 13.5);
       this.vx = damp(this.vx, Math.sin(this.yaw) * sp, 2, dt); this.vz = damp(this.vz, Math.cos(this.yaw) * sp, 2, dt);
-      this.alt = damp(this.alt, 8 + Math.sin(t * 1.3) * 0.6, 1.5, dt);
+      this.alt = damp(this.alt, 8.0, 2.0, dt);
       if (g.breath && gd < 11 && !g.home) { this.go('hover'); this.breathCd = 0; }
       else if (g.home ? gd < 3 : (gd < 7 || t > 9)) this.go('land');
       else if (g.home && t > 90) { this.sendHome(); return; }
@@ -640,7 +733,7 @@ export class Dragon {
       }
     }
     this.airK = this.state === 'land' && this.alt < 2.5 ? damp(this.airK, 0, 4, dt) : this.state === 'takeoff' && t < 0.55 ? this.airK : damp(this.airK, 1, 3, dt);
-    const flapRate = this.state === 'hover' ? 2.6 : this.state === 'takeoff' ? 3.2 : 2.0;
+    const flapRate = this.state === 'takeoff' ? 1.45 : this.state === 'hover' ? 1.28 : this.state === 'land' ? 1.18 : 1.04;
     const prev = Math.sin(this.flapPh); this.flapPh += dt * flapRate * Math.PI * 2;
     if (prev > 0 && Math.sin(this.flapPh) <= 0) { const dd = flat(P.pos.x, P.pos.z, this.pos.x, this.pos.z); if (dd < 50) sfx.whoosh(1.6 - dd / 40); if (this.alt < 4) dust(this.pos.x, gy, this.pos.z, 6, 4); }
   }
@@ -671,61 +764,90 @@ export class Dragon {
     b.head.getWorldPosition(_w); this.parts[0].y = _w.y - 1.0; this.parts[0].pos.set(_w.x, this.parts[0].y, _w.z);
     if (this.head2Grp) { this.head2Grp.getWorldPosition(_w); this.parts[1].y = _w.y - 1.0; this.parts[1].pos.set(_w.x, this.parts[1].y, _w.z); }
     b.tail3.getWorldPosition(_w); this.parts[2].y = _w.y - 1.0; this.parts[2].pos.set(_w.x, this.parts[2].y, _w.z);
-    b.hips.getWorldPosition(_w); this.parts[3].y = this.y + this.alt; this.parts[3].pos.set(_w.x, this.parts[3].y, _w.z);
+    b.hips.getWorldPosition(_w); this.parts[3].y = this.alt > 1.0 ? _w.y - 0.95 : this.y + this.alt; this.parts[3].pos.set(_w.x, this.parts[3].y, _w.z);
+    // Keep the small underside belly weak spot locked tightly to Vaskhar's left breast in world space
+    _w.copy(WOUND_LOCAL).applyMatrix4(b.body.matrixWorld);
+    this.woundPart.pos.copy(_w); this.woundPart.y = _w.y;
+    this.woundPart.normal.set(0, -1, 0).applyQuaternion(b.body.getWorldQuaternion(_q)).normalize();
   }
   animate(dt) {
-    const m = this.rig.mesh, b = this.rig.b, air = this.airK, dead = this.dead ? Math.min(1, this.stT / 1.6) : 0;
+    const m = this.rig.mesh, b = this.rig.b, air = this.airK, groundK = 1 - air, dead = this.dead ? Math.min(1, this.stT / 1.6) : 0;
     resetPose(this.rig);
     const spd = Math.hypot(this.vx, this.vz);
     m.position.set(this.pos.x, this.y + this.alt, this.pos.z); m.rotation.set(0, this.yaw, 0);
-    this.gait += dt * (0.8 + spd * 0.45);
+    // Advance walk gait only while grounded so airborne cruising never triggers side-to-side rocking
+    this.gait += dt * (0.8 + spd * 0.45) * groundK;
     const breathe = Math.sin(G.t * (this.state === 'sleep' ? 0.9 : 1.6)) * 0.04;
-    // body height from the feet, lying down, rearing
+    // Raptor Power-Hover aerial posture, turn-banking roll, and aerodynamic lift heave
+    const wantHover = (this.state === 'hover' || this.state === 'takeoff' || (this.state === 'land' && this.alt < 4.5)) ? 1 : 0;
+    this.hoverK = damp(this.hoverK, air > 0.05 && !this.dead ? wantHover : 0, 3.5, dt);
+    const hK = this.hoverK;
+    const yawVel = dt > 1e-4 ? wrapA(this.yaw - this.prevYaw) / dt : 0;
+    this.prevYaw = this.yaw;
+    const wantBank = air * (1 - hK * 0.72) * clamp(-yawVel * 0.36, -0.38, 0.38);
+    this.flyBank = damp(this.flyBank, this.dead ? 0 : wantBank, 4.5, dt);
+    const wantAirPitch = this.state === 'hover' ? -0.48 : this.state === 'takeoff' ? -0.42 : this.state === 'land' ? -0.34 : -0.10;
+    this.flyPitch = damp(this.flyPitch, air > 0.05 && !this.dead ? wantAirPitch : 0, 4.2, dt);
+    const liftWave = -Math.sin(this.flapPh - 0.95);
+    const heave = air * (1 - dead) * liftWave * lerp(0.18, 0.24, hK);
+    // body height from the feet, lying down, rearing, and smooth aerial lift buoyancy
     let fy = 0, by = 0; for (const l of this.legs) { if (l.L.front) fy += l.cur.y; else by += l.cur.y; } fy /= 2; by /= 2;
-    const base = air > 0.5 ? 0 : ((fy + by) / 2 - this.y) / SC;
+    const base = ((fy + by) / 2 - this.y) / SC;
     const lie = Math.max(this.lie, dead);
-    b.body.position.y += base * (1 - air) - lie * 1.25 + breathe + this.rear * 0.45;
-    const pitch = air > 0.5 ? -0.12 * Math.min(1, Math.hypot(this.vx, this.vz) / 8) - (this.state === 'takeoff' || this.state === 'land' ? 0.35 : 0) : -Math.atan2(fy - by, 2.3 * SC) * (1 - lie);
-    b.body.rotation.set(pitch - this.rear * 0.45, Math.sin(this.gait * Math.PI) * 0.05 * Math.min(1, spd / 3), dead * 0.5 * (this.deadSide || 1));
-    b.hips.rotation.set(this.rear * 0.4, -Math.sin(this.gait * Math.PI) * 0.06 * Math.min(1, spd / 3), 0);
-    // primary (left) neck: splayed outward left at base (+0.28 yaw), curving back toward center
+    b.body.position.y += base * groundK - lie * 1.25 + breathe * (1 - air * 0.4) + this.rear * 0.45 + heave / SC;
+    const groundPitch = -Math.atan2(fy - by, 2.3 * SC) * (1 - lie);
+    const bodyPitch = lerp(groundPitch, this.flyPitch + liftWave * 0.042 * (1 - dead), air);
+    const walkWig = Math.sin(this.gait * Math.PI) * Math.min(1, spd / 3) * groundK;
+    b.body.rotation.set(bodyPitch - this.rear * 0.45, walkWig * 0.05 - this.flyBank * 0.12, this.flyBank + dead * 0.5 * (this.deadSide || 1));
+    b.hips.rotation.set(this.rear * 0.4 + air * (1 - dead) * (-bodyPitch * 0.22 + lerp(0.04, 0.18, hK)), -walkWig * 0.06 + this.flyBank * 0.22, this.flyBank * 0.15);
+    // primary (left) neck: splayed outward left at base (+0.28 yaw), vestibular-stabilized in flight
     const sl = this.state === 'sleep' ? this.lie : 0;
+    const stabPitch = -bodyPitch * 0.85 * air * (1 - dead);
     b.neck0.position.x += 0.16;
     for (let i = 0; i < 5; i++) {
       const nb = b['neck' + i];
       const splayY = i === 0 ? 0.28 : -0.055;
+      const hoverCurve = air * hK * (1 - dead) * (i < 2 ? -0.05 : 0.07);
       nb.rotation.set(
-        this.neckPitch * 0.2 + sl * 0.28 + dead * 0.3 + Math.sin(G.t * 0.9 + i * 0.8) * 0.02,
-        this.neckYaw * 0.2 + splayY + sl * 0.36 + Math.sin(G.t * 0.75 + i * 0.6) * 0.018 * (1 - sl),
-        0,
+        (this.neckPitch + stabPitch * 0.75) * 0.2 + hoverCurve + sl * 0.28 + dead * 0.3 + Math.sin(G.t * 0.9 + i * 0.8) * 0.018,
+        this.neckYaw * 0.2 + splayY - this.flyBank * 0.15 + sl * 0.36 + Math.sin(G.t * 0.75 + i * 0.6) * 0.016 * (1 - sl),
+        -this.flyBank * 0.10,
       );
     }
-    b.head.rotation.set(-this.neckPitch * 0.25 + sl * 0.2 + dead * 0.2, this.neckYaw * 0.1, dead * 0.6);
+    b.head.rotation.set(-this.neckPitch * 0.25 + stabPitch * 0.25 + sl * 0.2 + dead * 0.2, this.neckYaw * 0.1 - this.flyBank * 0.18, -this.flyBank * 0.35 + dead * 0.6);
     b.jaw.rotation.x = Math.max(this.jaw, dead * 0.5) * 0.7;
-    // second (right) neck + sculpted horned head + hinged jaw: independent swaying, rearing & biting
+    // second (right) neck + sculpted horned head + hinged jaw: independent swaying, rearing & aerial gaze stabilization
     if (this.neck2Segs) {
       for (let i = 0; i < 4; i++) {
         const sg = this.neck2Segs[i];
         const splayY = i === 0 ? -0.28 : 0.072;
-        const swayP = Math.sin(G.t * 1.15 + 1.9 + i * 0.85) * 0.028 * (1 - dead);
-        const swayY = Math.cos(G.t * 0.88 + 1.1 + i * 0.65) * 0.025 * (1 - sl) * (1 - dead);
+        const hoverCurve = air * hK * (1 - dead) * (i < 2 ? -0.06 : 0.08);
+        const swayP = Math.sin(G.t * 1.15 + 1.9 + i * 0.85) * 0.022 * (1 - dead);
+        const swayY = Math.cos(G.t * 0.88 + 1.1 + i * 0.65) * 0.020 * (1 - sl) * (1 - dead);
         sg.rotation.set(
-          this.neck2Pitch * 0.25 + sl * 0.32 + dead * 0.34 + swayP,
-          this.neck2Yaw * 0.25 + splayY - sl * 0.34 + swayY,
-          0,
+          (this.neck2Pitch + stabPitch * 0.75) * 0.25 + hoverCurve + sl * 0.32 + dead * 0.34 + swayP,
+          this.neck2Yaw * 0.25 + splayY - this.flyBank * 0.15 - sl * 0.34 + swayY,
+          -this.flyBank * 0.10,
         );
       }
       this.head2Grp.rotation.set(
-        -this.neck2Pitch * 0.22 + sl * 0.18 + dead * 0.22 + Math.sin(G.t * 1.3 + 0.7) * 0.02 * (1 - dead),
-        this.neck2Yaw * 0.12 + Math.cos(G.t * 0.95) * 0.03 * (1 - sl),
-        -dead * 0.55,
+        -this.neck2Pitch * 0.22 + stabPitch * 0.25 + sl * 0.18 + dead * 0.22 + Math.sin(G.t * 1.3 + 0.7) * 0.02 * (1 - dead),
+        this.neck2Yaw * 0.12 - this.flyBank * 0.18 + Math.cos(G.t * 0.95) * 0.03 * (1 - sl),
+        -this.flyBank * 0.35 - dead * 0.55,
       );
       this.jaw2.rotation.x = Math.max(this.jaw2Open, dead * 0.5) * 0.68;
     }
-    // tail: lazy wave, drag behind turns, curl when sleeping or spinning
-    for (let i = 0; i < 6; i++) { const tb = b['tail' + i]; tb.rotation.set(-0.04 + sl * 0.05 + air * 0.04, Math.sin(G.t * 1.1 - i * 0.7) * 0.05 * (1 + i * 0.3) * (1 - sl) + this.tailCurl * 0.35 - sl * 0.4 + Math.sin(this.gait * Math.PI - i * 0.8) * 0.05 * Math.min(1, spd / 3), 0); }
-    // wings
-    this.wings(air, dead);
+    // tail: smooth aerodynamic rudder wave in flight, lazy ground sway & spin curl on foot
+    for (let i = 0; i < 6; i++) {
+      const tb = b['tail' + i];
+      const airPitch = air * (1 - dead) * (lerp(0.01, 0.06, hK) + Math.sin(this.flapPh - 1.4 - i * 0.45) * (0.025 + i * 0.008));
+      const gndPitch = (-0.04 + sl * 0.05) * groundK;
+      const airYaw = air * (1 - dead) * (Math.sin(G.t * 1.9 - i * 0.55) * 0.052 * (0.6 + i * 0.25) + this.flyBank * (0.24 + i * 0.05));
+      const gndYaw = groundK * (Math.sin(G.t * 1.1 - i * 0.7) * 0.05 * (1 + i * 0.3) * (1 - sl) + Math.sin(this.gait * Math.PI - i * 0.8) * 0.05 * Math.min(1, spd / 3));
+      tb.rotation.set(gndPitch + airPitch, gndYaw + airYaw + this.tailCurl * 0.35 - sl * 0.4, 0);
+    }
+    // wings (Raptor Power-Hover: 3-axis figure-8 rowing sweep + tucked upstroke + wingtip whip)
+    this.wings(air, dead, hK);
     m.updateMatrixWorld(true);
     // legs
     const mw = m.matrixWorld, thr = 0.75 * SC, stepDur = clamp(0.55 / (1 + spd * 0.25), 0.25, 0.55);
@@ -740,9 +862,14 @@ export class Dragon {
     for (const l of this.legs) {
       const Ld = l.L, par = b[Ld.par];
       _inv.copy(par.matrixWorld).invert(); _l.copy(l.cur).applyMatrix4(_inv);
-      // tucked in flight / folded in sleep and death / the raised claw
+      // tucked sleekly in cruise / ready-to-pounce in hover / folded in sleep & death / raised claw
       let k = 0;
-      if (air > 0.01) { _a.set(Ld.h.x * 1.1, Ld.h.y - (Ld.front ? 1.0 : 0.8), Ld.h.z + (Ld.front ? 0.6 : -1.3)); k = air; }
+      if (air > 0.01) {
+        const drop = lerp(Ld.front ? 0.92 : 0.72, Ld.front ? 1.15 : 1.05, hK);
+        const sweep = lerp(Ld.front ? 0.45 : -1.42, Ld.front ? 0.68 : -0.85, hK);
+        _a.set(Ld.h.x * 1.08, Ld.h.y - drop + liftWave * 0.05, Ld.h.z + sweep);
+        k = air;
+      }
       if (lie > 0.01) { _b.set(Ld.h.x * 1.4, Ld.h.y - 0.7, Ld.h.z + (Ld.front ? 0.9 : -0.2)); if (k) _a.lerp(_b, lie); else _a.copy(_b); k = Math.max(k, lie * 0.8); }
       if (this.claw > 0.01 && Ld.front && Ld.side === (this.clawSide || 1)) { _a.set(Ld.h.x, Ld.h.y + 0.2, Ld.h.z + 1.6); k = Math.max(k, this.claw); }
       if (k > 0) _l.lerp(_a, Math.min(1, k));
@@ -758,18 +885,29 @@ export class Dragon {
     }
     if (this.state !== 'breath' && this.state !== 'hover' && this.state !== 'volley' && !this.dead && Math.random() < dt * 0.3) this.puff(false);
   }
-  wings(air, dead) {
+  wings(air, dead, hoverK = 0) {
     const b = this.rig.b, X = AS.dragon.extra.wings, fold = Math.max(this.fold * (1 - air), dead ? 0.4 : 0);
-    const flap = air * (Math.sin(this.flapPh) * 0.85 + 0.15), lag = air * Math.sin(this.flapPh - 0.9) * 0.35;
+    const ph = this.flapPh, liveAir = air * (1 - dead);
+    const sMain = shapedFlap(ph, 0.28), sLag = shapedFlap(ph - 0.85, 0.20), sTip = shapedFlap(ph - 1.25, 0.14);
+    const upVel = Math.max(0, Math.cos(ph)), downVel = Math.max(0, -Math.cos(ph));
+    const ampH = lerp(0.64, 0.74, hoverK), sweepAmp = lerp(0.22, 0.34, hoverK);
+    const flapH = liveAir * (sMain * ampH + lerp(0.05, 0.10, hoverK));
+    const flapF = flapH + liveAir * (sLag * 0.34 - upVel * 0.22);
+    const flapTip = liveAir * (sTip * 0.32 - upVel * 0.16);
+    const sweepH = liveAir * ((downVel - upVel * 0.65) * sweepAmp + lerp(-0.06, 0.12, hoverK));
+    const sweepF = sweepH * 0.85 - liveAir * downVel * 0.08;
+    const tuckF = liveAir * upVel * upVel * 0.32;
+    const tuckT = liveAir * upVel * 0.40;
     for (const s of ['l', 'r']) {
       const sg = s === 'l' ? 1 : -1, w = X[s];
       const S = _a.fromArray(w.shoulder), E = _wE.fromArray(w.elbow), Wr = _wWr.fromArray(w.wrist);
       const dH = _wdH.subVectors(E, S).normalize(), dF = _wdF.subVectors(Wr, E).normalize();
       // spread (as modelled) and folded directions, in the body's frame
       const fH = _wfH.set(sg * 0.32, 0.55, -0.77).normalize(), fF = _wfF.set(sg * 0.18, -0.42, 0.89).normalize();
-      const fl = _q2.setFromAxisAngle(_f.set(0, 0, 1), sg * flap), fl2 = _wfl2.setFromAxisAngle(_f, sg * (flap + lag));
-      const wantH = _wwH.copy(dH).lerp(fH, fold).normalize().applyQuaternion(fl);
-      const wantF = _wwF.copy(dF).lerp(fF, fold).normalize().applyQuaternion(fl2);
+      const fl = _q2.setFromAxisAngle(_f.set(0, 0, 1), sg * flapH), fl2 = _wfl2.setFromAxisAngle(_f, sg * flapF);
+      _wSw.setFromAxisAngle(_wyAx, -sg * sweepH); _wSw2.setFromAxisAngle(_wyAx, -sg * sweepF);
+      const wantH = _wwH.copy(dH).lerp(fH, Math.max(fold, tuckF * 0.25)).normalize().applyQuaternion(fl).applyQuaternion(_wSw);
+      const wantF = _wwF.copy(dF).lerp(fF, Math.max(fold, tuckF)).normalize().applyQuaternion(fl2).applyQuaternion(_wSw2);
       if (dead) wantH.lerp(_wDead.set(sg, -0.25, -0.2).normalize(), dead * 0.6).normalize();
       const q1 = _wq1.setFromUnitVectors(dH, wantH); b[s + 'W1'].quaternion.copy(q1);
       const q2w = _wq2w.setFromUnitVectors(dF, wantF);
@@ -778,7 +916,8 @@ export class Dragon {
       for (let i = 0; i < 4; i++) {
         const dT = _wdT.fromArray(w.tips[i]).sub(Wr).normalize();
         const fT = _wfT.set(sg * (0.12 + i * 0.02), 0.22 - i * 0.16, -1).normalize();
-        const wantT = _wwT.copy(dT).lerp(fT, fold).normalize().applyQuaternion(fl2);
+        _wTipQ.setFromAxisAngle(_f.set(0, 0, 1), sg * (flapF + flapTip * (0.45 + i * 0.22)));
+        const wantT = _wwT.copy(dT).lerp(fT, Math.max(fold, tuckT * (0.75 + i * 0.08))).normalize().applyQuaternion(_wTipQ).applyQuaternion(_wSw2);
         const qw = _wqw.setFromUnitVectors(dT, wantT);
         b[s + 'F' + i].quaternion.copy(_wqInv).multiply(qw);
       }
@@ -787,6 +926,7 @@ export class Dragon {
   targets(out) {
     if (this.dead || !this.rig.mesh.visible) return;
     if (this.active) for (const p of this.parts) out.push(p);
+    if ((this.active || this.alt > 1.35) && this.woundExposed()) out.push(this.woundPart);
     if (this.alt <= 2.5) out.push(this);
   }
   shoveP() {
